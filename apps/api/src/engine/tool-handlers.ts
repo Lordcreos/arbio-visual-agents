@@ -1535,47 +1535,58 @@ export const publishCustomerUpdateHandler: ToolHandler<'publish_customer_update'
     orgKnowledge = null;
   }
 
-  const [acceptedSrvRows, completedRefRows, issuedCompRows, approvedCompRows] = await Promise.all([
-    ctx.tx<{ ok: number }[]>`
-      select 1 as ok from public.service_requests
-      where case_id = ${ctx.input.caseId}::uuid
-        and organization_id = ${ctx.organizationId}::uuid
-        and status in ('accepted', 'scheduled', 'completed')
-      limit 1
-    `,
-    ctx.tx<{ ok: number }[]>`
-      select 1 as ok from public.refund_requests
-      where case_id = ${ctx.input.caseId}::uuid
-        and organization_id = ${ctx.organizationId}::uuid
-        and status in ('provider_accepted', 'completed')
-      limit 1
-    `,
-    ctx.tx<{ value_minor: string }[]>`
-      select value_minor from public.compensations
-      where case_id = ${ctx.input.caseId}::uuid
-        and organization_id = ${ctx.organizationId}::uuid
-        and status in ('issued', 'delivered')
-      limit 1
-    `,
-    ctx.tx<{ value_minor: string }[]>`
-      select value_minor from public.compensations
-      where case_id = ${ctx.input.caseId}::uuid
-        and organization_id = ${ctx.organizationId}::uuid
-        and status in ('approved', 'issued', 'delivered')
-      order by created_at desc
-      limit 1
-    `,
-  ]);
+  const [acceptedSrvRows, completedRefRows, issuedCompRows, approvedCompRows, priorConvAgentRows] =
+    await Promise.all([
+      ctx.tx<{ ok: number }[]>`
+        select 1 as ok from public.service_requests
+        where case_id = ${ctx.input.caseId}::uuid
+          and organization_id = ${ctx.organizationId}::uuid
+          and status in ('accepted', 'scheduled', 'completed')
+        limit 1
+      `,
+      ctx.tx<{ ok: number }[]>`
+        select 1 as ok from public.refund_requests
+        where case_id = ${ctx.input.caseId}::uuid
+          and organization_id = ${ctx.organizationId}::uuid
+          and status in ('provider_accepted', 'completed')
+        limit 1
+      `,
+      ctx.tx<{ value_minor: string }[]>`
+        select value_minor from public.compensations
+        where case_id = ${ctx.input.caseId}::uuid
+          and organization_id = ${ctx.organizationId}::uuid
+          and status in ('issued', 'delivered')
+        limit 1
+      `,
+      ctx.tx<{ value_minor: string }[]>`
+        select value_minor from public.compensations
+        where case_id = ${ctx.input.caseId}::uuid
+          and organization_id = ${ctx.organizationId}::uuid
+          and status in ('approved', 'issued', 'delivered')
+        order by created_at desc
+        limit 1
+      `,
+      ctx.tx<{ ok: number }[]>`
+        select 1 as ok from public.messages
+        where conversation_id = ${ctx.input.conversationId}::uuid
+          and organization_id = ${ctx.organizationId}::uuid
+          and author_type = 'agent'
+          and visibility = 'public'
+        limit 1
+      `,
+    ]);
 
   const hasAcceptedService = acceptedSrvRows.length > 0;
   const hasConfirmedRefund = completedRefRows.length > 0;
   const hasIssuedCoupon = issuedCompRows.length > 0;
   const approvedAmountMinor = approvedCompRows[0] ? Number(approvedCompRows[0].value_minor) : null;
+  const isFirstAgentInConversation = priorConvAgentRows.length === 0;
 
   const unifiedGuard = guardOutgoingGuestMessage({
     text: safeBody,
     language: ctx.input.language,
-    isFirstReply: ctx.input.purpose === 'first_reply',
+    // Enforce EU AI Act Art. 50 AI disclosure ONCE per conversation (on the first public agent message)
+    isFirstReply: ctx.input.purpose === 'first_reply' && isFirstAgentInConversation,
     serviceStandards: orgKnowledge?.serviceStandards ?? null,
     kbEntries: orgKnowledge?.kbEntries ?? [],
     knowledgeRefs: ctx.input.knowledgeRefs,
@@ -1938,7 +1949,29 @@ export const sendTemplateReplyHandler: ToolHandler<'send_template_reply'> = asyn
   const safety = detectSafetyOrVulnerabilityOverride({ text: guestText });
   const isSafetyEmergency = safety.isImmediateDanger || detectSafetyHazardText(guestText);
 
-  // AG-B3: localized, data-driven template with mandatory AI assistant disclosure (EN/DE/ES/IT/FR).
+  const priorTplAgentRows = await ctx.tx<{ ok: number }[]>`
+    select 1 as ok
+    from public.messages
+    where conversation_id = ${ctx.input.conversationId}::uuid
+      and organization_id = ${ctx.organizationId}::uuid
+      and author_type = 'agent'
+      and visibility = 'public'
+    limit 1
+  `;
+  const alreadyDisclosedInConversation = priorTplAgentRows.length > 0;
+
+  const tzRows = await ctx.tx<{ timezone: string | null; country: string | null }[]>`
+    select pn.timezone, pn.country
+    from public.cases c
+    join public.reservations r on r.id = c.reservation_id and r.organization_id = c.organization_id
+    join public.units u on u.id = r.unit_id and u.organization_id = r.organization_id
+    left join public.property_nodes pn on pn.organization_id = u.organization_id and pn.pms_id = u.parent_pms_id
+    where c.id = ${ctx.input.caseId}::uuid
+      and c.organization_id = ${ctx.organizationId}::uuid
+    limit 1
+  `;
+
+  // AG-B3: localized, data-driven template with AI assistant disclosure ONCE per conversation.
   const composed = composeFirstReply({
     language: ctx.input.language,
     decision: row.triage_mode ?? 'human_escalation',
@@ -1953,14 +1986,20 @@ export const sendTemplateReplyHandler: ToolHandler<'send_template_reply'> = asyn
     guestFirstName: row.guest_first_name || 'Guest',
     templates: tplOrgKnowledge?.firstReplyTemplates ?? null,
     serviceStandards: tplOrgKnowledge?.serviceStandards ?? null,
+    timezone: tzRows[0]?.timezone ?? null,
+    country: tzRows[0]?.country ?? null,
     emergencyNumbersByCountry: tplOrgKnowledge?.emergencyNumbersByCountry ?? null,
+    alreadyDisclosedInConversation,
   });
   const rendered = redactSensitiveText(composed.body);
 
   const tplGuard = guardOutgoingGuestMessage({
     text: rendered,
     language: ctx.input.language,
-    isFirstReply: (ctx.input.kind === 'first_reply' || ctx.input.kind === 'failsafe') && !row.first_reply_at,
+    isFirstReply:
+      (ctx.input.kind === 'first_reply' || ctx.input.kind === 'failsafe') &&
+      !row.first_reply_at &&
+      !alreadyDisclosedInConversation,
     serviceStandards: tplOrgKnowledge?.serviceStandards ?? null,
     kbEntries: tplOrgKnowledge?.kbEntries ?? [],
     hasAcceptedService: false,

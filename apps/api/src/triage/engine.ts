@@ -57,6 +57,7 @@ import {
 } from './context-loader.js';
 import {
   composeFirstReply,
+  resolveHumanTeamLabel,
   selectVerifiedKbFactForFirstReply,
 } from './first-reply.js';
 import { classifyWithTriageModel } from './model.js';
@@ -69,8 +70,12 @@ export interface TriageExecutionResult {
   modelCalls: number;
   replayed: boolean;
   detectedLanguage?: string;
-  /** ISO-8601 UTC timestamp persisted to `followup_timers.due_at` for `handling.nextUpdateBy`. */
+  /** ISO-8601 timestamp persisted to `followup_timers.due_at` for `handling.nextUpdateBy`. */
   nextUpdateBy?: string | null;
+  /** True when triage short-circuited on a life-safety emergency override (e.g. gas/fire/CO). */
+  isSafetyEmergency?: boolean;
+  /** Deterministic safety trigger ID when `isSafetyEmergency` is true. */
+  safetyTriggerId?: string | null;
 }
 
 export interface RunTriageParams {
@@ -114,7 +119,9 @@ function buildGuestText(ctx: CaseContext): string {
   const parts: string[] = [];
   if (ctx.intake?.summary.freeText) parts.push(ctx.intake.summary.freeText);
   for (const m of ctx.recentMessages) {
-    if (m.authorType === 'guest') parts.push(m.body);
+    if (m.authorType === 'guest' && (!m.caseId || m.caseId === ctx.caseData.id)) {
+      parts.push(m.body);
+    }
   }
   return parts.join('\n').trim();
 }
@@ -598,11 +605,18 @@ export async function runTriageFastPath(params: RunTriageParams): Promise<Triage
   let currentCaseVersion = persistResult.caseVersion;
 
   if (!params.skipFirstReply && ctx.conversationControl.mode === 'agents') {
-    const existingPublicReply = ctx.recentMessages.find(
-      (m) => m.authorType === 'agent' && m.agentId === 'concierge' && m.visibility === 'public',
+    const existingCasePublicReply = ctx.recentMessages.find(
+      (m) =>
+        m.authorType === 'agent' &&
+        m.agentId === 'concierge' &&
+        m.visibility === 'public' &&
+        (!m.caseId || m.caseId === ctx.caseData.id),
     );
-    if (existingPublicReply) {
-      firstReplyMessageId = existingPublicReply.id;
+    const alreadyDisclosedInConversation = ctx.recentMessages.some(
+      (m) => m.authorType === 'agent' && m.visibility === 'public',
+    );
+    if (existingCasePublicReply) {
+      firstReplyMessageId = existingCasePublicReply.id;
     } else {
       const verifiedKbFact = evaluation.isSafetyEmergency
         ? null
@@ -611,11 +625,18 @@ export async function runTriageFastPath(params: RunTriageParams): Promise<Triage
             category: evaluation.category,
             subcategory: evaluation.subcategory,
             guestText: buildGuestText(ctx),
-            replyLanguage: rawLang || ctx.reservation.preferredLanguage,
+            replyLanguage: validLangCode,
           });
 
+      const defaultQueueRef = resolveDefaultQueueRef(ctx.knowledge.routing);
+      const ownerTeamLabel = resolveHumanTeamLabel(
+        persistResult.decision.decision,
+        validLangCode,
+        evaluation.isSafetyEmergency ? 'safety' : defaultQueueRef,
+      );
+
       const composed = composeFirstReply({
-        language: rawLang || ctx.reservation.preferredLanguage,
+        language: validLangCode,
         decision: persistResult.decision.decision,
         caseReference: ctx.caseData.reference,
         caseType: persistResult.decision.caseType,
@@ -631,6 +652,10 @@ export async function runTriageFastPath(params: RunTriageParams): Promise<Triage
         emergencyNumbersByCountry: ctx.knowledge.emergencyNumbersByCountry,
         verifiedKbFact,
         extraSecrets: getContextSecrets(ctx),
+        alreadyDisclosedInConversation,
+        category: evaluation.category ?? ctx.caseData.category,
+        subcategory: evaluation.subcategory ?? ctx.caseData.subcategory,
+        ownerTeamLabel: persistResult.decision.decision === 'human_escalation' ? ownerTeamLabel : null,
       });
 
       const runRows = await params.sql<{ id: string }[]>`
@@ -776,6 +801,8 @@ export async function runTriageFastPath(params: RunTriageParams): Promise<Triage
     replayed: persistResult.replayed,
     detectedLanguage: validLangCode,
     nextUpdateBy: persistedNextUpdateBy,
+    isSafetyEmergency: evaluation.isSafetyEmergency,
+    safetyTriggerId: evaluation.safetyTriggerId,
   };
 }
 

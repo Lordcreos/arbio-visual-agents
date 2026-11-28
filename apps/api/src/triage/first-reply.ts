@@ -79,6 +79,16 @@ export interface FirstReplyInput {
   verifiedKbFact?: VerifiedKbSnippet | null;
   /** Optional unit secrets for redaction of runtime facts. */
   extraSecrets?: readonly string[];
+  /**
+   * True when an AI disclosure has ALREADY been sent in an earlier message of this conversation.
+   * Ensures EU AI Act Art. 50 disclosure is emitted ONCE per conversation (never repeated).
+   */
+  alreadyDisclosedInConversation?: boolean;
+  /** Optional case category/subcategory for explicit localized topic labeling in multi-case threads. */
+  category?: string | null;
+  subcategory?: string | null;
+  /** Optional human-friendly localized team/owner description (never raw UUID/hex staff IDs). */
+  ownerTeamLabel?: string | null;
 }
 
 export interface ComposedFirstReply {
@@ -498,6 +508,160 @@ export function selectVerifiedKbFactForFirstReply(
  * - Concrete `nextUpdateBy` time in property IANA timezone + exact `nextUpdateDueAt` ISO timestamp
  * - Verified `knowledgeRefs` only from current, trusted, topically-relevant KB entries
  */
+const LOCALIZED_TOPICS: Readonly<
+  Record<FallbackLocale, Readonly<Record<string, string>>>
+> = {
+  en: {
+    hot_water: 'hot water / shower',
+    heating: 'heating',
+    wifi: 'Wi-Fi / internet',
+    access_checkin: 'check-in / door access',
+    cleaning: 'cleaning',
+    payments: 'billing / compensation',
+    booking_schedule: 'stay schedule',
+    noise: 'noise',
+    apartment_equipment: 'apartment equipment',
+  },
+  de: {
+    hot_water: 'Warmwasser / Dusche',
+    heating: 'Heizung',
+    wifi: 'WLAN / Internet',
+    access_checkin: 'Check-in / Zugang',
+    cleaning: 'Reinigung',
+    payments: 'Zahlung / Entschädigung',
+    booking_schedule: 'Aufenthaltszeiten',
+    noise: 'Lärm',
+    apartment_equipment: 'Wohnungsausstattung',
+  },
+  es: {
+    hot_water: 'agua caliente / ducha',
+    heating: 'calefacción',
+    wifi: 'Wi-Fi / internet',
+    access_checkin: 'check-in / acceso',
+    cleaning: 'limpieza',
+    payments: 'pagos / compensación',
+    booking_schedule: 'fechas de estancia',
+    noise: 'ruido',
+    apartment_equipment: 'equipamiento del apartamento',
+  },
+  it: {
+    hot_water: 'acqua calda / doccia',
+    heating: 'riscaldamento',
+    wifi: 'Wi-Fi / internet',
+    access_checkin: 'check-in / accesso',
+    cleaning: 'pulizia',
+    payments: 'pagamenti / rimborso',
+    booking_schedule: 'date del soggiorno',
+    noise: 'rumore',
+    apartment_equipment: 'dotazioni appartamento',
+  },
+  fr: {
+    hot_water: 'eau chaude / douche',
+    heating: 'chauffage',
+    wifi: 'Wi-Fi / internet',
+    access_checkin: 'arrivée / accès',
+    cleaning: 'ménage',
+    payments: 'paiements / compensation',
+    booking_schedule: 'horaires du séjour',
+    noise: 'bruit',
+    apartment_equipment: 'équipement du logement',
+  },
+};
+
+export function formatLocalizedTopicLabel(
+  category: string | null | undefined,
+  subcategory: string | null | undefined,
+  language: string,
+): string | null {
+  const locale = toFallbackLocale(normalizeLocale(language));
+  const map = LOCALIZED_TOPICS[locale] ?? LOCALIZED_TOPICS.en;
+  if (subcategory && map[subcategory]) return map[subcategory]!;
+  if (category && category !== 'other' && map[category]) return map[category]!;
+  return null;
+}
+
+export function resolveHumanTeamLabel(
+  decision: ResolutionMode,
+  language: string,
+  queueHint?: string | null,
+): string {
+  const locale = toFallbackLocale(normalizeLocale(language));
+  const hint = (queueHint ?? '').toLowerCase();
+  const isFinance = decision === 'auditor_approval' || /finance|refund|comp|billing/.test(hint);
+  const isSafety = /safety|emergency|urgent/.test(hint);
+  if (isSafety) {
+    const labels: Record<FallbackLocale, string> = {
+      en: 'our on-call emergency team',
+      de: 'unser Bereitschafts-Notfallteam',
+      es: 'nuestro equipo de emergencias de guardia',
+      it: 'il nostro team di emergenza reperibile',
+      fr: "notre équipe d'urgence d'astreinte",
+    };
+    return labels[locale];
+  }
+  if (isFinance) {
+    const labels: Record<FallbackLocale, string> = {
+      en: 'our guest experience & billing review team',
+      de: 'unser Guest-Experience- und Abrechnungsteam',
+      es: 'nuestro equipo de revisión de experiencia de huésped y facturación',
+      it: 'il nostro team di revisione assistenza ospiti e fatturazione',
+      fr: 'notre équipe expérience client et facturation',
+    };
+    return labels[locale];
+  }
+  const opsLabels: Record<FallbackLocale, string> = {
+    en: 'our on-call operations & property management team',
+    de: 'unser Bereitschafts-Operations- und Property-Management-Team',
+    es: 'nuestro equipo de operaciones y gestión de propiedades de guardia',
+    it: 'il nostro team operativo e di gestione immobili reperibile',
+    fr: "notre équipe d'opérations et de gestion immobilière d'astreinte",
+  };
+  return opsLabels[locale];
+}
+
+const SAFETY_CASE_FOLLOWUP: Readonly<
+  Record<FallbackLocale, (ref: string, nextUpdateBy: string) => string>
+> = {
+  en: (ref, next) =>
+    `Case ${ref}: our on-call emergency team has been alerted immediately with your unit details and will contact you by ${next}.`,
+  de: (ref, next) =>
+    `Vorgang ${ref}: Unser Bereitschafts-Notfallteam ist sofort mit allen Angaben zu Ihrer Wohnung alarmiert und meldet sich bis ${next}.`,
+  es: (ref, next) =>
+    `Caso ${ref}: nuestro equipo de emergencias de guardia ya está alertado con los datos de tu apartamento y se pondrá en contacto contigo antes de las ${next}.`,
+  it: (ref, next) =>
+    `Pratica ${ref}: il nostro team di emergenza reperibile è già stato allertato con i dettagli dell'appartamento e la contatterà entro le ${next}.`,
+  fr: (ref, next) =>
+    `Dossier ${ref} : notre équipe d'urgence d'astreinte est immédiatement alertée avec les détails de votre logement et vous contactera d'ici ${next}.`,
+};
+
+const SAFETY_AI_NOTICE: Readonly<Record<FallbackLocale, (org: string) => string>> = {
+  en: (org) =>
+    `(Automated safety alert from ${org}'s AI assistant — a human team member is taking over immediately.)`,
+  de: (org) =>
+    `(Automatische Sicherheitsmeldung des KI-Assistenten von ${org} — ein Mensch aus unserem Team übernimmt sofort.)`,
+  es: (org) =>
+    `(Aviso automático de seguridad del asistente de IA de ${org} — una persona de nuestro equipo toma el caso de inmediato.)`,
+  it: (org) =>
+    `(Avviso automatico di sicurezza dell'assistente IA di ${org} — una persona del nostro team prende subito in carico il caso.)`,
+  fr: (org) =>
+    `(Alerte de sécurité automatique de l'assistant IA de ${org} — un membre humain de notre équipe prend immédiatement le relais.)`,
+};
+
+const HANDOFF_TEAM_DETAIL: Readonly<
+  Record<FallbackLocale, (ref: string, topic: string | null, team: string, next: string) => string>
+> = {
+  en: (ref, topic, team, next) =>
+    `Regarding case ${ref}${topic ? ` (${topic})` : ''}: we have recorded your report with full stay details and assigned it to ${team}, who will review and follow up directly by ${next}.`,
+  de: (ref, topic, team, next) =>
+    `Zu Vorgang ${ref}${topic ? ` (${topic})` : ''}: Wir haben Ihre Meldung mit allen Aufenthaltsdaten erfasst und an ${team} übergeben. Das Team prüft den Fall direkt und meldet sich bis ${next}.`,
+  es: (ref, topic, team, next) =>
+    `Sobre el caso ${ref}${topic ? ` (${topic})` : ''}: hemos registrado tu incidencia con todos los datos de tu estancia y la hemos asignado a ${team}, que revisará el caso y te responderá directamente antes de las ${next}.`,
+  it: (ref, topic, team, next) =>
+    `Per la pratica ${ref}${topic ? ` (${topic})` : ''}: abbiamo registrato la sua segnalazione con tutti i dettagli del soggiorno e l'abbiamo assegnata a ${team}, che esaminerà il caso e la aggiornerà direttamente entro le ${next}.`,
+  fr: (ref, topic, team, next) =>
+    `Concernant le dossier ${ref}${topic ? ` (${topic})` : ''} : nous avons enregistré votre signalement avec les détails de votre séjour et l'avons confié à ${team}, qui vous répondra directement d'ici ${next}.`,
+};
+
 export function composeFirstReply(input: FirstReplyInput): ComposedFirstReply {
   const normalizedLang = normalizeLocale(input.language);
   const fallbackLocale = toFallbackLocale(normalizedLang);
@@ -509,6 +673,7 @@ export function composeFirstReply(input: FirstReplyInput): ComposedFirstReply {
     timeZone: input.timezone,
     now: input.now,
     offsetMinutes: input.isSafetyEmergency ? 15 : 30,
+    locale: normalizedLang,
   });
   const nextUpdateBy = input.nextUpdateBy?.trim() || nextTarget.display;
 
@@ -519,6 +684,37 @@ export function composeFirstReply(input: FirstReplyInput): ComposedFirstReply {
     fallbackLocale,
   );
   const emergencyPlaceholderValue = emergencyNumber ?? 'your local emergency services';
+  const topicLabel = formatLocalizedTopicLabel(input.category, input.subcategory, normalizedLang);
+  const caseRefWithTopic = topicLabel ? `${input.caseReference} (${topicLabel})` : input.caseReference;
+
+  // Hard rule #1: Safety emergency override — NEVER send the generic acknowledgement template
+  // or "I can help you right away". Emit ONLY line-1 localized safety/evacuation instructions +
+  // concise localized emergency handoff with case reference & local nextUpdateBy (+ calm AI tag once).
+  if (input.isSafetyEmergency) {
+    const orgName = input.organizationName?.trim() || 'our support team';
+    const safetyParts: string[] = [
+      renderSafetyPrefix(
+        fallbackLocale,
+        emergencyNumber ?? resolveFallbackEmergencyNumber(input.serviceStandards),
+        input.safetyTriggerId,
+        input.serviceStandards,
+      ),
+      SAFETY_CASE_FOLLOWUP[fallbackLocale](input.caseReference, nextUpdateBy),
+    ];
+    if (!input.alreadyDisclosedInConversation) {
+      safetyParts.push(SAFETY_AI_NOTICE[fallbackLocale](orgName));
+    }
+    const body = safetyParts.join('\n\n').slice(0, 1950);
+    return {
+      body,
+      templateId: `safety_${input.safetyTriggerId ?? 'override'}_${fallbackLocale}`,
+      language: fallbackLocale,
+      knowledgeRefs: [],
+      aiDisclosed: hasAiIdentityDisclosure(body),
+      nextUpdateBy,
+      nextUpdateDueAt: nextTarget.dueAtIso,
+    };
+  }
 
   let templateId: string;
   let templateBody: string;
@@ -528,42 +724,48 @@ export function composeFirstReply(input: FirstReplyInput): ComposedFirstReply {
     const picked = pickFirstReplyTemplate(input.templates, {
       kind,
       language: normalizedLang,
-      caseType: input.isSafetyEmergency ? null : input.caseType,
+      caseType: input.caseType,
     });
-    templateId = input.isSafetyEmergency ? `safety_${input.safetyTriggerId ?? 'override'}_${picked.id}` : picked.id;
-    templateBody = picked.body;
-    resolvedLanguage = picked.language;
+    // Guard against fallback-to-English template when guest wrote in another supported language
+    const pickedBase = picked.language.toLowerCase().split('-')[0];
+    if (fallbackLocale !== 'en' && pickedBase !== fallbackLocale) {
+      templateId = `fallback_${kind}_${fallbackLocale}`;
+      templateBody = GENERIC_FALLBACK_TEMPLATES[fallbackLocale][kind];
+      resolvedLanguage = fallbackLocale;
+    } else {
+      templateId = picked.id;
+      templateBody = picked.body;
+      resolvedLanguage = picked.language;
+    }
   } else {
-    templateId = input.isSafetyEmergency
-      ? `safety_${input.safetyTriggerId ?? 'override'}_${fallbackLocale}`
-      : `fallback_${kind}_${fallbackLocale}`;
+    templateId = `fallback_${kind}_${fallbackLocale}`;
     templateBody = GENERIC_FALLBACK_TEMPLATES[fallbackLocale][kind];
     resolvedLanguage = fallbackLocale;
   }
 
-  const interpolatedBody = interpolatePlaceholders(templateBody, {
-    guestFirstName: safeName,
-    caseReference: input.caseReference,
-    nextUpdateBy,
-    emergencyNumber: emergencyPlaceholderValue,
-  });
+  // For human_escalation / no-playbook handoff, ensure all 4 service_standards elements
+  // (specific topic, concrete step now, WHO is handling it, local nextUpdateBy) are explicitly stated.
+  let interpolatedBody: string;
+  if (kind === 'human_escalation' && input.ownerTeamLabel) {
+    interpolatedBody = HANDOFF_TEAM_DETAIL[fallbackLocale](
+      input.caseReference,
+      topicLabel,
+      input.ownerTeamLabel,
+      nextUpdateBy,
+    );
+  } else {
+    interpolatedBody = interpolatePlaceholders(templateBody, {
+      guestFirstName: safeName,
+      caseReference: caseRefWithTopic,
+      nextUpdateBy,
+      emergencyNumber: emergencyPlaceholderValue,
+    });
+  }
 
   const parts: string[] = [];
 
-  // Hard rule #1: Deterministic safety/evacuation instructions + emergency number ALWAYS on line 1
-  if (input.isSafetyEmergency) {
-    parts.push(
-      renderSafetyPrefix(
-        fallbackLocale,
-        emergencyNumber ?? resolveFallbackEmergencyNumber(input.serviceStandards),
-        input.safetyTriggerId,
-        input.serviceStandards,
-      ),
-    );
-  }
-
-  // Hard rule #2 (EU AI Act Art. 50): Mandatory AI identity disclosure on first contact & failsafe template
-  if (!hasAiIdentityDisclosure(interpolatedBody)) {
+  // Hard rule #2 (EU AI Act Art. 50): AI identity disclosure ONCE per conversation
+  if (!input.alreadyDisclosedInConversation && !hasAiIdentityDisclosure(interpolatedBody)) {
     const disclosure = resolveAiDisclosureLine({
       standards: input.serviceStandards,
       language: normalizedLang,
@@ -575,7 +777,7 @@ export function composeFirstReply(input: FirstReplyInput): ComposedFirstReply {
   parts.push(interpolatedBody);
 
   const knowledgeRefs: string[] = [];
-  if (input.verifiedKbFact && !input.isSafetyEmergency) {
+  if (input.verifiedKbFact) {
     const safeFact = redactSensitiveText(input.verifiedKbFact.summary, input.extraSecrets).trim();
     if (safeFact.length > 0) {
       parts.push(safeFact);

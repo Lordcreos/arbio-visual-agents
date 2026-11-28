@@ -184,58 +184,89 @@ export async function sweepExpiredTriageJobs(params: {
       currentVersion = escRes.caseVersion;
     }
 
-    const composed = composeFirstReply({
-      language: job.guest_language,
-      decision: 'human_escalation',
-      templateKind: 'failsafe',
-      caseReference: job.reference,
-      caseType: null,
-      isSafetyEmergency: false,
-      guestFirstName: job.guest_first_name || 'Guest',
-      organizationName: job.organization_name,
-      templates,
-      serviceStandards,
-      now,
-    });
+    // Do not send a duplicate ack if this case already received a public agent reply (e.g. 45 s template)
+    const existingCaseReplies = await params.sql<{ id: string }[]>`
+      select id from public.messages
+      where case_id = ${job.case_id}::uuid
+        and organization_id = ${job.organization_id}::uuid
+        and author_type = 'agent'
+        and visibility = 'public'
+      limit 1
+    `;
+    if (existingCaseReplies.length === 0) {
+      const priorConvAgent = await params.sql<{ ok: number }[]>`
+        select 1 as ok from public.messages
+        where conversation_id = ${job.conversation_id}::uuid
+          and organization_id = ${job.organization_id}::uuid
+          and author_type = 'agent'
+          and visibility = 'public'
+        limit 1
+      `;
+      const tzRows = await params.sql<{ timezone: string | null; country: string | null }[]>`
+        select pn.timezone, pn.country
+        from public.cases c
+        join public.reservations r on r.id = c.reservation_id and r.organization_id = c.organization_id
+        join public.units u on u.id = r.unit_id and u.organization_id = r.organization_id
+        left join public.property_nodes pn on pn.organization_id = u.organization_id and pn.pms_id = u.parent_pms_id
+        where c.id = ${job.case_id}::uuid and c.organization_id = ${job.organization_id}::uuid
+        limit 1
+      `;
+      const composed = composeFirstReply({
+        language: job.guest_language,
+        decision: 'human_escalation',
+        templateKind: 'failsafe',
+        caseReference: job.reference,
+        caseType: null,
+        isSafetyEmergency: false,
+        guestFirstName: job.guest_first_name || 'Guest',
+        organizationName: job.organization_name,
+        templates,
+        serviceStandards,
+        timezone: tzRows[0]?.timezone ?? null,
+        country: tzRows[0]?.country ?? null,
+        alreadyDisclosedInConversation: priorConvAgent.length > 0,
+        now,
+      });
 
-    const pubRes = await params.toolExecutor.executeTool({
-      tool: 'publish_customer_update',
-      idempotencyKey: `first-reply:${job.case_id}`,
-      organizationId: job.organization_id,
-      caseId: job.case_id,
-      expectedCaseVersion: currentVersion,
-      actor: { type: 'agent', agentId: 'concierge', runId },
-      input: {
+      const pubRes = await params.toolExecutor.executeTool({
+        tool: 'publish_customer_update',
+        idempotencyKey: `first-reply:${job.case_id}`,
+        organizationId: job.organization_id,
         caseId: job.case_id,
-        conversationId: job.conversation_id,
-        body: composed.body,
-        language: composed.language,
-        purpose: 'first_reply',
-        factRefs: [
-          { type: 'triage', id: persisted.decision.id },
-          { type: 'case', id: job.case_id },
-        ],
-      },
-    });
-    if (pubRes.status === 'ok' && pubRes.caseVersion !== null) {
-      currentVersion = pubRes.caseVersion;
+        expectedCaseVersion: currentVersion,
+        actor: { type: 'agent', agentId: 'concierge', runId },
+        input: {
+          caseId: job.case_id,
+          conversationId: job.conversation_id,
+          body: composed.body,
+          language: composed.language,
+          purpose: 'first_reply',
+          factRefs: [
+            { type: 'triage', id: persisted.decision.id },
+            { type: 'case', id: job.case_id },
+          ],
+        },
+      });
+      if (pubRes.status === 'ok' && pubRes.caseVersion !== null) {
+        currentVersion = pubRes.caseVersion;
+      }
+
+      await params.toolExecutor.executeTool({
+        tool: 'set_followup_timer',
+        idempotencyKey: `first-reply-followup:${job.case_id}`,
+        organizationId: job.organization_id,
+        caseId: job.case_id,
+        expectedCaseVersion: currentVersion,
+        actor: { type: 'agent', agentId: 'concierge', runId },
+        input: {
+          caseId: job.case_id,
+          kind: 'guest_update',
+          dueAt: composed.nextUpdateDueAt,
+          owner: { type: 'queue', queue: defaultQueue },
+          note: `Promised failsafe follow-up update by ${composed.nextUpdateBy}`,
+        },
+      });
     }
-
-    await params.toolExecutor.executeTool({
-      tool: 'set_followup_timer',
-      idempotencyKey: `first-reply-followup:${job.case_id}`,
-      organizationId: job.organization_id,
-      caseId: job.case_id,
-      expectedCaseVersion: currentVersion,
-      actor: { type: 'agent', agentId: 'concierge', runId },
-      input: {
-        caseId: job.case_id,
-        kind: 'guest_update',
-        dueAt: composed.nextUpdateDueAt,
-        owner: { type: 'queue', queue: defaultQueue },
-        note: `Promised failsafe follow-up update by ${composed.nextUpdateBy}`,
-      },
-    });
 
     await params.sql`
       update public.agent_runs

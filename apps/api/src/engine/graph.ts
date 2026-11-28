@@ -47,6 +47,7 @@ import { z } from 'zod';
 import type { ModelAdapter } from '../agents/model-adapter.js';
 import {
   detectSafetyOrVulnerabilityOverride,
+  formatLocalTimeForGuest,
   hasAiIdentityDisclosure,
   resolveAiDisclosureLine,
 } from '../agents/service-standards.js';
@@ -140,6 +141,26 @@ export const CaseGraphAnnotation = Annotation.Root({
   language: Annotation<string>(),
   defaultQueueRef: Annotation<string>(),
   t0Ms: Annotation<number>(),
+  firstReplyMessageId: Annotation<string | null>({
+    reducer: (_a, b) => b,
+    default: () => null,
+  }),
+  firstReplyNextUpdateDueAt: Annotation<string | null>({
+    reducer: (_a, b) => b,
+    default: () => null,
+  }),
+  conversationHasPriorAgentMessage: Annotation<boolean>({
+    reducer: (_a, b) => b,
+    default: () => false,
+  }),
+  isSafetyEmergency: Annotation<boolean>({
+    reducer: (_a, b) => b,
+    default: () => false,
+  }),
+  safetyTriggerId: Annotation<string | null>({
+    reducer: (_a, b) => b,
+    default: () => null,
+  }),
 
   // Plan derived by router_supervisor from `playbook.steps`
   hasAutonomousPlaybook: Annotation<boolean>({
@@ -385,18 +406,87 @@ const ConciergeUpdateSchema = z.object({
   message: z.string().min(20).max(1600),
 });
 
-function formatUpdateWindow(dueIso: string, locale: string): string {
-  try {
-    const fmt = new Intl.DateTimeFormat(locale || 'en', {
-      hour: '2-digit',
-      minute: '2-digit',
-      hour12: false,
-      timeZone: 'UTC',
-    });
-    return `${fmt.format(new Date(dueIso))} UTC`;
-  } catch {
-    return `${dueIso.slice(11, 16)} UTC`;
-  }
+function formatUpdateWindow(
+  dueIso: string,
+  locale: string,
+  timeZone?: string | null,
+): string {
+  return formatLocalTimeForGuest(dueIso, timeZone, locale);
+}
+
+function buildLocalizedActionSummaries(params: {
+  language: string;
+  hasServiceRequest: boolean;
+  rootCauseSummary: string | null;
+  couponCode: string | null;
+  couponAmountMinor: number | null;
+  couponCurrency: string | null;
+  hasApprovalProposal: boolean;
+}): { opsSummary: string; compSummary: string } {
+  const lang = params.language.toLowerCase().slice(0, 2);
+  const amountText =
+    params.couponAmountMinor !== null && params.couponCurrency
+      ? `${(params.couponAmountMinor / 100).toFixed(2)} ${params.couponCurrency}`
+      : '';
+
+  const opsCopy: Record<string, { srv: string; esc: string }> = {
+    en: {
+      srv: 'We have submitted a service request to the responsible provider (status: requested, awaiting provider confirmation).',
+      esc: 'Your case has been escalated to our on-call operations team with all verified details.',
+    },
+    de: {
+      srv: 'Wir haben eine Serviceanfrage an den zuständigen Dienstleister übermittelt (Status: angefragt, Rückmeldung steht noch aus).',
+      esc: 'Ihr Vorgang wurde mit allen geprüften Angaben an unser Bereitschaftsteam übergeben.',
+    },
+    es: {
+      srv: 'Hemos enviado una solicitud de servicio al proveedor correspondiente (estado: solicitada, pendiente de confirmación del proveedor).',
+      esc: 'Tu caso ha sido asignado a nuestro equipo de operaciones de guardia con todos los detalles verificados.',
+    },
+    it: {
+      srv: 'Abbiamo inviato una richiesta di intervento al fornitore competente (stato: richiesta inviata, in attesa di conferma).',
+      esc: 'La sua pratica è stata assegnata al nostro team operativo reperibile con tutti i dettagli verificati.',
+    },
+    fr: {
+      srv: "Nous avons transmis une demande d'intervention au prestataire compétent (statut : demandée, en attente de confirmation).",
+      esc: "Votre dossier a été transmis à notre équipe d'opérations d'astreinte avec tous les éléments vérifiés.",
+    },
+  };
+
+  const compCopy: Record<string, { coupon: string; approval: string }> = {
+    en: {
+      coupon: `A goodwill test coupon of ${amountText} has been issued (code: ${params.couponCode ?? ''}, test commercial policy).`,
+      approval:
+        'A compensation proposal has been prepared against our policy and submitted to our review team for approval (not yet approved or confirmed).',
+    },
+    de: {
+      coupon: `Ein Kulanz-Testgutschein über ${amountText} wurde ausgestellt (Code: ${params.couponCode ?? ''}, Test-Kulanzrichtlinie).`,
+      approval:
+        'Ein Entschädigungsvorschlag gemäß Richtlinie wurde vorbereitet und zur Freigabe an unser Team übermittelt (noch nicht bestätigt).',
+    },
+    es: {
+      coupon: `Se ha emitido un cupón de cortesía de prueba por ${amountText} (código: ${params.couponCode ?? ''}, política comercial de prueba).`,
+      approval:
+        'Se ha preparado una propuesta de compensación según nuestra política y se ha enviado a nuestro equipo para su aprobación (aún no confirmada).',
+    },
+    it: {
+      coupon: `È stato emesso un buono di cortesia di prova di ${amountText} (codice: ${params.couponCode ?? ''}, politica commerciale di prova).`,
+      approval:
+        'È stata preparata una proposta di compensazione secondo la nostra politica e inviata al nostro team per approvazione (non ancora confermata).',
+    },
+    fr: {
+      coupon: `Un bon commercial de test de ${amountText} a été émis (code : ${params.couponCode ?? ''}, politique commerciale de test).`,
+      approval:
+        "Une proposition de compensation a été préparée selon notre politique et soumise à notre équipe pour validation (pas encore confirmée).",
+    },
+  };
+
+  const o = opsCopy[lang] ?? opsCopy['en']!;
+  const c = compCopy[lang] ?? compCopy['en']!;
+
+  const opsSummary = params.hasServiceRequest ? o.srv : '';
+  const compSummary = params.couponCode ? c.coupon : params.hasApprovalProposal ? c.approval : '';
+
+  return { opsSummary, compSummary };
 }
 
 function buildLocalizedConsolidatedFallback(params: {
@@ -1493,7 +1583,10 @@ export function buildCaseResolutionGraph(
     }
 
     // Before pausing on interrupt(): set followup_timer + publish honest guest update + mark case handled!
-    const nextUpdateBy = state.nextUpdateBy ?? new Date(Date.now() + 30 * 60_000).toISOString();
+    const nextUpdateBy =
+      state.nextUpdateBy ??
+      state.firstReplyNextUpdateDueAt ??
+      new Date(Date.now() + 30 * 60_000).toISOString();
     let followUpTimerId = state.followUpTimerId;
     if (!followUpTimerId && state.coordinatorRunId) {
       const timerRes = await toolCaller.call({
@@ -1518,26 +1611,29 @@ export function buildCaseResolutionGraph(
     let modelCallsAdded = 0;
 
     if (!consolidatedMessageId && state.coordinatorRunId && context.conversationControl.mode === 'agents') {
-      const nextLabel = formatUpdateWindow(nextUpdateBy, state.language);
-      const opsSummary = state.opsOutput
-        ? state.serviceRequestIds.length > 0
-          ? `Operational request logged (${state.opsOutput.rootCauseSummary}). Status: requested (awaiting provider confirmation).`
-          : `Operational verification complete: ${state.opsOutput.rootCauseSummary}`
-        : '';
-      const compSummary =
-        'A compensation proposal has been prepared against our policy and submitted to our colleague for review (not yet approved or confirmed).';
+      const nextLabel = formatUpdateWindow(nextUpdateBy, state.language, context.timezone);
+      const localized = buildLocalizedActionSummaries({
+        language: state.language,
+        hasServiceRequest: state.serviceRequestIds.length > 0,
+        rootCauseSummary: state.opsOutput?.rootCauseSummary ?? null,
+        couponCode: null,
+        couponAmountMinor: null,
+        couponCurrency: null,
+        hasApprovalProposal: Boolean(approvalRequestId),
+      });
 
       const msgGen = await buildConsolidatedMessage({
         context,
         modelAdapter,
         semaphore,
         language: state.language,
-        opsSummary,
-        compSummary,
+        opsSummary: localized.opsSummary,
+        compSummary: localized.compSummary,
         handlingClass,
         nextUpdateLabel: nextLabel,
         useModel: deps.useModelForConsolidatedUpdate ?? true,
         safetyTriggerId,
+        isFirstPublicReply: !state.conversationHasPriorAgentMessage && !state.firstReplyMessageId,
       });
       modelCallsAdded = msgGen.modelCalls;
 
@@ -1656,12 +1752,37 @@ export function buildCaseResolutionGraph(
 
     let postApprovalMessageId: string | null = null;
     if (context.conversationControl.mode === 'agents') {
+      const lang2 = state.language.slice(0, 2).toLowerCase();
+      const postCopy: Record<string, { approve: string; reject: string; changes: string }> = {
+        en: {
+          approve: `Update on case ${state.caseReference}: our team approved the proposal. ${decision.executed ? 'It has been submitted and recorded on your case.' : 'We are completing the recorded action now.'}`,
+          reject: `Update on case ${state.caseReference}: our team reviewed the proposal and was unable to approve it${decision.reason ? ` (${decision.reason})` : ''}. Please reply if you have further questions.`,
+          changes: `Update on case ${state.caseReference}: our team requested an adjustment to the proposal and is updating it now.`,
+        },
+        de: {
+          approve: `Update zu Vorgang ${state.caseReference}: Unser Team hat den Vorschlag freigegeben. ${decision.executed ? 'Die Maßnahme wurde übermittelt und in Ihrem Vorgang erfasst.' : 'Wir führen den erfassten Schritt jetzt aus.'}`,
+          reject: `Update zu Vorgang ${state.caseReference}: Unser Team konnte den Vorschlag nach Prüfung nicht freigeben${decision.reason ? ` (${decision.reason})` : ''}. Melden Sie sich gern bei weiteren Fragen.`,
+          changes: `Update zu Vorgang ${state.caseReference}: Unser Team hat eine Anpassung am Vorschlag angefordert und aktualisiert ihn gerade.`,
+        },
+        es: {
+          approve: `Actualización sobre el caso ${state.caseReference}: nuestro equipo aprobó la propuesta. ${decision.executed ? 'Ya ha sido tramitada y registrada en tu caso.' : 'Estamos completando la acción registrada ahora.'}`,
+          reject: `Actualización sobre el caso ${state.caseReference}: nuestro equipo revisó la propuesta y no pudo aprobarla${decision.reason ? ` (${decision.reason})` : ''}. Responde si tienes alguna duda.`,
+          changes: `Actualización sobre el caso ${state.caseReference}: nuestro equipo solicitó un ajuste en la propuesta y la está actualizando ahora.`,
+        },
+        it: {
+          approve: `Aggiornamento sulla pratica ${state.caseReference}: il nostro team ha approvato la proposta. ${decision.executed ? 'È stata inoltrata e registrata sulla sua pratica.' : 'Stiamo completando ora l\'azione registrata.'}`,
+          reject: `Aggiornamento sulla pratica ${state.caseReference}: il nostro team ha esaminato la proposta e non ha potuto approvarla${decision.reason ? ` (${decision.reason})` : ''}. Ci risponda pure per qualsiasi domanda.`,
+          changes: `Aggiornamento sulla pratica ${state.caseReference}: il nostro team ha richiesto una modifica alla proposta e la sta aggiornando ora.`,
+        },
+        fr: {
+          approve: `Mise à jour du dossier ${state.caseReference} : notre équipe a approuvé la proposition. ${decision.executed ? 'Elle a été transmise et enregistrée sur votre dossier.' : "Nous finalisons l'action enregistrée maintenant."}`,
+          reject: `Mise à jour du dossier ${state.caseReference} : notre équipe a examiné la proposition et n'a pas pu l'approuver${decision.reason ? ` (${decision.reason})` : ''}. N'hésitez pas à répondre si vous avez des questions.`,
+          changes: `Mise à jour du dossier ${state.caseReference} : notre équipe a demandé un ajustement de la proposition et la met à jour maintenant.`,
+        },
+      };
+      const c = postCopy[lang2] ?? postCopy['en']!;
       const body =
-        decision.decision === 'approve'
-          ? `Update on case ${state.caseReference}: our colleague approved the proposal (${decision.action}). ${decision.executed ? 'It has been submitted and recorded on your case.' : 'We are completing the recorded action now.'}`
-          : decision.decision === 'reject'
-            ? `Update on case ${state.caseReference}: our colleague reviewed the proposal and was unable to approve it${decision.reason ? ` (${decision.reason})` : ''}. Please reply if you have further questions.`
-            : `Update on case ${state.caseReference}: our colleague requested an adjustment to the proposal and our team is updating it now.`;
+        decision.decision === 'approve' ? c.approve : decision.decision === 'reject' ? c.reject : c.changes;
 
       const pubRes = await toolCaller.call({
         tool: 'publish_customer_update',
@@ -1836,7 +1957,10 @@ export function buildCaseResolutionGraph(
     const handlingClass = classifyHandling({ needsPerson, pendingCount: pending.length });
 
     // ALWAYS schedule a persisted `followup_timers` row for Class B & C so the guest never waits in silence
-    const nextUpdateBy = new Date(Date.now() + 30 * 60_000).toISOString();
+    const nextUpdateBy =
+      state.nextUpdateBy ??
+      state.firstReplyNextUpdateDueAt ??
+      new Date(Date.now() + 30 * 60_000).toISOString();
     let followUpTimerId = state.followUpTimerId;
     if (handlingClass !== 'A_closed' && !followUpTimerId && state.coordinatorRunId) {
       const timerRes = await toolCaller.call({
@@ -1856,33 +1980,73 @@ export function buildCaseResolutionGraph(
       }
     }
 
-    const nextLabel = formatUpdateWindow(nextUpdateBy, state.language);
-    const opsSummary = state.opsOutput
-      ? state.serviceRequestIds.length > 0
-        ? `Operational request logged (${state.opsOutput.rootCauseSummary}). Status: requested (awaiting provider confirmation).`
-        : `Assessment logged: ${state.opsOutput.rootCauseSummary}`
-      : 'Escalated to our on-call team.';
+    const nextLabel = formatUpdateWindow(nextUpdateBy, state.language, context.timezone);
+    const effectiveSafety = isSafetyHazardCase || state.isSafetyEmergency;
+    const effectiveSafetyTriggerId = safetyTriggerId ?? state.safetyTriggerId;
 
-    const compSummary =
-      couponCode && state.compOutput?.assessment
-        ? `A goodwill test coupon of ${(state.compOutput.assessment.amountMinor / 100).toFixed(2)} ${state.compOutput.assessment.currency} has been issued (code: ${couponCode}, test commercial policy).`
-        : '';
+    // Rule #1 (No duplicate acknowledgements): only send a 2nd guest message if concrete NEW
+    // actions occurred after the first reply (service dispatched, coupon issued, approval submitted).
+    // For safety overrides and pure human/no-playbook escalations whose first reply already gave
+    // the full honest status + team + nextUpdateBy, NEVER publish a redundant 2nd message!
+    const hasMaterialNewInfo =
+      !effectiveSafety &&
+      (state.serviceRequestIds.length > 0 ||
+        Boolean(couponCode) ||
+        Boolean(state.approvalRequestId));
+
+    const localized = buildLocalizedActionSummaries({
+      language: state.language,
+      hasServiceRequest: state.serviceRequestIds.length > 0,
+      rootCauseSummary: state.opsOutput?.rootCauseSummary ?? null,
+      couponCode,
+      couponAmountMinor: couponCode && state.compOutput?.assessment ? state.compOutput.assessment.amountMinor : null,
+      couponCurrency: couponCode && state.compOutput?.assessment ? state.compOutput.assessment.currency : null,
+      hasApprovalProposal: Boolean(state.approvalRequestId),
+    });
 
     let consolidatedMessageId = state.consolidatedMessageId;
     let modelCallsAdded = 0;
 
-    if (!consolidatedMessageId && state.coordinatorRunId && context.conversationControl.mode === 'agents') {
+    // Defense-in-depth against concurrent workers: if no material NEW action occurred, check if a
+    // public agent reply already exists for this case (either in state or persisted in DB) and reuse it.
+    let existingCaseReplyId = state.firstReplyMessageId;
+    if (!consolidatedMessageId && !hasMaterialNewInfo && !existingCaseReplyId) {
+      try {
+        const existingRows = await sql<{ id: string }[]>`
+          select id from public.messages
+          where case_id = ${state.caseId}::uuid
+            and organization_id = ${state.organizationId}::uuid
+            and author_type = 'agent'
+            and visibility = 'public'
+          order by seq asc
+          limit 1
+        `;
+        existingCaseReplyId = existingRows[0]?.id ?? null;
+      } catch {
+        existingCaseReplyId = null;
+      }
+    }
+
+    if (!consolidatedMessageId && existingCaseReplyId && !hasMaterialNewInfo) {
+      // Reuse the honest first reply as the guest-informed message; do NOT send a duplicate ack.
+      consolidatedMessageId = existingCaseReplyId;
+    } else if (
+      !consolidatedMessageId &&
+      state.coordinatorRunId &&
+      context.conversationControl.mode === 'agents'
+    ) {
       const msgGen = await buildConsolidatedMessage({
         context,
         modelAdapter,
         semaphore,
         language: state.language,
-        opsSummary,
-        compSummary,
+        opsSummary: localized.opsSummary,
+        compSummary: localized.compSummary,
         handlingClass,
         nextUpdateLabel: nextLabel,
         useModel: deps.useModelForConsolidatedUpdate ?? true,
-        safetyTriggerId,
+        safetyTriggerId: effectiveSafetyTriggerId,
+        isFirstPublicReply: !state.conversationHasPriorAgentMessage && !state.firstReplyMessageId,
       });
       modelCallsAdded = msgGen.modelCalls;
 
@@ -2109,14 +2273,18 @@ export async function buildConsolidatedMessage(params: {
             `Write a concise, warm, strictly honest update in language "${params.language}".`,
             ...(isFirstPublicReply
               ? [`MANDATORY EU AI Act Art. 50 disclosure (first contact): begin with "${disclosureLine}".`]
-              : []),
+              : [
+                  'This is a follow-up update after an initial reply was ALREADY sent: DO NOT repeat greetings like "Thank you for reaching out", DO NOT repeat the AI assistant introduction, and state ONLY the NEW concrete action(s) taken plus the case reference and next update time.',
+                ]),
             'HARD RULES:',
+            `- Write ENTIRELY in language "${params.language}" — zero words in any other language.`,
+            `- Always include the exact case reference "${context.caseData.reference}" so multi-case conversations stay unambiguous.`,
             '- You are an AI assistant: NEVER claim or imply to be human.',
             '- Only talk about the topic the guest reported; NEVER mention unrelated equipment (locks, boilers, routers) that is not in confirmedOperationalState.',
             '- NEVER promise a technician arrival time or that a provider confirmed (always say "requested").',
             '- NEVER claim a refund is paid or in the guest account.',
             '- NEVER state any unapproved compensation amount (only mention a coupon code if explicitly present in confirmedCommercialState).',
-            `- ALWAYS include the commitment: next update before ${params.nextUpdateLabel}.`,
+            `- ALWAYS include the local-time commitment: next update by ${params.nextUpdateLabel} (NEVER write "UTC").`,
             '- NEVER include door codes, PINs, network names, or internal reasoning.',
           ].join('\n'),
           prompt: JSON.stringify({

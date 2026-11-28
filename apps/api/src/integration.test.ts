@@ -78,22 +78,44 @@ const reachable = await isLocalSupabaseReachable();
 describe.skipIf(!reachable)('integration against local Supabase (Auth + Postgres)', () => {
   let db: Database;
 
-  // Ephemeral fixture IDs created & cleaned up strictly by this test suite
+  // Ephemeral fixture IDs created & cleaned up strictly inside a throwaway organization
+  // (NEVER inserts units, reservations, or cases into the seeded `arbio` org or `guest.dev@example.com`).
+  const testOrgId = randomUUID();
+  const otherOrgId = randomUUID();
+  const testGuestId = randomUUID();
+  const testAuditorId = randomUUID();
   const unitId = randomUUID();
   const reservationId = randomUUID();
   const conversationId = randomUUID();
   const caseId = randomUUID();
   const runId = randomUUID();
-  const otherOrgId = randomUUID();
   const ephemeralTag = randomUUID().slice(0, 8);
 
   beforeAll(async () => {
     db = createDatabase(LOCAL_DATABASE_URL);
 
-    // Insert ephemeral domain rows for the transactional tool executor tests
+    // Create two isolated throwaway organizations + throwaway users for transactional executor tests
     await db.sql`
       insert into public.organizations (id, slug, name)
-      values (${otherOrgId}::uuid, ${`test-org-${ephemeralTag}`}, 'Ephemeral Test Org')
+      values
+        (${testOrgId}::uuid, ${`it-org-a-${ephemeralTag}`}, 'Integration Ephemeral Org A'),
+        (${otherOrgId}::uuid, ${`it-org-b-${ephemeralTag}`}, 'Integration Ephemeral Org B')
+    `;
+
+    await db.sql`
+      insert into auth.users (id, instance_id, aud, role, email, raw_app_meta_data, raw_user_meta_data, created_at, updated_at)
+      values
+        (${testGuestId}::uuid, '00000000-0000-0000-0000-000000000000', 'authenticated', 'authenticated',
+         ${`it-guest-${ephemeralTag}@example.test`}, '{}'::jsonb, '{}'::jsonb, now(), now()),
+        (${testAuditorId}::uuid, '00000000-0000-0000-0000-000000000000', 'authenticated', 'authenticated',
+         ${`it-auditor-${ephemeralTag}@example.test`}, '{}'::jsonb, '{}'::jsonb, now(), now())
+    `;
+
+    await db.sql`
+      insert into public.profiles (id, org_id, role, display_name, locale)
+      values
+        (${testGuestId}::uuid, ${testOrgId}::uuid, 'guest', 'Ephemeral Test Guest', 'en'),
+        (${testAuditorId}::uuid, ${testOrgId}::uuid, 'auditor', 'Ephemeral Test Auditor', 'en')
     `;
 
     await db.sql`
@@ -102,7 +124,7 @@ describe.skipIf(!reachable)('integration against local Supabase (Auth + Postgres
       )
       values (
         ${unitId}::uuid,
-        ${SEEDED_ORG_ID}::uuid,
+        ${testOrgId}::uuid,
         ${`unt-test-${ephemeralTag}`},
         ${`pms-test-${ephemeralTag}`},
         ${`lst-test-${ephemeralTag}`},
@@ -123,10 +145,10 @@ describe.skipIf(!reachable)('integration against local Supabase (Auth + Postgres
       )
       values (
         ${reservationId}::uuid,
-        ${SEEDED_ORG_ID}::uuid,
+        ${testOrgId}::uuid,
         ${`rsv-test-${ephemeralTag}`},
         ${unitId}::uuid,
-        ${SEEDED_GUEST_ID}::uuid,
+        ${testGuestId}::uuid,
         'direct',
         'Integration Test Listing',
         'during_stay',
@@ -135,7 +157,7 @@ describe.skipIf(!reachable)('integration against local Supabase (Auth + Postgres
         '2026-11-30',
         25000, 'EUR',
         25000, 'EUR',
-        '{"fullName":"Dev Guest"}'::jsonb
+        '{"fullName":"Ephemeral Guest"}'::jsonb
       )
     `;
 
@@ -145,8 +167,8 @@ describe.skipIf(!reachable)('integration against local Supabase (Auth + Postgres
       )
       values (
         ${conversationId}::uuid,
-        ${SEEDED_ORG_ID}::uuid,
-        ${SEEDED_GUEST_ID}::uuid,
+        ${testOrgId}::uuid,
+        ${testGuestId}::uuid,
         ${reservationId}::uuid,
         'chat',
         'en'
@@ -159,7 +181,7 @@ describe.skipIf(!reachable)('integration against local Supabase (Auth + Postgres
       )
       values (
         ${caseId}::uuid,
-        ${SEEDED_ORG_ID}::uuid,
+        ${testOrgId}::uuid,
         ${conversationId}::uuid,
         ${reservationId}::uuid,
         'apartment_equipment',
@@ -173,7 +195,7 @@ describe.skipIf(!reachable)('integration against local Supabase (Auth + Postgres
       )
       values (
         ${runId}::uuid,
-        ${SEEDED_ORG_ID}::uuid,
+        ${testOrgId}::uuid,
         ${caseId}::uuid,
         'concierge',
         'running'
@@ -183,9 +205,8 @@ describe.skipIf(!reachable)('integration against local Supabase (Auth + Postgres
 
   afterAll(async () => {
     if (!db) return;
-    // Clean up only rows created by this test suite (note action_events is append-only by design,
-    // so we remove our dependent rows cleanly where allowed; action_events references case_id).
-    // Disable no triggers — leave seeded rows completely intact.
+    // Clean up all removable ephemeral rows; action_events is append-only so testOrgId stays isolated
+    // and never touches SEEDED_ORG_ID or guest.dev@example.com.
     try {
       const conciergeKey = namespacedIdempotencyKey(
         { type: 'agent', agentId: 'concierge', runId },
@@ -334,7 +355,7 @@ describe.skipIf(!reachable)('integration against local Supabase (Auth + Postgres
     const first = await executor.executeTool({
       tool: 'escalate_to_human',
       idempotencyKey: idemKey,
-      organizationId: SEEDED_ORG_ID,
+      organizationId: testOrgId,
       caseId,
       expectedCaseVersion: 0,
       actor: { type: 'agent', agentId: 'concierge', runId },
@@ -351,7 +372,7 @@ describe.skipIf(!reachable)('integration against local Supabase (Auth + Postgres
     const replay = await executor.executeTool({
       tool: 'escalate_to_human',
       idempotencyKey: idemKey,
-      organizationId: SEEDED_ORG_ID,
+      organizationId: testOrgId,
       caseId,
       expectedCaseVersion: 0,
       actor: { type: 'agent', agentId: 'concierge', runId },
@@ -381,12 +402,12 @@ describe.skipIf(!reachable)('integration against local Supabase (Auth + Postgres
     const stale = await executor.executeTool({
       tool: 'escalate_to_human',
       idempotencyKey: `it-${ephemeralTag}-stale-1`,
-      organizationId: SEEDED_ORG_ID,
+      organizationId: testOrgId,
       caseId,
       expectedCaseVersion: 0,
-      actor: { type: 'user', userId: SEEDED_AUDITOR_ID },
+      actor: { type: 'user', userId: testAuditorId },
       input: { caseId, reason: 'Stale auditor escalation', queue: 'ops' },
-    }, { kind: 'user', userId: SEEDED_AUDITOR_ID, organizationId: SEEDED_ORG_ID, role: 'auditor' });
+    }, { kind: 'user', userId: testAuditorId, organizationId: testOrgId, role: 'auditor' });
     expect(stale.status).toBe('conflict');
     if (stale.status === 'conflict') {
       expect(stale.currentCaseVersion).toBe(1);
@@ -396,7 +417,7 @@ describe.skipIf(!reachable)('integration against local Supabase (Auth + Postgres
     const denied = await executor.executeTool({
       tool: 'escalate_to_human',
       idempotencyKey: `it-${ephemeralTag}-denied-1`,
-      organizationId: SEEDED_ORG_ID,
+      organizationId: testOrgId,
       caseId,
       expectedCaseVersion: 1,
       actor: { type: 'agent', agentId: 'operations', runId },
@@ -421,7 +442,7 @@ describe.skipIf(!reachable)('integration against local Supabase (Auth + Postgres
     const failed = await executor.executeTool({
       tool: 'escalate_to_human',
       idempotencyKey: rollbackKey,
-      organizationId: SEEDED_ORG_ID,
+      organizationId: testOrgId,
       caseId,
       expectedCaseVersion: 1,
       actor: { type: 'agent', agentId: 'concierge', runId },
@@ -437,7 +458,7 @@ describe.skipIf(!reachable)('integration against local Supabase (Auth + Postgres
     `;
     const [idemCountAfter] = await db.sql<{ count: string }[]>`
       select count(*)::text as count from public.idempotency_keys
-      where organization_id = ${SEEDED_ORG_ID}::uuid
+      where organization_id = ${testOrgId}::uuid
         and key = ${namespacedIdempotencyKey({ type: 'agent', agentId: 'concierge', runId }, rollbackKey)}
     `;
     const [caseRowAfter] = await db.sql<{ version: number }[]>`

@@ -33,6 +33,7 @@ import {
 import type { BaseCheckpointSaver } from '@langchain/langgraph';
 import type postgres from 'postgres';
 import type { ModelAdapter } from '../agents/model-adapter.js';
+import { formatLocalTimeForGuest } from '../agents/service-standards.js';
 import {
   registerReviewDecidedListener,
   type ReviewDecidedNotification,
@@ -285,7 +286,24 @@ export function createResolutionWorker(deps: CreateResolutionWorkerDeps): Resolu
     for (const t of dueTimers) {
       followupsFired += 1;
       const nextDueIso = new Date(now.getTime() + 30 * 60_000).toISOString();
-      const nextLabel = `${nextDueIso.slice(11, 16)} UTC`;
+      const tzRows = await deps.sql<{ timezone: string | null }[]>`
+        select pn.timezone
+        from public.cases c
+        join public.reservations r on r.id = c.reservation_id and r.organization_id = c.organization_id
+        join public.units u on u.id = r.unit_id and u.organization_id = r.organization_id
+        left join public.property_nodes pn on pn.organization_id = u.organization_id and pn.pms_id = u.parent_pms_id
+        where c.id = ${t.case_id}::uuid and c.organization_id = ${t.organization_id}::uuid
+        limit 1
+      `;
+      const lang2 = t.lang.slice(0, 2).toLowerCase();
+      const nextLabel = formatLocalTimeForGuest(nextDueIso, tzRows[0]?.timezone ?? null, lang2);
+      const heartbeatCopy: Readonly<Record<string, string>> = {
+        en: `Update on case ${t.reference}: we are still actively following up on the pending step and have not forgotten your request. Next update by ${nextLabel}.`,
+        de: `Update zu Vorgang ${t.reference}: Wir verfolgen den offenen Schritt weiterhin aktiv nach. Nächstes Update bis ${nextLabel}.`,
+        es: `Actualización sobre el caso ${t.reference}: seguimos dando seguimiento activo al paso pendiente. Próxima actualización antes de las ${nextLabel}.`,
+        it: `Aggiornamento sulla pratica ${t.reference}: stiamo continuando a seguire attivamente il passaggio in sospeso. Prossimo aggiornamento entro le ${nextLabel}.`,
+        fr: `Mise à jour du dossier ${t.reference} : nous suivons toujours activement l'étape en attente. Prochaine mise à jour d'ici ${nextLabel}.`,
+      };
 
       await deps.sql`
         insert into public.action_events (
@@ -336,8 +354,8 @@ export function createResolutionWorker(deps: CreateResolutionWorkerDeps): Resolu
           input: {
             caseId: t.case_id,
             conversationId: t.conversation_id,
-            body: `Quick update on case ${t.reference}: we are still actively following up on the pending external/team step and have not forgotten your request. We will send our next update before ${nextLabel}.`,
-            language: t.lang.slice(0, 2),
+            body: heartbeatCopy[lang2] ?? heartbeatCopy['en']!,
+            language: lang2,
             purpose: 'update',
             factRefs: [
               { type: 'case', id: t.case_id },

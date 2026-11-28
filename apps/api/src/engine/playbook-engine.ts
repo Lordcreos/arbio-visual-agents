@@ -20,7 +20,11 @@ import {
 } from '@arbio/contracts';
 import type { BaseCheckpointSaver } from '@langchain/langgraph';
 import type { ModelAdapter } from '../agents/model-adapter.js';
-import { hasAiIdentityDisclosure, resolveAiDisclosureLine } from '../agents/service-standards.js';
+import {
+  formatLocalTimeForGuest,
+  hasAiIdentityDisclosure,
+  resolveAiDisclosureLine,
+} from '../agents/service-standards.js';
 import { createVersionAwareToolCaller } from '../agents/step-executors.js';
 import type { ReviewDecidedNotification } from '../audit/review-hook.js';
 import type { DatabaseSql } from '../db.js';
@@ -145,12 +149,32 @@ function patchContextAfterTriage(
   ctx: CaseContext,
   decision: TriageDecision,
   firstReplyMessageId: string | null,
+  detectedLanguage?: string | null,
 ): CaseContext {
   const { playbookId, playbookVersion, priority } = resolveCatalogPlaybook(ctx, decision.caseType);
   const nextVersion = Math.max(
     ctx.caseData.version,
     decision.caseVersion + (firstReplyMessageId ? 1 : 0),
   );
+  const resolvedLang = detectedLanguage ?? decision.language ?? ctx.existingTriage?.language ?? null;
+  const patchedMessages =
+    firstReplyMessageId && !ctx.recentMessages.some((m) => m.id === firstReplyMessageId)
+      ? [
+          ...ctx.recentMessages,
+          {
+            id: firstReplyMessageId,
+            caseId: ctx.caseData.id,
+            authorType: 'agent',
+            agentId: 'concierge',
+            channel: 'chat',
+            visibility: 'public',
+            body: '[first_reply_sent]',
+            seq: (ctx.recentMessages[ctx.recentMessages.length - 1]?.seq ?? 0) + 1,
+            createdAt: new Date().toISOString(),
+          },
+        ]
+      : ctx.recentMessages;
+
   return {
     ...ctx,
     caseData: {
@@ -171,7 +195,9 @@ function patchContextAfterTriage(
       confidence: decision.confidence,
       latencyMs: decision.latencyMs,
       decidedAt: decision.decidedAt,
+      language: resolvedLang,
     },
+    recentMessages: patchedMessages,
   };
 }
 
@@ -209,6 +235,18 @@ export async function runPlaybookEngine(params: {
     localClock: opts.localClock,
   });
 
+  const resolvedLang =
+    (
+      triageRes.detectedLanguage ??
+      triageRes.decision.language ??
+      loadedCtx.existingTriage?.language ??
+      loadedCtx.intake?.preferredLanguage ??
+      loadedCtx.reservation.preferredLanguage ??
+      'en'
+    )
+      .slice(0, 2)
+      .toLowerCase() || 'en';
+
   // Stamp `cases.first_reply_at` + emit `case.first_reply_sent` if first reply was sent without v2 purpose
   if (triageRes.firstReplyMessageId && !triageRes.replayed) {
     await ensureFirstReplyClockStamped(sql, {
@@ -218,13 +256,18 @@ export async function runPlaybookEngine(params: {
       messageId: triageRes.firstReplyMessageId,
       triageId: triageRes.decision.id,
       mode: triageRes.decision.decision,
-      language: loadedCtx.reservation.preferredLanguage.slice(0, 2),
+      language: resolvedLang,
       latencyMs: triageRes.firstReplyLatencyMs ?? triageRes.triageLatencyMs,
     });
   }
 
   // N1 optimization: patch context in memory instead of repeating the full CTE query
-  const ctx = patchContextAfterTriage(loadedCtx, triageRes.decision, triageRes.firstReplyMessageId);
+  const ctx = patchContextAfterTriage(
+    loadedCtx,
+    triageRes.decision,
+    triageRes.firstReplyMessageId,
+    resolvedLang,
+  );
 
   // Idempotent short-circuit if the case was already marked handled (`cases.handled_at` or `case.handled` event)
   const handledRows = await sql<{ handled_at: Date | null; handling_class: HandlingClass | null }[]>`
@@ -298,16 +341,10 @@ export async function runPlaybookEngine(params: {
   );
 
   const defaultQueueRef = resolveOrgDefaultQueueRef(ctx);
-  const detectedLang =
-    (
-      triageRes.detectedLanguage ??
-      ctx.existingTriage?.language ??
-      ctx.intake?.preferredLanguage ??
-      ctx.reservation.preferredLanguage ??
-      'en'
-    )
-      .slice(0, 2)
-      .toLowerCase() || 'en';
+  const detectedLang = resolvedLang;
+  const conversationHasPriorAgentMessage = ctx.recentMessages.some(
+    (m) => m.authorType === 'agent' && m.visibility === 'public',
+  );
 
   const finalState = (await graph.invoke(
     {
@@ -323,6 +360,11 @@ export async function runPlaybookEngine(params: {
       language: detectedLang,
       defaultQueueRef,
       t0Ms: wallStart,
+      firstReplyMessageId: triageRes.firstReplyMessageId,
+      firstReplyNextUpdateDueAt: triageRes.nextUpdateBy ?? null,
+      conversationHasPriorAgentMessage,
+      isSafetyEmergency: Boolean(triageRes.isSafetyEmergency),
+      safetyTriggerId: triageRes.safetyTriggerId ?? null,
     },
     {
       configurable: { thread_id: caseId },
@@ -462,16 +504,43 @@ export async function handleGuestStatusInquiry(params: {
   const dueIso = timerRows[0]?.due_at
     ? new Date(timerRows[0].due_at).toISOString()
     : new Date(Date.now() + 30 * 60_000).toISOString();
-  const nextLabel = `${dueIso.slice(11, 16)} UTC`;
+  const statusLang = (ctx.existingTriage?.language ?? ctx.reservation.preferredLanguage ?? 'en')
+    .slice(0, 2)
+    .toLowerCase();
+  const nextLabel = formatLocalTimeForGuest(dueIso, ctx.timezone, statusLang);
 
   const pendingService = ctx.serviceRequests.find((s) => s.status === 'requested');
   const pendingReview = ctx.approvalRequests.find((a) => a.status === 'pending');
 
-  const rawStatusText = pendingReview
-    ? `Case ${ctx.caseData.reference} is currently with a colleague for review (${pendingReview.action}). No amount or change is confirmed yet. We will send your next update before ${nextLabel}.`
-    : pendingService
-      ? `Case ${ctx.caseData.reference} is active: our service request (${pendingService.kind}) has been sent and we are waiting for provider confirmation. We will send your next update before ${nextLabel}.`
-      : `Case ${ctx.caseData.reference} is currently in status "${ctx.caseData.operationalStatus}" with our team. We will send your next update before ${nextLabel}.`;
+  const localizedStatus: Record<string, { review: string; service: string; active: string }> = {
+    en: {
+      review: `Case ${ctx.caseData.reference} is currently with our review team for approval. No amount or change is confirmed yet. We will send your next update by ${nextLabel}.`,
+      service: `Case ${ctx.caseData.reference} is active: our service request (${pendingService?.kind ?? 'support'}) has been sent and we are waiting for provider confirmation. Next update by ${nextLabel}.`,
+      active: `Case ${ctx.caseData.reference} is actively being handled by our team. We will send your next update by ${nextLabel}.`,
+    },
+    de: {
+      review: `Vorgang ${ctx.caseData.reference} liegt derzeit zur Prüfung und Freigabe bei unserem Team. Noch ist kein Betrag oder keine Änderung bestätigt. Nächstes Update bis ${nextLabel}.`,
+      service: `Vorgang ${ctx.caseData.reference} ist aktiv: Unsere Serviceanfrage wurde übermittelt und wir warten auf die Rückmeldung des Dienstleisters. Nächstes Update bis ${nextLabel}.`,
+      active: `Vorgang ${ctx.caseData.reference} wird aktiv von unserem Team bearbeitet. Wir melden uns bis ${nextLabel}.`,
+    },
+    es: {
+      review: `El caso ${ctx.caseData.reference} está actualmente con nuestro equipo para su revisión y aprobación. Aún no hay ningún importe ni cambio confirmado. Próxima actualización antes de las ${nextLabel}.`,
+      service: `El caso ${ctx.caseData.reference} sigue activo: nuestra solicitud de servicio ya fue enviada y esperamos confirmación del proveedor. Próxima actualización antes de las ${nextLabel}.`,
+      active: `El caso ${ctx.caseData.reference} está siendo gestionado activamente por nuestro equipo. Próxima actualización antes de las ${nextLabel}.`,
+    },
+    it: {
+      review: `La pratica ${ctx.caseData.reference} è attualmente in revisione presso il nostro team per l'approvazione. Nessun importo o modifica è ancora confermato. Prossimo aggiornamento entro le ${nextLabel}.`,
+      service: `La pratica ${ctx.caseData.reference} è attiva: la nostra richiesta di intervento è stata inviata e attendiamo conferma dal fornitore. Prossimo aggiornamento entro le ${nextLabel}.`,
+      active: `La pratica ${ctx.caseData.reference} è gestita attivamente dal nostro team. Prossimo aggiornamento entro le ${nextLabel}.`,
+    },
+    fr: {
+      review: `Le dossier ${ctx.caseData.reference} est actuellement en cours de validation par notre équipe. Aucun montant ni changement n'est encore confirmé. Prochaine mise à jour d'ici ${nextLabel}.`,
+      service: `Le dossier ${ctx.caseData.reference} est actif : notre demande d'intervention a été transmise et nous attendons la confirmation du prestataire. Prochaine mise à jour d'ici ${nextLabel}.`,
+      active: `Le dossier ${ctx.caseData.reference} est suivi activement par notre équipe. Prochaine mise à jour d'ici ${nextLabel}.`,
+    },
+  };
+  const copy = localizedStatus[statusLang] ?? localizedStatus['en']!;
+  const rawStatusText = pendingReview ? copy.review : pendingService ? copy.service : copy.active;
 
   // AG-B3 (EU AI Act Art. 50): if this is the first public agent reply, disclose the AI assistant.
   const isFirstPublicReply = !ctx.recentMessages.some(

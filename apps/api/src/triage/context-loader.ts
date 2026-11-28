@@ -89,6 +89,8 @@ export interface ContextServiceJob {
 
 export interface ContextMessage {
   id: string;
+  /** Case that owns this message (null for conversation-level messages). Used to isolate multi-case threads. */
+  caseId?: string | null;
   authorType: string;
   agentId: string | null;
   channel: string;
@@ -1164,6 +1166,7 @@ export async function loadCaseContextInOneRoundTrip(
 
   const recentMessages: ContextMessage[] = (raw.recentMessages ?? []).map((m) => ({
     id: String(m['id']),
+    caseId: m['case_id'] ? String(m['case_id']) : null,
     authorType: String(m['author_type']),
     agentId: m['agent_id'] ? String(m['agent_id']) : null,
     channel: String(m['channel']),
@@ -1173,10 +1176,13 @@ export async function loadCaseContextInOneRoundTrip(
     createdAt: String(m['created_at']),
   }));
 
+  const currentCaseId = String(c['id']);
   const guestTextParts: string[] = [];
   if (intake?.summary.freeText) guestTextParts.push(intake.summary.freeText);
   for (const m of recentMessages) {
-    if (m.authorType === 'guest') guestTextParts.push(m.body);
+    if (m.authorType === 'guest' && (!m.caseId || m.caseId === currentCaseId)) {
+      guestTextParts.push(m.body);
+    }
   }
   const combinedText = guestTextParts.join('\n');
 
