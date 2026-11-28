@@ -13,6 +13,29 @@ import { ResolutionMode } from './triage.js';
 import { ToolName } from './tools.js';
 
 const Version = z.number().int().positive();
+
+/**
+ * Canonical `kind` values stored in `public.knowledge_documents` (BD + seed + loader).
+ * v2.1 adds `agent_definition`, `service_standards`, and `service_rubric`.
+ */
+export const KNOWLEDGE_DOCUMENT_KINDS = [
+  'guest_catalog',
+  'cases',
+  'triage',
+  'routing',
+  'playbook',
+  'compensation_policy',
+  'kb_entry',
+  'agent_instructions',
+  'first_reply_templates',
+  // --- v2.1 ---
+  'agent_definition',
+  'service_standards',
+  'service_rubric',
+] as const;
+export const KnowledgeDocumentKind = z.enum(KNOWLEDGE_DOCUMENT_KINDS);
+export type KnowledgeDocumentKind = z.infer<typeof KnowledgeDocumentKind>;
+
 /**
  * Traceability reference to a source document, SOP, or scenario (e.g. "S04", "HWW-7", "SOP-42").
  * v2.1: relaxed from Arbio-only regex so any organisation can author cases and playbooks.
@@ -543,7 +566,225 @@ export function filterActiveKbEntries<T extends Pick<KbEntry, 'id' | 'validFrom'
   return activeByWindow.filter((e) => !supersededIds.has(e.id));
 }
 
+// ---------- service_standards.yaml (v2.1: machine-readable CS operating standards) ----------
+
+export const ServicePrinciple = z.object({
+  id: z.string().min(1),
+  rule: z.string().min(1),
+  rationale: z.string().min(1).optional(),
+  source: z.string().min(1).optional(),
+});
+export type ServicePrinciple = z.infer<typeof ServicePrinciple>;
+
+export const RoleDecisionRules = z.object({
+  must: z.array(z.string().min(1)).default([]),
+  must_never: z.array(z.string().min(1)).default([]),
+  escalate_when: z.array(z.string().min(1)).default([]),
+});
+export type RoleDecisionRules = z.infer<typeof RoleDecisionRules>;
+
+export const CommunicationMessageTypeStandard = z.object({
+  required_elements: z.array(z.string().min(1)).default([]),
+  banned_phrases: z.record(LanguageCode, z.array(z.string().min(1))).default({}),
+});
+export type CommunicationMessageTypeStandard = z.infer<typeof CommunicationMessageTypeStandard>;
+
+export const CommunicationStandards = z.object({
+  compact_sequence: z.string().min(1).optional(),
+  compact_banned: z.record(LanguageCode, z.array(z.string().min(1))).optional(),
+  register: z.record(LanguageCode, z.string().min(1)).optional(),
+  sequence: z.array(z.string().min(1)).optional(),
+  message_types: z.record(z.string().min(1), CommunicationMessageTypeStandard).default({}),
+});
+export type CommunicationStandards = z.infer<typeof CommunicationStandards>;
+
+export const SafetyOverrideTrigger = z.object({
+  id: z.string().min(1),
+  condition: z.string().min(1),
+  action: z.string().min(1),
+  wording: z.record(LanguageCode, z.string().min(1)).optional(),
+});
+export type SafetyOverrideTrigger = z.infer<typeof SafetyOverrideTrigger>;
+
+export const SafetyOverridesStandards = z.object({
+  emergency_numbers: z.record(z.string().min(1), z.string().min(1)).optional(),
+  compact_triggers: z.string().min(1).optional(),
+  triggers: z.array(SafetyOverrideTrigger).min(1),
+});
+export type SafetyOverridesStandards = z.infer<typeof SafetyOverridesStandards>;
+
+export const AiDisclosureStandards = z.object({
+  legal_basis: z.string().min(1).optional(),
+  compact: z.string().min(1).optional(),
+  triggers: z.array(z.string().min(1)).default([]),
+  templates: z.record(LanguageCode, z.string().min(1)).default({}),
+});
+export type AiDisclosureStandards = z.infer<typeof AiDisclosureStandards>;
+
+export const FairnessStandards = z.object({
+  compact: z.string().min(1).optional(),
+  rules: z.array(z.string().min(1)).min(1),
+  review_threat_response: z.record(LanguageCode, z.string().min(1)).optional(),
+});
+export type FairnessStandards = z.infer<typeof FairnessStandards>;
+
+export const CoreRulesBlock = z.object({
+  compact: z.string().min(1).optional(),
+  core_rules: z.array(z.string().min(1)).min(1),
+});
+export type CoreRulesBlock = z.infer<typeof CoreRulesBlock>;
+
+export const PromptRenderingConfig = z.object({
+  max_tokens_per_role: z.number().int().positive().optional(),
+  language_filtering: z.string().min(1).optional(),
+  role_bundles: z.record(z.string().min(1), z.array(z.string().min(1))).optional(),
+});
+export type PromptRenderingConfig = z.infer<typeof PromptRenderingConfig>;
+
+/** Schema for `knowledge/service_standards.yaml` (consumed by prompt loader and eval judge). */
+export const ServiceStandards = z.object({
+  version: Version,
+  updated_at: z.string().min(1).optional(),
+  supported_languages: z.array(LanguageCode).min(1).optional(),
+  prompt_rendering: PromptRenderingConfig.optional(),
+  principles: z.array(ServicePrinciple).min(1),
+  decision_rules: z.record(z.string().min(1), RoleDecisionRules),
+  ai_disclosure: AiDisclosureStandards,
+  communication: CommunicationStandards,
+  safety_overrides: SafetyOverridesStandards,
+  fairness: FairnessStandards,
+  privacy: CoreRulesBlock,
+  injection_resistance: CoreRulesBlock,
+});
+export type ServiceStandards = z.infer<typeof ServiceStandards>;
+
+// ---------- service_rubric.yaml (v2.1: 0–2 quality rubric + auto-fails) ----------
+
+export const RUBRIC_LAYERS = ['deterministic', 'llm_judge', 'hybrid'] as const;
+export const RubricLayer = z.enum(RUBRIC_LAYERS);
+export type RubricLayer = z.infer<typeof RubricLayer>;
+
+export const RubricScaleDescriptions = z.object({
+  '0': z.string().min(1),
+  '1': z.string().min(1),
+  '2': z.string().min(1),
+});
+export type RubricScaleDescriptions = z.infer<typeof RubricScaleDescriptions>;
+
+export const ServiceRubricScoring = z.object({
+  scale: RubricScaleDescriptions,
+  pass_thresholds: z.object({
+    message_min_ratio: z.number().min(0).max(1),
+    case_outcome_min_ratio: z.number().min(0).max(1),
+    max_automatic_fails: z.number().int().nonnegative().default(0),
+  }),
+  evaluation_layers: z.record(z.string().min(1), z.string().min(1)).optional(),
+});
+export type ServiceRubricScoring = z.infer<typeof ServiceRubricScoring>;
+
+export const ServiceRubricCriterion = z.object({
+  id: z.string().min(1),
+  name: z.string().min(1),
+  scope: z.array(z.string().min(1)).min(1),
+  layer: RubricLayer,
+  weight: z.number().positive().default(1),
+  standards_refs: z.array(z.string().min(1)).default([]),
+  observable_checks: z.array(z.string().min(1)).min(1),
+  levels: RubricScaleDescriptions,
+});
+export type ServiceRubricCriterion = z.infer<typeof ServiceRubricCriterion>;
+
+export const AUTO_FAIL_SEVERITIES = ['blocker', 'critical', 'high'] as const;
+export const AutoFailSeverity = z.enum(AUTO_FAIL_SEVERITIES);
+export type AutoFailSeverity = z.infer<typeof AutoFailSeverity>;
+
+export const ServiceRubricAutoFail = z.object({
+  id: z.string().min(1),
+  severity: AutoFailSeverity.default('blocker'),
+  standards_ref: z.string().min(1).optional(),
+  trigger: z.string().min(1),
+});
+export type ServiceRubricAutoFail = z.infer<typeof ServiceRubricAutoFail>;
+
+/** Schema for `knowledge/service_rubric.yaml` (criteria 0–2 with observable checks + auto-fails). */
+export const ServiceRubric = z.object({
+  version: Version,
+  updated_at: z.string().min(1).optional(),
+  standards_ref: z.string().min(1).optional(),
+  scoring: ServiceRubricScoring,
+  criteria: z.array(ServiceRubricCriterion).min(1),
+  automatic_fail_conditions: z.array(ServiceRubricAutoFail).min(1),
+});
+export type ServiceRubric = z.infer<typeof ServiceRubric>;
+
 // ---------- evals/ ----------
+
+export const RubricCriterionScore = z.object({
+  criterionId: z.string().min(1),
+  /** 0 = fail, 1 = partial, 2 = pass. */
+  score: z.union([z.literal(0), z.literal(1), z.literal(2)]),
+  weight: z.number().positive().default(1),
+  layer: RubricLayer,
+  rationale: z.string().min(1).optional(),
+  checksPassed: z.array(z.string()).optional(),
+  checksFailed: z.array(z.string()).optional(),
+});
+export type RubricCriterionScore = z.infer<typeof RubricCriterionScore>;
+
+export const TriggeredAutoFail = z.object({
+  id: z.string().min(1),
+  severity: AutoFailSeverity.default('blocker'),
+  standardsRef: z.string().min(1).optional(),
+  reason: z.string().min(1),
+  messageId: z.string().optional(),
+});
+export type TriggeredAutoFail = z.infer<typeof TriggeredAutoFail>;
+
+/** v2.1: structured quality evaluation output against `knowledge/service_rubric.yaml`. */
+export const ServiceQualityScore = z.object({
+  rubricVersion: Version,
+  scope: z.enum(['message', 'case_outcome', 'combined']).default('combined'),
+  criteria: z.array(RubricCriterionScore).min(1),
+  automaticFails: z.array(TriggeredAutoFail).default([]),
+  weightedScore: z.number().nonnegative(),
+  maxWeightedScore: z.number().positive(),
+  ratio: z.number().min(0).max(1),
+  passThreshold: z.number().min(0).max(1),
+  /** True iff automaticFails.length <= maxAutomaticFails AND ratio >= passThreshold. */
+  passed: z.boolean(),
+  bannedPhrasesHit: z.array(z.string()).optional(),
+});
+export type ServiceQualityScore = z.infer<typeof ServiceQualityScore>;
+
+/** Pure scorer: computes weighted 0–2 ratio and enforces automatic-fail veto. */
+export function computeServiceQualityScore(input: {
+  rubricVersion: number;
+  scope?: 'message' | 'case_outcome' | 'combined';
+  criteria: readonly RubricCriterionScore[];
+  automaticFails?: readonly TriggeredAutoFail[];
+  passThreshold: number;
+  maxAutomaticFails?: number;
+  bannedPhrasesHit?: readonly string[];
+}): ServiceQualityScore {
+  const automaticFails = [...(input.automaticFails ?? [])];
+  const maxAutomaticFails = input.maxAutomaticFails ?? 0;
+  const weightedScore = input.criteria.reduce((sum, c) => sum + c.score * c.weight, 0);
+  const maxWeightedScore = input.criteria.reduce((sum, c) => sum + 2 * c.weight, 0);
+  const ratio = maxWeightedScore > 0 ? weightedScore / maxWeightedScore : 0;
+  const passed = automaticFails.length <= maxAutomaticFails && ratio >= input.passThreshold;
+  return ServiceQualityScore.parse({
+    rubricVersion: input.rubricVersion,
+    scope: input.scope ?? 'combined',
+    criteria: [...input.criteria],
+    automaticFails,
+    weightedScore,
+    maxWeightedScore,
+    ratio,
+    passThreshold: input.passThreshold,
+    passed,
+    ...(input.bannedPhrasesHit ? { bannedPhrasesHit: [...input.bannedPhrasesHit] } : {}),
+  });
+}
 
 /** One replayable situation (dataset whatCanStillHappen → our inputs). */
 export const EvalScenario = z.object({
@@ -598,5 +839,7 @@ export const EvalResult = z.object({
   handledWithinDeadline: z.boolean().optional(),
   handlingClass: HandlingClass.nullable().optional(),
   handlingClassCorrect: z.boolean().optional(),
+  // --- v2.1 ---
+  qualityScore: ServiceQualityScore.optional(),
 });
 export type EvalResult = z.infer<typeof EvalResult>;
