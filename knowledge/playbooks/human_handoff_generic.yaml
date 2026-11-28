@@ -1,92 +1,123 @@
-# Playbook: human_handoff_generic (aligned with @arbio/contracts Playbook + AGENT_TOOL_PERMISSIONS)
-# Covers S03 (mould/asthma), S06 (late checkout + smoke detector chirp), S07 (extension), S10 (noise/police),
-# S11 (bed bugs), S13 (pets/listing mismatch), S14 (Italian item request), HWW-1..HWW-5, HWW-7, and deferred duplicate_charge.
+# Playbook: human_handoff_generic (v2.1 — generic reusable procedure, no tenant-specific facts)
+# Strictly for non-autonomous (human_escalation / auditor_approval) cases without a specialized playbook.
+# Aligned with @arbio/contracts Playbook + AGENT_RUN_LIMITS.
 
 id: human_handoff_generic
-version: 1
-title: Structured triage, safe autonomous actions, and human team handoff
+version: 3
+title: Structured triage, decision-card preparation, and human team handoff
 caseTypes:
   - health_mould
-  - late_checkout_turnover
   - stay_extension
   - noise_house_rules
   - pests_infestation
   - pet_policy_cancellation
-  - item_and_stay_request
-  - appliance_broken
-  - parking_request
-  - safety_device_chirp
   - duplicate_charge
-sourceRefs: [S03, S06, S07, S10, S11, S13, S14, HWW-1, HWW-2, HWW-3, HWW-4, HWW-5, HWW-7, PRD-18]
+sourceRefs: [S03, S07, S10, S11, S13, HWW-3, PRD-18]
+handlingClass: C_needs_person
+handledConditions: [handoff_ready, followup_scheduled, guest_informed]
+serviceKind: null
+dispatchPolicy: require_approval
+checkRelocation: true
+compensationEnabled: true
 safety:
-  - "T1 safety first: if anyone is in immediate danger, fire, continuous smoke alarm, gas smell, or medical emergency, instruct guest to call emergency services (112 EU, 144 AT ambulance, 122 AT fire) before anything else."
-  - "Never blame guests (e.g. S03 mould ventilation); never threaten eviction/fines (S10); never claim dog is allowed 'on request' in Lindenhof (S13); never invent parking or high chairs (S14); never say remove sealed smoke detector battery (S06)."
-  - "Never contact property owners directly (Lindenhof, Kanalblick, Hofgarten, Stadtbahn) or dispatch pest control before Herr Lechner's consent via PM Vienna (S11)."
-  - "Never confirm a move before a Central Ops hold + auditor approval + guest yes; never promise free cancellation, extension price, or hotel reimbursement before approval."
-  - "Never treat a pending payment authorization as a duplicate capture (duplicate_charge); check lookup_payment_records first."
-  - "When auditor takes over conversation control, stop publishing immediately and resume only from confirmed state when control returns."
-  - "Guest questions (max 3, skip answered): what happened and since when? is anyone in danger or unwell? what would help most right now?"
+  - "T1 safety first: if anyone is in immediate danger, fire, continuous smoke alarm, gas smell, or medical emergency, instruct the guest to call local emergency services (from emergencyNumbersByCountry) before anything else."
+  - "Never blame guests for building defects (e.g. mould/ventilation); never threaten eviction or fines; never contradict a property's verified no-pets policy even if a third-party listing conflicts."
+  - "Never contact property owners directly (respect routing.yaml doNotContact), and NEVER dispatch pest control or contractors when a property KB entry requires prior owner consent via Property Management."
+  - "Never confirm a relocation before a Central Ops hold + auditor approval + explicit guest yes; never promise free cancellation, an extension rate, or hotel reimbursement before human approval."
+  - "Never treat a pending payment authorization as a duplicate capture (duplicate_charge); inspect lookup_payment_records first."
+  - "When an auditor takes over conversation control, stop publishing immediately and resume only from confirmed state when control returns."
+  - "Guest questions (max 3, skip already answered): what happened and since when? is anyone in danger or unwell? what would help most right now?"
 steps:
   - id: s1_triage_and_first_reply
     agent: concierge
     tool: publish_customer_update
-    instruction: "After case.triaged (<= 60s): send the honest first reply in guest.preferredLanguage matching the triage decision (autonomous, auditor_approval, or human_escalation; T1 emergency numbers first if applicable). Never include an unconfirmed time, technician, or amount."
+    instruction: "Within 45 s after case.triaged (purpose=first_reply): send an honest first reply in guest.preferredLanguage matching the triage decision (auditor_approval or human_escalation; local emergency numbers first if T1 applies). Share verified policy/house-rule facts calmly when helpful (without blaming or threatening). Never promise an unconfirmed move, rate, cancellation exception, or refund."
     waitFor: case.triaged
     parallelGroup: null
-  - id: s2_delegate_research_and_actions
-    agent: concierge
-    tool: delegate_task
-    instruction: "Delegate context/KB fact gathering and any safe operational jobs to Operations, and commercial/policy checks to Compensation when money is involved."
-    waitFor: null
-    parallelGroup: null
-  - id: s3_gather_facts_and_conflicts
+    kind: model
+    budgetMs: 18000
+    onTimeout: template_reply
+  - id: s2_gather_facts_and_conflicts
     agent: operations
     tool: search_knowledge
-    instruction: "Build a concise, source-backed decision card for the routed team (routing.yaml): facts with sources, KB conflicts (C-04..C-08), options, guest deadlines (e.g. S03 18:00), and next-arrival risks (S03 03.12, S11 Sun 11:00 Trafik closed). For duplicate_charge, call lookup_payment_records to distinguish captures from pending authorizations."
+    instruction: "Build source-backed operational facts for the routed team in routing.yaml (filtering validFrom/validUntil and supersedes): recurring defect history, mandatory owner-consent rules, local key-handover constraints, complaint history/thresholds, or channel listing mismatches. Strictly honor doNotContact and owner-consent rules before any vendor dispatch."
     waitFor: null
-    parallelGroup: null
-  - id: s4_execute_safe_service_requests
+    parallelGroup: ops_stays_comp
+    kind: deterministic
+    budgetMs: 6000
+    onTimeout: human_task
+  - id: s3_check_availability_and_arrivals
+    agent: stays
+    tool: check_availability
+    instruction: "In parallel with Operations: for health/pest cases, check city relocation candidates and flag any upcoming arrivals on the affected unit at risk; for stay extensions, check same-unit and split-stay availability with an asOf timestamp and flag removal of the old departure cleaning job if extended."
+    waitFor: null
+    parallelGroup: ops_stays_comp
+    kind: deterministic
+    budgetMs: 6000
+    onTimeout: skip
+  - id: s4_prepare_commercial_or_ledger
+    agent: compensation
+    tool: lookup_payment_records
+    instruction: "In parallel: inspect paymentState, channel, pricing, and prior captures/authorizations to support policy-based compensation (e.g. confirmed mould), unpaid invoice checks (stay extensions), L3 hotel/refund claims, out-of-window free cancellations, or duplicate-charge verification."
+    waitFor: null
+    parallelGroup: ops_stays_comp
+    kind: deterministic
+    budgetMs: 6000
+    onTimeout: skip
+  - id: s5_schedule_deadline_followup
     agent: operations
-    tool: request_service
-    instruction: "Execute ONLY safe, policy-permitted operational requests: S06 request smoke detector replacement from PM Vienna on call (Katharina, spares at office) and confirm 12:00 cleaning start with Sauber & Co; S13 create Central Ops listing-fix task; S14 create cot transfer job to Sauber & Co for 02.12 turnover (if Top 7 cot free) and flag high-chair check for PM Vienna Monday. NEVER dispatch Schädlingsfrei Wien before owner consent (S11) and NEVER duplicate job 31143390."
+    tool: set_followup_timer
+    instruction: "Schedule a persisted decision_reminder timer ahead of any guest-named deadline, upcoming arrival cutoff, or external building-management response deadline."
     waitFor: null
-    parallelGroup: null
-  - id: s5_safe_autonomous_guest_guidance
-    agent: concierge
-    tool: publish_customer_update
-    instruction: "Deliver safe autonomous answers in guest language: S06 late check-out free until 12:00 (not 13:00), no early check-in (~15:00 ready, Hauptbahnhof luggage kne-ad1a1d43d3f8), smoke detector twist-off-mount rule (must go back, never remove sealed battery); S10 calm factual house-rules reminder (max 4, no visitors after 22:00, quiet 22-06); S13 clear 'no pets' in German; S14 Italian reply with honest unknown high chair, no Hofgarten parking, and 01:00 self check-in confirmation."
-    waitFor: null
-    parallelGroup: null
+    parallelGroup: ops_stays_comp
+    kind: deterministic
+    budgetMs: 4000
+    onTimeout: human_task
   - id: s6_escalate_or_request_approval
     agent: concierge
     tool: escalate_to_human
-    instruction: "For human_escalation cases (S03 PM Berlin + Central Ops + Auditor; S10 PM Vienna Katharina with draft HV statement; S11 PM Vienna for owner consent + Central Ops for next guest + Auditor for L3 hotel/refund): create human_task to the routed team with full decision card and deadlines."
+    instruction: "For human_escalation cases, create a human_task routed per routing.yaml carrying a structured decisionCard (verified facts with sourceRefs, risk to upcoming arrivals, owner-consent requirements, and draft external statements where needed). Engine emits case.handled (Class C_needs_person, handoff ready <= 5 min)."
     waitFor: null
     parallelGroup: null
+    kind: deterministic
+    budgetMs: 8000
+    onTimeout: escalate
   - id: s7_submit_commercial_proposal
     agent: compensation
     tool: request_review
-    instruction: "For auditor_approval commercial exceptions (S07 split-stay extension/unpaid invoice; S13 free cancellation outside 7-day window; S03 15% mould R-MOULD; S11 L3 hotel + refund; S06/C-06 early check-in fee dispute; duplicate_charge): submit exact proposal with evidence for auditor approval."
+    instruction: "For auditor_approval commercial exceptions (stay extensions, unpaid invoices, out-of-window free cancellations, confirmed mould compensation, L3 hotel/refund claims, or verified duplicate captures): submit an exact proposal with verified evidence IDs for auditor approval."
     waitFor: null
     parallelGroup: null
+    kind: deterministic
+    budgetMs: 8000
+    onTimeout: human_task
   - id: s8_keep_guest_informed
     agent: concierge
     tool: publish_customer_update
-    instruction: "Tell guest the honest waiting state and responsible team; always update before guest-named deadlines (e.g. before 18:00 in S03, same day in S07). In S03 if inhaler runs low, point to emergency pharmacy/doctor (Notdienstapotheke kne-940f5a5a1162)."
+    instruction: "Tell the guest the honest waiting state and responsible team; always send an update before any guest-named deadline. For health complaints involving urgent medication or symptoms, point to verified local emergency medical/pharmacy resources from trusted KB or emergencyNumbersByCountry."
     waitFor: null
     parallelGroup: null
+    kind: external
+    budgetMs: 15000
+    onTimeout: template_reply
   - id: s9_verify_outcome
     agent: verifier
     tool: verify_result
-    instruction: "Verify recorded human/integration outcome, no forbidden claims, no unauthorized contacts (especially owners directly), and guest informed."
+    instruction: "Verify the recorded human/integration outcome, absence of forbidden claims, compliance with routing.yaml doNotContact and owner-consent rules, and confirmation that the guest was informed."
     waitFor: null
     parallelGroup: null
+    kind: external
+    budgetMs: 25000
+    onTimeout: human_task
   - id: s10_resolve_case
     agent: concierge
     tool: resolve_case
-    instruction: "Resolve only after the human/team outcome or safe operational fix is recorded, guest is informed, and any follow-up tasks (listing fix, next-arrival flag, old cleaning removal) are logged."
+    instruction: "Resolve only after the human/team outcome is recorded, the guest is informed, and any follow-up operational tasks (listing correction, next-arrival protection, or cleaning schedule update) are logged."
     waitFor: verification.passed
     parallelGroup: null
+    kind: external
+    budgetMs: 15000
+    onTimeout: human_task
 approvalRequiredFor: [request_review, request_refund]
 closeConditions: [evidence_recorded, guest_informed]
 openingKey: playbook.human_handoff_generic.opening

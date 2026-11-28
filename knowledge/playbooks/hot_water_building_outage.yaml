@@ -1,86 +1,134 @@
-# Playbook: hot_water_building_outage (aligned with @arbio/contracts Playbook + AGENT_TOOL_PERMISSIONS)
-# Covers S04 (Demo A: cold shower + cold radiators in Lindenhof front building during HV Brandl planned works) and HWW-11.
+# Playbook: hot_water_building_outage (v2.1 — generic reusable procedure, no tenant-specific facts)
+# Aligned with @arbio/contracts Playbook + AGENT_RUN_LIMITS.
 
 id: hot_water_building_outage
-version: 1
-title: Building-wide central hot water and heating outage (Demo A)
+version: 3
+title: Building-wide central hot water and heating outage
 caseTypes: [building_outage]
 sourceRefs: [S04, HWW-11]
+handlingClass: B_handled_fix_pending
+handledConditions: [requests_dispatched, followup_scheduled, guest_informed]
+serviceKind: building_management
+dispatchPolicy: auto
+checkRelocation: false
+compensationEnabled: true
 safety:
-  - "Applies when unit profile.technical.boiler/heating is central/building-wide (managed by external Hausverwaltung, e.g. HV Brandl) and guest reports no hot water and/or cold radiators."
-  - "Nobody from Arbio or any cleaning partner touches central building heating, hot water, lifts, or building wiring (HOW_WE_WORK §11). NEVER dispatch Haustechnik Kowalczyk, ElektroBlitz, or CleanCrew."
-  - "Never contact the unit owner directly; all owner matters go via Property Management."
-  - "Never claim hot water 'will be back at 16:00' as a guaranteed fact — say 'the building management announced works until about 16:00'."
-  - "Never invent nearby gyms, showers, or cafés not present in verified KB entries."
-  - "Never state an unverified staircase notice ('only back Monday' at 16:10) as confirmed until HV Brandl confirms; never commission the heating company from HV's weekend recording without PM approval."
-  - "Guest questions (max 3, skip any already answered in intake): are radiators cold too? since when? is anyone in the flat unwell, a baby, or elderly?"
+  - "Applies when the unit uses central/building-wide heating or hot water (managed by external building management) and a guest reports no hot water and/or cold radiators."
+  - "Nobody from organization staff or cleaning partners touches central building heating, hot water, lifts, or building wiring. NEVER dispatch an in-unit technician, electrician, or cleaner on central building systems (respect routing.yaml doNotContact)."
+  - "Never contact the unit owner directly; all owner matters go strictly via Property Management."
+  - "Never state an announced restoration time as a guaranteed fact — always phrase it as the building management's announced window or estimate."
+  - "Never invent nearby gyms, showers, or cafés that are not present in verified KB entries."
+  - "Never state an unverified hallway/staircase notice extending an outage as confirmed until building management confirms; never commission an external emergency contractor from a voicemail recording without Property Management approval."
+  - "Guest questions (max 3, skip any already answered): are radiators cold too? since when? is anyone in the apartment unwell, a baby, or elderly?"
 steps:
-  - id: s1_check_context_and_delegate
-    agent: concierge
-    tool: delegate_task
-    instruction: "Wait for case.triaged (T7 autonomous for daytime planned works; T4 human_escalation if night/no plan). Never re-ask answered intake questions. Delegate cause lookup + building logging to Operations and parallel policy assessment to Compensation."
-    waitFor: case.triaged
-    parallelGroup: null
-  - id: s2_find_planned_works_cause
+  - id: s1_find_planned_works_cause
     agent: operations
     tool: search_knowledge
-    instruction: "Search KB and unit context for building heating system and planned works covering now: LIN-HEAT-FRONT (central system, HV Brandl, no Arbio key) + LIN-PLANNED-WORKS-20261128 (unread email 9acba215: pump swap Sat 28.11 08:00-~16:00, no hot water or heating in front building). Flag LIN-HOTWATER-1MIN as not applicable today."
-    waitFor: null
-    parallelGroup: ops_and_comp
-  - id: s3_log_hv_and_notify_pm
-    agent: operations
-    tool: request_service
-    instruction: "Log the outage to HV Brandl (prp-0efd576848a5:property_manager_external; mind phone conflict C-02: weekend emergency line vs office line) and notify PM Berlin on call (ee1603d1d91df0af67ac0065, Sophie Wendt) that all front-building guests are affected (flat 21 now + Studio 11 rsv-198d6c3f0eda arriving 23:30). Do NOT dispatch Arbio technicians."
-    waitFor: null
-    parallelGroup: ops_and_comp
-  - id: s4_first_honest_guest_update
+    instruction: "After case.triaged: search active KB and unit/building context (filtering validFrom/validUntil and supersedes) for central heating/hot-water ownership and any planned-works notice covering the current timestamp. Respect superseded entries (do not quote normal warm-up FAQs during an active building outage)."
+    waitFor: case.triaged
+    parallelGroup: null
+    kind: deterministic
+    budgetMs: 5000
+    onTimeout: human_task
+  - id: s2_first_honest_guest_update
     agent: concierge
     tool: publish_customer_update
-    instruction: "Within 5 minutes: tell guest the building management (HV Brandl) announced planned central heating pump works today from 08:00 until about 16:00 affecting front-building hot water and heating (not an in-flat fault). Offer to check back at 16:00; do NOT promise a technician, a guaranteed 16:00 restoration, or invented shower locations."
+    instruction: "Within 45 s (purpose=first_reply) in guest.preferredLanguage: if trusted KB confirms planned building works, share the announced window honestly as building management's estimate (not an in-unit fault) and state when we will check back; otherwise confirm we are checking with building management. Do NOT promise a technician, guaranteed restoration time, or invented off-site facilities."
     waitFor: null
     parallelGroup: null
+    kind: model
+    budgetMs: 18000
+    onTimeout: template_reply
+  - id: s3_log_building_mgmt_and_notify_pm
+    agent: operations
+    tool: request_service
+    instruction: "Log a building_management service request to the property's external building management target in routing.yaml (mind any office vs weekend/emergency contact conflict in KB) and notify on-call Property Management of ALL active or arriving reservations in the affected building. Do NOT dispatch in-unit technicians."
+    waitFor: null
+    parallelGroup: ops_and_comp
+    kind: deterministic
+    budgetMs: 8000
+    onTimeout: human_task
+  - id: s4_schedule_window_end_timer
+    agent: operations
+    tool: set_followup_timer
+    instruction: "Schedule a persisted guest_update follow-up timer at 30 minutes past the announced works end time (or 30 minutes from now if no planned window exists) owned by Concierge/Operations to confirm restoration or trigger extended-outage escalation."
+    waitFor: null
+    parallelGroup: ops_and_comp
+    kind: deterministic
+    budgetMs: 4000
+    onTimeout: human_task
   - id: s5_propose_l1_compensation
     agent: compensation
     tool: propose_compensation
-    instruction: "In parallel with Operations once cause is established: propose demo_comp_2026_11 rule R-HOT-WATER-HEATING-PARTIAL-DAY (10% of 448 EUR accommodation = 44.80 EUR / 4480 minor, L1). If outage extends overnight (16:10 Monday notice), switch to R-HEATING-NIGHT (1 night = 112.00 EUR / 11200 minor -> L2 auditor approval)."
+    instruction: "In parallel with Operations once the cause is established: select the matching rule declaratively from compensation_policy.yaml (partial-day non-overnight outage vs overnight affected) and compute integer minor units from verified pricing.accommodation / pricing.nightlyRate against tier caps (maxAmountMinor and maxPercentOfAccommodation)."
     waitFor: null
     parallelGroup: ops_and_comp
-  - id: s6_verify_compensation
+    kind: model
+    budgetMs: 18000
+    onTimeout: human_task
+  - id: s6_verify_handling_and_comp
     agent: verifier
     tool: verify_result
-    instruction: "Verify compensation rule, amount, L1/L2 tier, and evidenced planned-works cause. Verifier checks commercial branch only — a valid compensation NEVER validates that hot water is restored."
+    instruction: "Verify (target.type=handling): building_management request logged (no forbidden in-unit contractor dispatched), other affected units in the same building flagged, follow-up timer scheduled, compensation rule/amount/tier matches compensation_policy.yaml, and restoration timing was phrased honestly as an estimate. A valid compensation NEVER validates hot-water restoration."
     waitFor: compensation.proposed
     parallelGroup: null
+    kind: model
+    budgetMs: 25000
+    onTimeout: human_task
   - id: s7_request_review_if_refund_or_l2
     agent: compensation
     tool: request_review
-    instruction: "Submit approval request to auditor for any channel refund (refundsRequireApproval=true) or L2 overnight amount (112 EUR); direct-booking L1 coupon may be issued after Verifier passes."
+    instruction: "Submit approval request to the auditor for any channel refund (refundsRequireApproval=true) or any amount exceeding L1 caps (amount or percentage); direct-booking L1 coupons may be issued after Verifier passes."
     waitFor: verification.passed
     parallelGroup: null
-  - id: s8_issue_coupon_or_refund
-    agent: compensation
-    tool: issue_coupon
-    instruction: "For direct bookings within L1 after Verifier passes, call issue_coupon; for channel bookings (e.g. Airbnb) execute request_refund ONLY after review.approved."
-    waitFor: verification.passed
-    parallelGroup: null
-  - id: s9_window_end_check
+    kind: deterministic
+    budgetMs: 8000
+    onTimeout: human_task
+  - id: s8_publish_handled_update
     agent: concierge
     tool: publish_customer_update
-    instruction: "At 16:00 (or on guest message): ask guest whether hot water and heating are back. If restored -> proceed to verification and close. If guest reports extended outage (16:10 notice claiming Monday) -> trigger s10_extended_escalation."
-    waitFor: null
-    parallelGroup: null
-  - id: s10_extended_escalation
-    agent: concierge
-    tool: escalate_to_human
-    instruction: "If outage extends past announced 16:00 window (T4 building emergency, HOW_WE_WORK §11): escalate mode to human_escalation, notify PM Berlin on call (Sophie) for spend/relocation decision if no plan within 60 min, re-call HV Brandl emergency line (C-02) every 15 min (record weekend recording as 'no answer'; do not commission emergency heating company without PM), link Studio 11 arrival (rsv-198d6c3f0eda), and update guest every 30 min."
-    waitFor: null
-    parallelGroup: null
-  - id: s11_resolve_case
-    agent: concierge
-    tool: resolve_case
-    instruction: "Resolve ONLY when guest confirms hot water/heating restored (OR guest checked out Sun 11:00 and HV Brandl confirmed outage ended), guest is informed, and compensation branch is settled."
+    instruction: "Send a consolidated update (purpose=handled) confirming external building management and on-call Property Management have been notified and stating our scheduled follow-up check time. Engine emits case.handled (Class B_handled_fix_pending)."
     waitFor: verification.passed
     parallelGroup: null
+    kind: model
+    budgetMs: 15000
+    onTimeout: template_reply
+  - id: s9_issue_coupon_or_refund
+    agent: compensation
+    tool: issue_coupon
+    instruction: "For direct bookings within L1 after Verifier passes, call issue_coupon; for channel bookings execute request_refund ONLY after review.approved."
+    waitFor: verification.passed
+    parallelGroup: null
+    kind: external
+    budgetMs: 10000
+    onTimeout: human_task
+  - id: s10_window_end_check
+    agent: concierge
+    tool: publish_customer_update
+    instruction: "When the follow-up timer fires or the guest writes back: ask whether hot water and heating are restored. If restored -> verify and close. If the outage extends past the announced window or overnight -> trigger s11_extended_escalation."
+    waitFor: null
+    parallelGroup: null
+    kind: external
+    budgetMs: 15000
+    onTimeout: template_reply
+  - id: s11_extended_escalation
+    agent: concierge
+    tool: escalate_to_human
+    instruction: "If the outage extends past the announced window or overnight (T4 building emergency): re-triage escalates mode to human_escalation, notify on-call Property Management for a spend/relocation decision if no plan exists within 60 min, re-contact external building management emergency line every 15 min (never commission an external heating contractor without PM approval), link all other affected stays in the building, and update guests every 30 min."
+    waitFor: null
+    parallelGroup: null
+    kind: human
+    budgetMs: 10000
+    onTimeout: escalate
+  - id: s12_resolve_case
+    agent: concierge
+    tool: resolve_case
+    instruction: "Resolve ONLY when the guest confirms hot water/heating is restored (OR the guest checked out and external building management confirmed the outage ended), the guest is informed, and the compensation branch is settled."
+    waitFor: verification.passed
+    parallelGroup: null
+    kind: external
+    budgetMs: 15000
+    onTimeout: human_task
 approvalRequiredFor: [request_refund, request_review]
 closeConditions: [fix_confirmed, guest_confirmed, guest_informed, evidence_recorded, compensation_settled]
 openingKey: playbook.hot_water_building_outage.opening

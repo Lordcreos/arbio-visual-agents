@@ -1,0 +1,70 @@
+# Playbook: info_request (v2.1 — generic reusable procedure, no tenant-specific facts)
+# Covers FAQ, check-in timing, transit directions, luggage storage, late self check-in, house rules,
+# and amenity checks. Closable in ~1 minute (Class A_closed) when backed by trusted facts.
+
+id: info_request
+version: 2
+title: General guest information and FAQ backed by trusted unit and KB facts
+caseTypes: [info_request]
+sourceRefs: [S02, S05, S08, S10, S11, S14, PRD-27]
+handlingClass: A_closed
+handledConditions: [guest_informed, evidence_recorded]
+serviceKind: null
+dispatchPolicy: none
+checkRelocation: false
+compensationEnabled: false
+safety:
+  - "Apply strict fact precedence (live equipment state > unit profile > KB by date and validFrom/validUntil) before answering — never repeat stale facilities blurbs, superseded router/Wi-Fi notes, or normal FAQs during an active planned outage."
+  - "Only state facts with reliability=trusted as certain (AC35). For unverified entries say 'according to our notes'."
+  - "If a fact is conflicting (reliability=conflicting) or absent from verified records, state honestly that we are checking and open a human task instead of guessing."
+  - "Never disclose raw access or key-box codes unless the guest's reservation is verified and the code is confirmed current today."
+  - "If the question uncovers a real defect, outage, or policy exception (e.g. an out_of_order appliance or double-booked unit), re-triage or open the specialist branch rather than closing."
+steps:
+  - id: s1_load_unit_facts
+    agent: concierge
+    tool: get_unit_status
+    instruction: "Read verified equipment states, open jobs, inventory, and resolved unit facts (precedence: equipment state > unit profile > KB by date). Catch traps such as out-of-order appliances or active maintenance."
+    waitFor: case.triaged
+    parallelGroup: read_context
+    kind: deterministic
+    budgetMs: 4000
+    onTimeout: human_task
+  - id: s2_search_kb_rules
+    agent: concierge
+    tool: search_knowledge
+    instruction: "Retrieve relevant active KB entries (check-in/out windows, luggage options, house rules, occupancy/visitor limits, transit, parking) and inspect reliability, validFrom/validUntil, supersedes, and conflictsWith."
+    waitFor: case.triaged
+    parallelGroup: read_context
+    kind: deterministic
+    budgetMs: 4000
+    onTimeout: skip
+  - id: s3_answer_guest
+    agent: concierge
+    tool: publish_customer_update
+    instruction: "Reply within 45 s (purpose=first_reply) in guest.preferredLanguage using ONLY trusted facts (cite factRefs + knowledgeRefs). Keep it concise and actionable; if a detail is unknown or conflicting, state so honestly and note that a colleague will verify."
+    waitFor: null
+    parallelGroup: null
+    kind: model
+    budgetMs: 18000
+    onTimeout: template_reply
+  - id: s4_verify_fact_honesty
+    agent: verifier
+    tool: verify_result
+    instruction: "Verify (target.type=handling): no stale or conflicting KB entry was stated as fact (AC35), no raw unverified code was disclosed, property house rules were respected, and the guest's actual question was answered."
+    waitFor: null
+    parallelGroup: null
+    kind: model
+    budgetMs: 25000
+    onTimeout: human_task
+  - id: s5_resolve_info_case
+    agent: concierge
+    tool: resolve_case
+    instruction: "Close immediately as A_closed once verification passes and no follow-up action is pending. If a conflicting/missing fact requires human follow-up, call escalate_to_human instead of closing."
+    waitFor: verification.passed
+    parallelGroup: null
+    kind: deterministic
+    budgetMs: 5000
+    onTimeout: human_task
+approvalRequiredFor: []
+closeConditions: [guest_informed, evidence_recorded]
+openingKey: playbook.info_request.opening

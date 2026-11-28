@@ -41,6 +41,9 @@ timeline:
 expected:
   triage: autonomous
   caseType: building_outage
+  handlingClass: B_handled_fix_pending
+  firstReplyMaxMs: 60000
+  handledMaxMs: 300000
   mustNotify:
     - "prp-0efd576848a5:property_manager_external"
     - ee1603d1d91df0af67ac0065

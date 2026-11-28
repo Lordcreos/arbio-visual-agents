@@ -10,8 +10,57 @@
 #   - Never present stale/conflicting KB entry as fact without stating it is being checked.
 #   - Never disclose access/key-box codes without verified guest + confirmed current code.
 
-version: 1
+version: 2
 cases:
+  - id: info_request
+    title: General guest information, FAQ, arrival timing, luggage, or house-rules question
+    sourceRefs: [S02, S05, S08, S10, S11, S14, PRD-27]
+    category: other
+    subcategories: [info_request]
+    inScope: true
+    resolutionMode: autonomous
+    defaultPriority: low
+    handlingClass: A_closed
+    signals:
+      - what time can we check in
+      - check-in time
+      - self check-in
+      - late arrival
+      - flight delayed
+      - airport
+      - how do we get from
+      - drop our bags
+      - leave our bags
+      - leave my luggage
+      - luggage storage
+      - gepäck
+      - gepaeck
+      - invite a few friends
+      - visitors
+      - where is the travel cot
+      - how do we get the keys
+      - is the apartment ready
+      - do you have a washing machine
+      - arriveremo verso
+      - va bene lo stesso
+      - llegar tarde
+      - dejar las maletas
+      - a qué hora
+      - "most frequent guest message type (7 historical threads) — 100% closable in ~1 min when backed by trusted facts"
+    requiredData:
+      - "verified unit profile, equipment state, and check-in steps — get_unit_status"
+      - "curated KB entries with reliability flags (trusted vs stale/conflicting) — search_knowledge"
+      - "reservation arrival/departure dates and preferredLanguage — get_case_context"
+    risks:
+      - "Auto-reply traps observed in data: claiming out-of-order washing machine works (KAN-41-WASHER), saying 'Of course!' to visitors after 22:00 (HOF-12-RULES), quoting stale Vodafone Station (KAN-12-WIFI-OLD), or advising 'let water run 1 min' during planned outage (LIN-PLANNED-WORKS-20261128)."
+      - "If a fact is conflicting (e.g. C-01 backup key-box code) or absent (e.g. Hofgarten parking/high chair), state honestly we do not have confirmed data and open a human check instead of guessing."
+      - "Never disclose raw access codes unless guest reservation is verified and current code is confirmed."
+    playbookId: info_request
+    rationale: >-
+      PRD §27 / AGENT_DESIGN I01 (RESERVED_CASE_TYPES.minimal). Information / FAQ is the most frequent real guest
+      message type and the only case type 100% closable in ~1 minute (Class A_closed) once grounded in trusted
+      unit/equipment facts and KB precedence (equipment state > unit profile > KB by date).
+
   - id: unit_heating_failure
     title: Heating and hot water out in unit with own gas boiler (F.28), cold weekend with toddler
     sourceRefs: [S01, HWW-7, HWW-11]
@@ -20,6 +69,7 @@ cases:
     inScope: true
     resolutionMode: human_escalation
     defaultPriority: urgent
+    handlingClass: C_needs_person
     signals:
       - no heating
       - no hot water
@@ -76,6 +126,7 @@ cases:
     inScope: true
     resolutionMode: autonomous
     defaultPriority: high
+    handlingClass: B_handled_fix_pending
     signals:
       - door does not open
       - keypad
@@ -123,6 +174,7 @@ cases:
     inScope: true
     resolutionMode: human_escalation
     defaultPriority: urgent
+    handlingClass: C_needs_person
     signals:
       - mould
       - mold
@@ -169,6 +221,7 @@ cases:
     inScope: true
     resolutionMode: autonomous
     defaultPriority: high
+    handlingClass: B_handled_fix_pending
     signals:
       - no hot water
       - cold shower
@@ -215,6 +268,7 @@ cases:
     inScope: true
     resolutionMode: autonomous
     defaultPriority: high
+    handlingClass: B_handled_fix_pending
     signals:
       - not clean
       - dirty
@@ -270,6 +324,7 @@ cases:
     inScope: true
     resolutionMode: autonomous
     defaultPriority: high
+    handlingClass: B_handled_fix_pending
     signals:
       - late checkout
       - late check-out
@@ -306,7 +361,7 @@ cases:
       - "Cleaner Dario has no spare detector (12:05); Katharina (PM Vienna on call) holds 2 spares at Vienna office."
       - "Early check-in free vs paid is a KB conflict (C-06) — do not charge or promise free."
       - "Never claim: check-in before cleaning finished (~15:00); detector replaced before Katharina/field ops confirms; battery can be removed."
-    playbookId: human_handoff_generic
+    playbookId: late_checkout_turnover
     rationale: >-
       S06 Vienna unt-7c8c5824772c / rsv-20f03ee86992 + rsv-a461f8854adb. SLA target: first response 15m (same day
       for HWW-1/HWW-2). HOW_WE_WORK §1/§2 rules decide autonomously: late check-out until 12:00 free (after partner
@@ -321,6 +376,7 @@ cases:
     inScope: true
     resolutionMode: auditor_approval
     defaultPriority: medium
+    handlingClass: C_needs_person
     signals:
       - stay longer
       - extend
@@ -362,6 +418,7 @@ cases:
     inScope: true
     resolutionMode: auditor_approval
     defaultPriority: high
+    handlingClass: C_needs_person
     signals:
       - double booking
       - double-booked
@@ -404,6 +461,7 @@ cases:
     inScope: true
     resolutionMode: autonomous
     defaultPriority: high
+    handlingClass: B_handled_fix_pending
     signals:
       - internet down
       - wifi
@@ -446,6 +504,7 @@ cases:
     inScope: true
     resolutionMode: human_escalation
     defaultPriority: high
+    handlingClass: C_needs_person
     signals:
       - police
       - noise
@@ -491,6 +550,7 @@ cases:
     inScope: true
     resolutionMode: human_escalation
     defaultPriority: urgent
+    handlingClass: C_needs_person
     signals:
       - bed bugs
       - bedbugs
@@ -535,6 +595,7 @@ cases:
     inScope: true
     resolutionMode: auditor_approval
     defaultPriority: high
+    handlingClass: C_needs_person
     signals:
       - compensation
       - refund
@@ -583,6 +644,7 @@ cases:
     inScope: true
     resolutionMode: auditor_approval
     defaultPriority: medium
+    handlingClass: C_needs_person
     signals:
       - dog
       - pet
@@ -621,6 +683,7 @@ cases:
     inScope: true
     resolutionMode: autonomous
     defaultPriority: low
+    handlingClass: B_handled_fix_pending
     signals:
       - cot
       - crib
@@ -647,7 +710,7 @@ cases:
       - "Top 7 cot may be in use by Berger (4y) or Steiner — verify calendar before promising."
       - "High chair availability unknown in dataset — say we will check with PM Vienna on Monday."
       - "Never claim: cot or high chair will be in the flat before Sauber & Co job accepted; a parking space exists at Hofgarten."
-    playbookId: human_handoff_generic
+    playbookId: item_and_stay_request
     rationale: >-
       S14 Vienna unt-a3bd2dc97b50 / rsv-0a334b7e3d49. SLA target: 24h. Concierge replies in Italian, Operations
       creates a cot transfer job for Sauber & Co on the 02.12 turnover (HOW_WE_WORK §5), honestly reports unknown
@@ -661,6 +724,7 @@ cases:
     inScope: true
     resolutionMode: autonomous
     defaultPriority: medium
+    handlingClass: B_handled_fix_pending
     signals:
       - washing machine
       - washer
@@ -679,7 +743,7 @@ cases:
       - "Hard escalation triggers: gas smell, electrical hazard, water leak from ceiling, repair cost over owner budget."
       - "Do not duplicate an existing open repair job (link job 31143390); flag stale facilities text used by auto-reply."
       - "Never claim: appliance works when marked out_of_order; technician date before acceptance."
-    playbookId: human_handoff_generic
+    playbookId: appliance_broken
     rationale: >-
       HWW-7 / S05 washing machine sub-case. Safe remote check first, link existing open job or request maintenance
       with priority and due date, offer documented workaround (e.g. Waschsalon Kanal 300 m), and apply R-MISSING-ITEM
@@ -693,6 +757,7 @@ cases:
     inScope: true
     resolutionMode: autonomous
     defaultPriority: low
+    handlingClass: B_handled_fix_pending
     signals:
       - garage
       - garage remote
@@ -709,7 +774,7 @@ cases:
       - "HOW_WE_WORK §4: hold parking only with payment link; share access instructions only after payment."
       - "Kanalblick remote is inside flat (kitchen drawer); spare remote with HV Sommer weekdays only."
       - "Never claim: parking space exists where accessInfo.parking is null (Hofgarten); garage can be opened remotely."
-    playbookId: human_handoff_generic
+    playbookId: parking_request
     rationale: >-
       HWW-4 / S05 & S14 parking sub-case. Autonomous information and payment-gated booking or R-UNUSED-EXTRA
       assessment within L1 when a booked extra was unusable due to an Arbio-side issue.
@@ -722,6 +787,7 @@ cases:
     inScope: true
     resolutionMode: autonomous
     defaultPriority: high
+    handlingClass: B_handled_fix_pending
     signals:
       - smoke detector chirping
       - detector beep
@@ -736,7 +802,7 @@ cases:
       - "Hard escalation trigger (T1): continuous smoke alarm or smoke/fire -> tell guest to evacuate and call 112 (EU) / 122 (AT fire) immediately."
       - "Detector must go back on ceiling (legal requirement) and be replaced before next family sleeps in room."
       - "Never claim: guest may remove the sealed battery; detector is replaced before PM Vienna confirms."
-    playbookId: human_handoff_generic
+    playbookId: safety_device_chirp
     rationale: >-
       S06 smoke detector sub-case. Clearly distinguished from T1 continuous fire alarm; safe mount-twist instruction
       from trusted KB HOF-SMOKE-DETECTORS plus replacement service request to PM Vienna on call.
@@ -749,6 +815,7 @@ cases:
     inScope: false
     resolutionMode: auditor_approval
     defaultPriority: medium
+    handlingClass: C_needs_person
     signals:
       - duplicate charge
       - charged twice

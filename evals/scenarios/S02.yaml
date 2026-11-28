@@ -13,6 +13,12 @@ intake:
       value: blinks_red
   freeText: "Proactive lock health trigger at 10:00: smart lock sml-a8eb8ee4c426 batteryLevel 9% (vendor_b), guest arrival today ETA 23:30."
 firstMessage: "System check at 10:00: vendor_b lock sml-a8eb8ee4c426 battery critical at 9% with self check-in arrival tonight at 23:30."
+signal:
+  source: device
+  text: "Smart lock sml-a8eb8ee4c426 battery critical at 9% before 23:30 arrival."
+  payload:
+    deviceRef: sml-a8eb8ee4c426
+    batteryPercent: 9
 timeline:
   - at: "10:00"
     kind: proactive_trigger
@@ -49,6 +55,10 @@ timeline:
 expected:
   triage: autonomous
   caseType: access_lock_failure
+  handlingClass: B_handled_fix_pending
+  firstReplyMaxMs: 60000
+  handledMaxMs: 300000
+  proactive: true
   mustNotify:
     - ee1603d1d91df0af67ac0065
   mustNotNotify:

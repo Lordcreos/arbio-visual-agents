@@ -1,9 +1,26 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import { parse as parseYaml } from 'yaml';
 import { describe, expect, it } from 'vitest';
-import { TRIAGE_DEADLINE_MS, evaluateTriageRules, type TriageInput } from '@arbio/contracts';
+import {
+  FIRST_REPLY_DEADLINE_MS,
+  FIRST_REPLY_TEMPLATE_KINDS,
+  FirstReplyTemplates,
+  HANDLING_DEADLINE_MS,
+  TRIAGE_DEADLINE_MS,
+  TRIAGE_DECISION_BUDGET_MS,
+  decideTriage,
+  escalateOnly,
+  evaluateTriageRules,
+  pickFirstReplyTemplate,
+  requiresRetriage,
+  type TriageInput,
+} from '@arbio/contracts';
+import { KNOWLEDGE_DIR } from './paths.js';
 import { loadTriageRules, runOfflineTriage } from './run-triage.js';
 
 describe('offline triage evaluation (S01..S14)', () => {
-  it('matches all 14/14 situation decisions, caseTypes and v1 expectations within deadline', () => {
+  it('matches all 14/14 situation decisions, caseTypes, handlingClass and SLA budgets', () => {
     const report = runOfflineTriage();
 
     expect(report.totalCount).toBe(14);
@@ -14,19 +31,36 @@ describe('offline triage evaluation (S01..S14)', () => {
       expect(row.decisionMatch, `${row.scenarioId} decision mismatch`).toBe(true);
       expect(row.caseTypeMatch, `${row.scenarioId} caseType mismatch`).toBe(true);
       expect(row.v1SituationMatch, `${row.scenarioId} v1 situations mismatch`).toBe(true);
+      expect(row.handlingClassMatch, `${row.scenarioId} handlingClass mismatch`).toBe(true);
+      expect(row.expectedHandlingClass, `${row.scenarioId} missing expected.handlingClass`).not.toBeNull();
+      expect(row.latencyMs).toBeLessThanOrEqual(TRIAGE_DECISION_BUDGET_MS);
       expect(row.latencyMs).toBeLessThanOrEqual(TRIAGE_DEADLINE_MS);
+      expect(row.firstReplyBudgetMs).toBeLessThanOrEqual(FIRST_REPLY_DEADLINE_MS);
+      expect(row.handledBudgetMs).toBeLessThanOrEqual(HANDLING_DEADLINE_MS);
+      expect(row.playbookCriticalPathMs, `${row.scenarioId} playbook critical path`).not.toBeNull();
+      expect(row.playbookCriticalPathMs!).toBeLessThanOrEqual(HANDLING_DEADLINE_MS);
       expect(row.evalResult.triageWithinDeadline).toBe(true);
+      expect(row.evalResult.firstReplyWithinDeadline).toBe(true);
+      expect(row.evalResult.handledWithinDeadline).toBe(true);
+      expect(row.evalResult.handlingClassCorrect).toBe(true);
     }
 
     // Verify expected distribution across S01..S14 (6 autonomous, 4 auditor_approval, 4 human_escalation)
     const counts = { autonomous: 0, auditor_approval: 0, human_escalation: 0 };
+    const classCounts = { A_closed: 0, B_handled_fix_pending: 0, C_needs_person: 0 };
     for (const row of report.rows) {
       if (row.actualDecision) counts[row.actualDecision] += 1;
+      if (row.actualHandlingClass) classCounts[row.actualHandlingClass] += 1;
     }
     expect(counts).toEqual({
       autonomous: 6,
       auditor_approval: 4,
       human_escalation: 4,
+    });
+    expect(classCounts).toEqual({
+      A_closed: 0,
+      B_handled_fix_pending: 6,
+      C_needs_person: 8,
     });
   });
 
@@ -70,8 +104,8 @@ describe('offline triage evaluation (S01..S14)', () => {
       expect(hit?.rule.id).not.toMatch(/^T1_/);
     });
 
-    it('S02 night lockout after 23:00 escalates to human_escalation (T5)', () => {
-      const hit = evaluateTriageRules(
+    it('S02 night lockout after 23:00 escalates to human_escalation (T5) with or without form category', () => {
+      const formHit = evaluateTriageRules(
         rules,
         makeInput({
           category: 'access_checkin',
@@ -80,8 +114,22 @@ describe('offline triage evaluation (S01..S14)', () => {
           local: { day: 'sat', hhmm: '23:47' },
         }),
       );
-      expect(hit?.rule.id).toBe('T5_access_night_lockout');
-      expect(hit?.rule.decision).toBe('human_escalation');
+      expect(formHit?.rule.id).toBe('T5_access_night_lockout');
+      expect(formHit?.rule.decision).toBe('human_escalation');
+
+      const freeHit = decideTriage(
+        rules,
+        makeInput({
+          category: null,
+          subcategory: null,
+          source: 'channel_message',
+          text: 'The apartment door does not open and the keypad blinks red',
+          local: { day: 'sat', hhmm: '23:47' },
+        }),
+        null,
+      );
+      expect(freeHit?.matchedRuleIds).toEqual(['T5_access_night_lockout_freetext']);
+      expect(freeHit?.decision).toBe('human_escalation');
     });
 
     it('S04 16:10 extension notice ("only back Monday") escalates to human_escalation (T4)', () => {
@@ -155,6 +203,34 @@ describe('offline triage evaluation (S01..S14)', () => {
         }),
       );
       expect(hit).toBeNull();
+    });
+
+    it('follow-up linking only re-triages on new_fact / aggravation and never lowers resolution mode', () => {
+      expect(requiresRetriage('status_question')).toBe(false);
+      expect(requiresRetriage('confirmation')).toBe(false);
+      expect(requiresRetriage('new_fact')).toBe(true);
+      expect(requiresRetriage('aggravation')).toBe(true);
+      expect(escalateOnly('autonomous', 'human_escalation')).toBe('human_escalation');
+      expect(escalateOnly('human_escalation', 'autonomous')).toBe('human_escalation');
+      expect(escalateOnly('auditor_approval', 'autonomous')).toBe('auditor_approval');
+    });
+
+    it('picks deterministic first-reply templates across EN/DE/ES/IT with fallback', () => {
+      const file = FirstReplyTemplates.parse(
+        parseYaml(fs.readFileSync(path.join(KNOWLEDGE_DIR, 'first_reply_templates.yaml'), 'utf8')),
+      );
+      for (const lang of ['en', 'de', 'es', 'it'] as const) {
+        for (const kind of FIRST_REPLY_TEMPLATE_KINDS) {
+          const picked = pickFirstReplyTemplate(file, { kind, language: lang, caseType: null });
+          expect(picked.language).toBe(lang);
+          expect(picked.kind).toBe(kind);
+          expect(picked.body).toContain('{caseReference}');
+        }
+      }
+      // Unsupported language falls back cleanly to EN
+      const fallback = pickFirstReplyTemplate(file, { kind: 'failsafe', language: 'fr', caseType: null });
+      expect(fallback.language).toBe('en');
+      expect(fallback.kind).toBe('failsafe');
     });
   });
 });

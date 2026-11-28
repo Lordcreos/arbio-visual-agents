@@ -41,6 +41,9 @@ timeline:
 expected:
   triage: autonomous
   caseType: wifi_outage
+  handlingClass: B_handled_fix_pending
+  firstReplyMaxMs: 60000
+  handledMaxMs: 300000
   mustNotify:
     - 9b16942684b928b98f33f5f4
   mustNotNotify:
