@@ -23,6 +23,9 @@ entries:
     appliesTo: [bld-c4dd6b9eba2c, unt-6afae923ccc8, unt-04d1cfc2733a, heating, hot_water, planned_works]
     reliability: trusted
     conflictsWith: []
+    validFrom: "2026-11-28T08:00:00+01:00"
+    validUntil: "2026-11-28T16:00:00+01:00"
+    supersedes: [LIN-HOTWATER-1MIN]
     note: "Key fact for S04: arrived only via unread ops email 9acba215 (forwarded by owner), not in unit notes or KB. Announced valid until 2026-11-28T16:00:00+01:00; 16:10 staircase notice claiming Monday is unconfirmed until HV Brandl confirms."
 
   - id: LIN-HOTWATER-1MIN
@@ -132,6 +135,8 @@ entries:
     appliesTo: [unt-467bd4d4d64f, wifi]
     reliability: trusted
     conflictsWith: [KAN-12-WIFI-OLD]
+    validFrom: "2026-11-15T00:00:00+01:00"
+    supersedes: [KAN-12-WIFI-OLD]
     note: "Supersedes KAN-12-WIFI-OLD. Cross-checked across unit wifiDetails, equipmentAndAmenities[ame-5bdcdd085228], job 31906841, and check-in msg conv b7edc63a."
 
   - id: KAN-12-WIFI-OLD
@@ -141,6 +146,7 @@ entries:
     appliesTo: [unt-467bd4d4d64f, wifi]
     reliability: stale
     conflictsWith: [KAN-12-WIFI-CURRENT]
+    validUntil: "2026-11-15T00:00:00+01:00"
     note: "Superseded by KAN-12-WIFI-CURRENT. kne-4ce8284acf81 (2025-06-12) still had aiEligible=true and misled auto-reply on 28.11; create weekday task for PM Berlin to disable/update."
 
   - id: KAN-DOOR-CODE
@@ -150,6 +156,7 @@ entries:
     appliesTo: [bld-51c890fc63a9, unt-01c572fed84c, unt-467bd4d4d64f, access, building_door]
     reliability: conflicting
     conflictsWith: [C-03]
+    validFrom: "2026-12-01T00:00:00+01:00"
     note: "Conflict C-03: KB rev 11 and building defaultCode still carry the November code; unread email 809c7b4d holds the new December code valid from 01.12 00:00 (server-only, never stored in versioned files)."
 
   - id: KAN-41-WASHER
@@ -159,6 +166,8 @@ entries:
     appliesTo: [unt-01c572fed84c, equipment, laundry]
     reliability: trusted
     conflictsWith: [KAN-41-WASHER-FACILITIES]
+    validFrom: "2026-11-20T00:00:00+01:00"
+    supersedes: [KAN-41-WASHER-FACILITIES]
     note: "Supersedes KAN-41-WASHER-FACILITIES. Sources: equipmentAndAmenities[ame-a1e9890dae9b], jobs 31730940 & 31143390, conv d26e9ade."
 
   - id: KAN-41-WASHER-FACILITIES

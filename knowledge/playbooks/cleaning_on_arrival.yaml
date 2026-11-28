@@ -1,11 +1,13 @@
-# Playbook: cleaning_on_arrival (aligned with @arbio/contracts Playbook + AGENT_TOOL_PERMISSIONS)
+# Playbook: cleaning_on_arrival (v2, aligned with @arbio/contracts Playbook + AGENT_RUN_LIMITS)
 # Covers S05 (five friends arrive: incomplete cleaning, out-of-order washer, garage remote, Dec code) and HWW-9.
 
 id: cleaning_on_arrival
-version: 1
+version: 2
 title: Incomplete cleaning on arrival with re-clean coordination and L1 compensation
 caseTypes: [cleaning_on_arrival]
 sourceRefs: [S05, HWW-9]
+handlingClass: B_handled_fix_pending
+handledConditions: [requests_dispatched, followup_scheduled, guest_informed]
 safety:
   - "Applies when guest reports flat not cleaned, incomplete cleaning, or missing linen/towels on arrival."
   - "Never promise a cleaner is on the way or give a ready time before cleaning partner records service.accepted."
@@ -18,63 +20,93 @@ steps:
   - id: s1_first_reply_and_apology
     agent: concierge
     tool: publish_customer_update
-    instruction: "After case.triaged (T7 autonomous): apologise sincerely, ask for optional photos (HOW_WE_WORK §9) if not sent, and if proactively correcting the 08:56 auto-reply state clearly that the washing machine is out of order (offer Waschsalon Kanal ~300 m) and the garage remote is inside the kitchen drawer."
+    instruction: "Within 45 s after case.triaged (purpose=first_reply, T7 autonomous): apologise sincerely, ask for optional photos (HOW_WE_WORK §9) in one round if not sent, and state clearly that the washing machine is out of order (Waschsalon Kanal ~300 m) and the garage remote is inside the kitchen drawer. Never promise a cleaner time yet."
     waitFor: case.triaged
     parallelGroup: null
-  - id: s2_delegate_ops_and_comp
-    agent: concierge
-    tool: delegate_task
-    instruction: "Delegate operational re-clean and related checks to Operations, and commercial assessment to Compensation in parallel."
-    waitFor: null
-    parallelGroup: null
-  - id: s3_check_kb_and_jobs
+    kind: model
+    budgetMs: 18000
+    onTimeout: template_reply
+  - id: s2_check_kb_and_jobs
     agent: operations
     tool: search_knowledge
     instruction: "Check KAN-41-CLEANING-RULE (5 guests = 5 towel sets + sofa bed prepared), KAN-41-WASHER (link existing job 31143390, do not duplicate), KAN-GARAGE, and C-03 (Kanalblick building door code changes 01.12 00:00 per email 809c7b4d). Note root cause: previous late check-out (12:30) did not shift 11:30 job 31295767."
     waitFor: null
     parallelGroup: ops_and_comp
-  - id: s4_request_reclean
+    kind: deterministic
+    budgetMs: 5000
+    onTimeout: skip
+  - id: s3_request_reclean
     agent: operations
     tool: request_service
-    instruction: "Create urgent housekeeping request to CleanCrew Berlin (2aec7d45f8cb75e49400c780, open until 18:00; Sauber & Co Wien until 17:00 in Vienna): remove trash, make bedroom 2 + sofa bed, deliver 5 towel sets. If no acceptance within 45 min or after partner hours, escalate via Concierge/request_review for PM on call + Central Ops move/cancel path."
-    waitFor: service.accepted
+    instruction: "Create urgent housekeeping / cleaning_partner request to CleanCrew Berlin (2aec7d45f8cb75e49400c780, open until 18:00; Sauber & Co Wien until 17:00 in Vienna): remove trash, make bedroom 2 + sofa bed, deliver 5 towel sets. If after partner hours or declined, submit request_review for PM on call + Central Ops move/cancel path."
+    waitFor: null
     parallelGroup: ops_and_comp
+    kind: deterministic
+    budgetMs: 8000
+    onTimeout: human_task
+  - id: s4_schedule_reclean_followup
+    agent: operations
+    tool: set_followup_timer
+    instruction: "Schedule a persisted provider_check follow-up timer at 30 min (hard cutoff 45 min / 17:30 before CleanCrew closes at 18:00) owned by Operations."
+    waitFor: null
+    parallelGroup: ops_and_comp
+    kind: deterministic
+    budgetMs: 4000
+    onTimeout: human_task
   - id: s5_propose_compensation
     agent: compensation
     tool: propose_compensation
-    instruction: "Once operational state is recorded, assess per demo_comp_2026_11 worked example S05: R-CLEAN-QUICK (20 EUR), R-MISSING-ITEM (25 EUR for wrong washer auto-reply), and R-UNUSED-EXTRA (15 EUR per verified unused garage night, max 60 EUR). L1 if total <= 100 EUR (coupon for direct booking), else L2 request_review. All channel refunds require auditor approval."
-    waitFor: service.accepted
+    instruction: "In parallel with Operations once operational request is recorded, assess per demo_comp_2026_11 worked example S05: R-CLEAN-QUICK (20 EUR), R-MISSING-ITEM (25 EUR for wrong washer auto-reply), and R-UNUSED-EXTRA (15 EUR per verified unused garage night, max 60 EUR). L1 if total <= 100 EUR (coupon for direct booking), else L2 request_review. All channel refunds require auditor approval."
+    waitFor: null
     parallelGroup: ops_and_comp
-  - id: s6_verify_reclean_and_comp
+    kind: model
+    budgetMs: 18000
+    onTimeout: human_task
+  - id: s6_verify_handling_and_comp
     agent: verifier
     tool: verify_result
-    instruction: "Verify (a) operational: CleanCrew reported finished (evidence) AND guest confirmed flat ready; (b) commercial: rules, amounts, L1/L2 caps, and unused-extra facts verified separately."
-    waitFor: service.completed
+    instruction: "Verify (target.type=handling): urgent re-clean dispatched, follow-up timer scheduled, washer/garage facts honest, and commercial calculation matches demo_comp_2026_11. For final close (target.type=resolution), verify CleanCrew completion report AND guest confirmation separately."
+    waitFor: null
     parallelGroup: null
+    kind: model
+    budgetMs: 25000
+    onTimeout: human_task
   - id: s7_request_review_if_needed
     agent: compensation
     tool: request_review
-    instruction: "Submit approval request to auditor whenever total exceeds L1 (100 EUR / 20%), a refund is requested (refundsRequireApproval=true), or move/cancel path is triggered."
+    instruction: "Submit approval request to auditor whenever total exceeds L1 (100 EUR / 20%), a channel refund is requested (refundsRequireApproval=true), or move/cancel path is triggered."
     waitFor: verification.passed
     parallelGroup: null
-  - id: s8_issue_or_refund
+    kind: deterministic
+    budgetMs: 8000
+    onTimeout: human_task
+  - id: s8_publish_handled_update
+    agent: concierge
+    tool: publish_customer_update
+    instruction: "Send consolidated update (purpose=handled) with honest re-clean request status, laundromat tip, garage remote location, and next update time. Before Tue 01.12 00:00, also send verified guest the server-resolved December building door code from email 809c7b4d (preventing 19:30 lockout)."
+    waitFor: verification.passed
+    parallelGroup: null
+    kind: model
+    budgetMs: 15000
+    onTimeout: template_reply
+  - id: s9_issue_or_refund
     agent: compensation
     tool: issue_coupon
     instruction: "For direct bookings within L1 after Verifier passes, issue test coupon; for channel bookings after review.approved, execute request_refund (never claim paid)."
     waitFor: verification.passed
     parallelGroup: null
-  - id: s9_proactive_december_code
-    agent: concierge
-    tool: publish_customer_update
-    instruction: "Before Tue 01.12 00:00, send verified guest the server-resolved December building door code from email 809c7b4d (preventing 19:30 lockout) and ensure Operations logged a task to update check-in guides. Update guest on re-clean and compensation outcome."
-    waitFor: null
-    parallelGroup: null
+    kind: external
+    budgetMs: 10000
+    onTimeout: human_task
   - id: s10_resolve_case
     agent: concierge
     tool: resolve_case
     instruction: "Close only when re-clean is reported finished AND guest confirmed, guest is informed of washer/garage/December code, and compensation branch is decided."
-    waitFor: verification.passed
+    waitFor: service.completed
     parallelGroup: null
+    kind: external
+    budgetMs: 15000
+    onTimeout: human_task
 approvalRequiredFor: [request_refund, request_review]
 closeConditions: [fix_confirmed, guest_confirmed, guest_informed, compensation_settled]
 openingKey: playbook.cleaning_on_arrival.opening

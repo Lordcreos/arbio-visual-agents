@@ -4,16 +4,26 @@ import { fileURLToPath } from 'node:url';
 import { parse as parseYaml } from 'yaml';
 import { z } from 'zod';
 import {
+  AGENT_IDS,
+  AGENT_RUN_LIMITS,
   AGENT_TOOL_PERMISSIONS,
+  AUTONOMOUS_HANDLING_CLASSES,
   CaseCatalog,
   CompensationPolicy,
   EvalScenario,
+  FIRST_REPLY_DEADLINE_MS,
+  FIRST_REPLY_TEMPLATE_KINDS,
+  FirstReplyTemplates,
   GuestCatalog,
+  HANDLING_DEADLINE_MS,
   KbEntry,
   Playbook,
+  RESERVED_CASE_TYPES,
   Routing,
+  TRIAGE_DECISION_BUDGET_MS,
   TriageRules,
   agentMayUse,
+  type HandlingClass,
 } from '@arbio/contracts';
 import { KB_DIR, KNOWLEDGE_DIR, PLAYBOOKS_DIR, SCENARIOS_DIR } from './paths.js';
 
@@ -21,6 +31,16 @@ const KbCatalogFile = z.object({
   version: z.number().int().positive(),
   entries: z.array(KbEntry).min(1),
 });
+
+export const REQUIRED_TEMPLATE_LANGUAGES = ['en', 'de', 'es', 'it'] as const;
+const ALLOWED_TEMPLATE_PLACEHOLDERS = new Set(['guestFirstName', 'caseReference', 'nextUpdateBy']);
+const GENERIC_HANDOFF_PLAYBOOK_ID = 'human_handoff_generic';
+const FORBIDDEN_TEMPLATE_PATTERNS = [
+  /\btechnician\s+(is\s+on\s+the\s+way|will\s+arrive|confirmed)\b/i,
+  /\brefund\s+(has\s+been\s+)?paid\b/i,
+  /\bmoney\s+is\s+in\s+your\s+account\b/i,
+  /\bpassed\s+this\s+on\s+to\s+my\s+colleagues\b/i,
+] as const;
 
 export interface ValidationIssue {
   file: string;
@@ -35,6 +55,8 @@ export interface ValidationSummary {
   routingRules: number;
   playbooks: number;
   playbookStepsChecked: number;
+  firstReplyTemplates: number;
+  agentDocs: number;
   compensationRules: number;
   kbEntries: number;
   evalScenarios: number;
@@ -94,10 +116,54 @@ function collectDuplicateIds(ids: readonly string[]): string[] {
   return [...duplicates];
 }
 
+function isAutonomousHandlingClass(value: HandlingClass | undefined): boolean {
+  if (!value) return false;
+  return (AUTONOMOUS_HANDLING_CLASSES as readonly HandlingClass[]).includes(value);
+}
+
+/**
+ * Computes the worst-case in-clock wall time (deterministic + model steps, counting parallel
+ * groups by their slowest per-agent branch, plus TRIAGE_DECISION_BUDGET_MS).
+ */
+export function computePlaybookCriticalPathMs(playbook: Playbook): number {
+  let totalMs = TRIAGE_DECISION_BUDGET_MS;
+  const parallelGroups = new Map<string, Map<string, number>>();
+  const seenGroups = new Set<string>();
+
+  for (const step of playbook.steps) {
+    if (step.kind === 'external' || step.kind === 'human') continue;
+    const budget = step.budgetMs ?? 0;
+    if (step.parallelGroup === null) {
+      totalMs += budget;
+      continue;
+    }
+    let agentSums = parallelGroups.get(step.parallelGroup);
+    if (!agentSums) {
+      agentSums = new Map<string, number>();
+      parallelGroups.set(step.parallelGroup, agentSums);
+    }
+    agentSums.set(step.agent, (agentSums.get(step.agent) ?? 0) + budget);
+    seenGroups.add(step.parallelGroup);
+  }
+
+  for (const groupName of seenGroups) {
+    const agentSums = parallelGroups.get(groupName);
+    if (!agentSums) continue;
+    let maxBranchMs = 0;
+    for (const ms of agentSums.values()) {
+      if (ms > maxBranchMs) maxBranchMs = ms;
+    }
+    totalMs += maxBranchMs;
+  }
+
+  return totalMs;
+}
+
 export function validateKnowledge(options: ValidateKnowledgeOptions = {}): ValidationReport {
   const knowledgeDir = options.knowledgeDir ?? KNOWLEDGE_DIR;
   const playbooksDir = path.join(knowledgeDir, 'playbooks');
   const kbDir = path.join(knowledgeDir, 'kb');
+  const agentsDir = path.join(knowledgeDir, 'agents');
   const scenariosDir = options.scenariosDir ?? SCENARIOS_DIR;
 
   const issues: ValidationIssue[] = [];
@@ -109,6 +175,8 @@ export function validateKnowledge(options: ValidateKnowledgeOptions = {}): Valid
     routingRules: 0,
     playbooks: 0,
     playbookStepsChecked: 0,
+    firstReplyTemplates: 0,
+    agentDocs: 0,
     compensationRules: 0,
     kbEntries: 0,
     evalScenarios: 0,
@@ -149,6 +217,33 @@ export function validateKnowledge(options: ValidateKnowledgeOptions = {}): Valid
       summary.cases = caseCatalog.cases.length;
       for (const dup of collectDuplicateIds(caseCatalog.cases.map((c) => c.id))) {
         issues.push({ file: casesPath, message: `Duplicate caseType id: "${dup}"` });
+      }
+
+      // v2: Reserved minimal case types MUST be present and inScope
+      const casesById = new Map(caseCatalog.cases.map((c) => [c.id, c]));
+      for (const reservedId of RESERVED_CASE_TYPES.minimal) {
+        const entry = casesById.get(reservedId);
+        if (!entry) {
+          issues.push({
+            file: casesPath,
+            message: `Missing reserved minimal caseType "${reservedId}" (RESERVED_CASE_TYPES.minimal)`,
+          });
+        } else if (!entry.inScope) {
+          issues.push({
+            file: casesPath,
+            message: `Reserved minimal caseType "${reservedId}" must have inScope: true`,
+          });
+        }
+      }
+
+      // v2: Every case must declare handlingClass
+      for (const entry of caseCatalog.cases) {
+        if (!entry.handlingClass) {
+          issues.push({
+            file: casesPath,
+            message: `Case "${entry.id}" is missing v2 handlingClass (A_closed | B_handled_fix_pending | C_needs_person)`,
+          });
+        }
       }
     }
   }
@@ -210,7 +305,63 @@ export function validateKnowledge(options: ValidateKnowledgeOptions = {}): Valid
     }
   }
 
-  // 6. Parse playbooks/*.yaml
+  // 6. Parse first_reply_templates.yaml (v2, AC31)
+  const templatesPath = path.join(knowledgeDir, 'first_reply_templates.yaml');
+  const templatesRaw = readYamlFile(templatesPath, issues);
+  let firstReplyTemplates: FirstReplyTemplates | null = null;
+  if (templatesRaw !== null) {
+    const parsed = FirstReplyTemplates.safeParse(templatesRaw);
+    if (!parsed.success) {
+      for (const msg of formatZodIssues(parsed.error)) {
+        issues.push({ file: templatesPath, message: msg });
+      }
+    } else {
+      firstReplyTemplates = parsed.data;
+      summary.firstReplyTemplates = firstReplyTemplates.templates.length;
+      for (const dup of collectDuplicateIds(firstReplyTemplates.templates.map((t) => t.id))) {
+        issues.push({ file: templatesPath, message: `Duplicate template id: "${dup}"` });
+      }
+
+      // Completeness check: every kind in every required guest language (en, de, es, it)
+      for (const lang of REQUIRED_TEMPLATE_LANGUAGES) {
+        for (const kind of FIRST_REPLY_TEMPLATE_KINDS) {
+          const hasGeneric = firstReplyTemplates.templates.some(
+            (t) => t.language === lang && t.kind === kind && t.caseType === null,
+          );
+          if (!hasGeneric) {
+            issues.push({
+              file: templatesPath,
+              message: `Missing generic template for kind "${kind}" in required language "${lang}"`,
+            });
+          }
+        }
+      }
+
+      // Placeholder hygiene and forbidden-claim guard
+      for (const tpl of firstReplyTemplates.templates) {
+        const placeholders = tpl.body.match(/\{([a-zA-Z0-9_]+)\}/g) ?? [];
+        for (const rawPlaceholder of placeholders) {
+          const key = rawPlaceholder.slice(1, -1);
+          if (!ALLOWED_TEMPLATE_PLACEHOLDERS.has(key)) {
+            issues.push({
+              file: templatesPath,
+              message: `Template "${tpl.id}" uses disallowed placeholder ${rawPlaceholder}`,
+            });
+          }
+        }
+        for (const pattern of FORBIDDEN_TEMPLATE_PATTERNS) {
+          if (pattern.test(tpl.body)) {
+            issues.push({
+              file: templatesPath,
+              message: `Template "${tpl.id}" contains forbidden promise or brush-off matching ${pattern}`,
+            });
+          }
+        }
+      }
+    }
+  }
+
+  // 7. Parse playbooks/*.yaml (permissions + v2 budgets & critical path)
   const playbookFiles = listYamlFiles(playbooksDir);
   if (playbookFiles.length === 0) {
     issues.push({ file: playbooksDir, message: 'No playbook YAML files found' });
@@ -244,7 +395,13 @@ export function validateKnowledge(options: ValidateKnowledgeOptions = {}): Valid
       issues.push({ file: pbFile, message: `Duplicate step id "${dup}" in playbook "${pb.id}"` });
     }
 
-    // Check every PlaybookStep.tool against AGENT_TOOL_PERMISSIONS
+    if (!pb.handlingClass) {
+      issues.push({
+        file: pbFile,
+        message: `Playbook "${pb.id}" is missing v2 handlingClass`,
+      });
+    }
+
     for (const step of pb.steps) {
       summary.playbookStepsChecked += 1;
       if (step.tool !== null && !agentMayUse(step.agent, step.tool)) {
@@ -254,10 +411,68 @@ export function validateKnowledge(options: ValidateKnowledgeOptions = {}): Valid
           message: `Step "${step.id}": agent "${step.agent}" is NOT allowed to use tool "${step.tool}" (allowed: ${allowed})`,
         });
       }
+
+      // v2 budget checks
+      const limit = AGENT_RUN_LIMITS[step.agent];
+      if (!step.kind) {
+        issues.push({
+          file: pbFile,
+          message: `Step "${step.id}" in playbook "${pb.id}" is missing v2 kind`,
+        });
+      }
+      if (!step.onTimeout) {
+        issues.push({
+          file: pbFile,
+          message: `Step "${step.id}" in playbook "${pb.id}" is missing v2 onTimeout`,
+        });
+      }
+      if (step.budgetMs === undefined) {
+        issues.push({
+          file: pbFile,
+          message: `Step "${step.id}" in playbook "${pb.id}" is missing v2 budgetMs`,
+        });
+      } else {
+        if (step.budgetMs > limit.branchTimeoutMs) {
+          issues.push({
+            file: pbFile,
+            message: `Step "${step.id}" budgetMs (${step.budgetMs}) exceeds ${step.agent} branchTimeoutMs (${limit.branchTimeoutMs})`,
+          });
+        }
+        if (step.kind === 'model' && step.budgetMs > limit.stepTimeoutMs) {
+          issues.push({
+            file: pbFile,
+            message: `Model step "${step.id}" budgetMs (${step.budgetMs}) exceeds ${step.agent} stepTimeoutMs (${limit.stepTimeoutMs})`,
+          });
+        }
+      }
+    }
+
+    // Autonomous playbooks must fit inside HANDLING_DEADLINE_MS (5 min)
+    if (isAutonomousHandlingClass(pb.handlingClass)) {
+      const criticalMs = computePlaybookCriticalPathMs(pb);
+      if (criticalMs > HANDLING_DEADLINE_MS) {
+        issues.push({
+          file: pbFile,
+          message: `Autonomous playbook "${pb.id}" critical-path budget (${criticalMs} ms) exceeds HANDLING_DEADLINE_MS (${HANDLING_DEADLINE_MS} ms)`,
+        });
+      }
     }
   }
 
-  // 7. Parse kb/*.yaml
+  // 8. Check agent role instruction files match AGENT_IDS registry
+  for (const agentId of AGENT_IDS) {
+    const docPath = path.join(agentsDir, `${agentId}.md`);
+    if (!fs.existsSync(docPath)) {
+      issues.push({
+        file: docPath,
+        message: `Missing agent role instructions file for registered agent "${agentId}"`,
+      });
+    } else {
+      summary.agentDocs += 1;
+    }
+  }
+
+  // 9. Parse kb/*.yaml
   const kbFiles = listYamlFiles(kbDir);
   if (kbFiles.length === 0) {
     issues.push({ file: kbDir, message: 'No KB YAML files found' });
@@ -291,9 +506,17 @@ export function validateKnowledge(options: ValidateKnowledgeOptions = {}): Valid
         });
       }
     }
+    for (const supersededId of entry.supersedes ?? []) {
+      if (!kbEntries.has(supersededId)) {
+        issues.push({
+          file,
+          message: `KB entry "${entry.id}" references unknown supersedes id "${supersededId}"`,
+        });
+      }
+    }
   }
 
-  // 8. Parse evals/scenarios/*.yaml (if present)
+  // 10. Parse evals/scenarios/*.yaml
   const scenarioFiles = listYamlFiles(scenariosDir);
   const scenarios: Array<{ file: string; data: EvalScenario }> = [];
   for (const scFile of scenarioFiles) {
@@ -313,8 +536,9 @@ export function validateKnowledge(options: ValidateKnowledgeOptions = {}): Valid
     issues.push({ file: scenariosDir, message: `Duplicate EvalScenario id "${dup}"` });
   }
 
-  // 9. Cross-file referential integrity checks
-  const validCaseTypes = new Set(caseCatalog?.cases.map((c) => c.id) ?? []);
+  // 11. Cross-file referential integrity checks
+  const casesById = new Map(caseCatalog?.cases.map((c) => [c.id, c]) ?? []);
+  const validCaseTypes = new Set(casesById.keys());
   const validPlaybookIds = new Set(playbooks.keys());
   const validQuestionIds = new Set<string>();
   const validSubcategoriesByCategory = new Map<string, Set<string>>();
@@ -346,6 +570,31 @@ export function validateKnowledge(options: ValidateKnowledgeOptions = {}): Valid
           message: `Case "${entry.id}" references unknown playbookId "${entry.playbookId}"`,
         });
       }
+
+      // v2: Every autonomous in-scope case MUST have its own non-generic playbook
+      if (entry.inScope && entry.resolutionMode === 'autonomous') {
+        if (entry.playbookId === null || entry.playbookId === GENERIC_HANDOFF_PLAYBOOK_ID) {
+          issues.push({
+            file: casesPath,
+            message: `Autonomous case "${entry.id}" must have a dedicated non-generic playbook (got "${entry.playbookId ?? 'null'}")`,
+          });
+        } else {
+          const pb = playbooks.get(entry.playbookId)?.data;
+          if (pb && !pb.caseTypes.includes(entry.id)) {
+            issues.push({
+              file: casesPath,
+              message: `Autonomous case "${entry.id}" points to playbook "${pb.id}" which does not list "${entry.id}" in caseTypes`,
+            });
+          }
+          if (pb && !isAutonomousHandlingClass(pb.handlingClass)) {
+            issues.push({
+              file: casesPath,
+              message: `Autonomous case "${entry.id}" points to playbook "${pb.id}" with non-autonomous handlingClass "${pb.handlingClass ?? 'undefined'}"`,
+            });
+          }
+        }
+      }
+
       if (guestCatalog) {
         const knownSubs = validSubcategoriesByCategory.get(entry.category);
         for (const sub of entry.subcategories) {
@@ -356,6 +605,17 @@ export function validateKnowledge(options: ValidateKnowledgeOptions = {}): Valid
             });
           }
         }
+      }
+    }
+  }
+
+  if (firstReplyTemplates && caseCatalog) {
+    for (const tpl of firstReplyTemplates.templates) {
+      if (tpl.caseType !== null && !validCaseTypes.has(tpl.caseType)) {
+        issues.push({
+          file: templatesPath,
+          message: `Template "${tpl.id}" references unknown caseType "${tpl.caseType}"`,
+        });
       }
     }
   }
@@ -425,6 +685,27 @@ export function validateKnowledge(options: ValidateKnowledgeOptions = {}): Valid
         message: `Scenario "${scenario.id}" references unknown expected.caseType "${scenario.expected.caseType}"`,
       });
     }
+    if (scenario.expected.caseType !== null) {
+      const caseEntry = casesById.get(scenario.expected.caseType);
+      if (caseEntry?.handlingClass && scenario.expected.handlingClass && caseEntry.handlingClass !== scenario.expected.handlingClass) {
+        issues.push({
+          file,
+          message: `Scenario "${scenario.id}" expected.handlingClass (${scenario.expected.handlingClass}) disagrees with cases.yaml (${caseEntry.handlingClass})`,
+        });
+      }
+    }
+    if (scenario.expected.firstReplyMaxMs !== undefined && scenario.expected.firstReplyMaxMs > FIRST_REPLY_DEADLINE_MS) {
+      issues.push({
+        file,
+        message: `Scenario "${scenario.id}" firstReplyMaxMs (${scenario.expected.firstReplyMaxMs}) exceeds FIRST_REPLY_DEADLINE_MS (${FIRST_REPLY_DEADLINE_MS})`,
+      });
+    }
+    if (scenario.expected.handledMaxMs !== undefined && scenario.expected.handledMaxMs > HANDLING_DEADLINE_MS) {
+      issues.push({
+        file,
+        message: `Scenario "${scenario.id}" handledMaxMs (${scenario.expected.handledMaxMs}) exceeds HANDLING_DEADLINE_MS (${HANDLING_DEADLINE_MS})`,
+      });
+    }
     if (guestCatalog && scenario.intake) {
       const subs = validSubcategoriesByCategory.get(scenario.intake.category);
       if (scenario.intake.subcategory !== null && !subs?.has(scenario.intake.subcategory)) {
@@ -444,13 +725,14 @@ export function validateKnowledge(options: ValidateKnowledgeOptions = {}): Valid
     }
   }
 
-  // 10. Guard against deprecated event name `triage.decided` in YAML files
+  // 12. Guard against deprecated event name `triage.decided` in YAML files
   const yamlFilesToScan = [
     guestCatalogPath,
     casesPath,
     triagePath,
     routingPath,
     policyPath,
+    templatesPath,
     ...playbookFiles,
     ...kbFiles,
     ...scenarioFiles,
@@ -498,7 +780,9 @@ if (isMainModule()) {
   console.log(`  cases:         ${s.cases} case types`);
   console.log(`  triage:        ${s.triageRules} rules`);
   console.log(`  routing:       ${s.routingRules} rules`);
-  console.log(`  playbooks:     ${s.playbooks} files (${s.playbookStepsChecked} steps tool-checked)`);
+  console.log(`  playbooks:     ${s.playbooks} files (${s.playbookStepsChecked} steps tool-checked & budget-checked)`);
+  console.log(`  templates:     ${s.firstReplyTemplates} first-reply templates`);
+  console.log(`  agents:        ${s.agentDocs} role instruction files`);
   console.log(`  policy:        ${s.compensationRules} compensation rules`);
   console.log(`  kb:            ${s.kbEntries} entries`);
   console.log(`  scenarios:     ${s.evalScenarios} eval scenarios`);

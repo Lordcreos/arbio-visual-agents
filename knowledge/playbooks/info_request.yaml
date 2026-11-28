@@ -1,0 +1,66 @@
+# Playbook: info_request (v2, PRD §27, AGENT_DESIGN I01)
+# Covers FAQ, check-in timing, airport directions, luggage storage, late self check-in, visitors/house rules,
+# and amenity checks. Closable in ~1 minute (Class A_closed) when backed by trusted facts.
+
+id: info_request
+version: 1
+title: General guest information and FAQ backed by trusted unit and KB facts
+caseTypes: [info_request]
+sourceRefs: [S02, S05, S08, S10, S11, S14, PRD-27]
+handlingClass: A_closed
+handledConditions: [guest_informed, evidence_recorded]
+safety:
+  - "Check fact precedence (equipment state > unit profile > KB by date) before answering — never repeat auto-reply traps (e.g. KAN-41-WASHER out of order, HOF-12-RULES no visitors after 22:00, KAN-12-WIFI-OLD stale router, LIN-PLANNED-WORKS-20261128 active outage)."
+  - "Only state facts with reliability=trusted as certain (AC35). For unverified entries say 'according to our notes'."
+  - "If a fact is conflicting (e.g. C-01 backup key-box code) or absent (e.g. Hofgarten parking or high chair), state honestly we are checking it and escalate/open a human task instead of guessing."
+  - "Never disclose raw access or key-box codes unless guest reservation is verified and code is confirmed current today."
+  - "If the question uncovers a real defect, outage, or policy exception (e.g. washing machine out of order or double-booked flat), re-triage or open the specialist branch rather than closing."
+steps:
+  - id: s1_load_unit_facts
+    agent: concierge
+    tool: get_unit_status
+    instruction: "Read verified equipment states, open jobs, inventory, and resolved facts for the guest's unit (precedence: equipment state > unit profile > KB by date). Catch traps like out-of-order washing machines or active maintenance."
+    waitFor: case.triaged
+    parallelGroup: read_context
+    kind: deterministic
+    budgetMs: 4000
+    onTimeout: human_task
+  - id: s2_search_kb_rules
+    agent: concierge
+    tool: search_knowledge
+    instruction: "Retrieve relevant KB entries (check-in times, luggage options kne-c8bca49063ac / kne-ad1a1d43d3f8, house rules HOF-12-RULES, airport transit, parking HOF-NO-PARKING / KAN-GARAGE) and inspect reliability and conflictsWith."
+    waitFor: case.triaged
+    parallelGroup: read_context
+    kind: deterministic
+    budgetMs: 4000
+    onTimeout: skip
+  - id: s3_answer_guest
+    agent: concierge
+    tool: publish_customer_update
+    instruction: "Reply within 45 s (purpose=first_reply) in guest.preferredLanguage using ONLY trusted facts (cite factRefs + knowledgeRefs). Keep it concise and actionable; if an item/service is unknown or conflicting, state so honestly and note that a colleague will check."
+    waitFor: null
+    parallelGroup: null
+    kind: model
+    budgetMs: 18000
+    onTimeout: template_reply
+  - id: s4_verify_fact_honesty
+    agent: verifier
+    tool: verify_result
+    instruction: "Verify (target.type=handling): no stale or conflicting KB entry was stated as fact (AC35), no raw unverified code was disclosed, house rules were respected (e.g. HOF-12-RULES max 4 / no visitors after 22:00), and guest's actual question was answered."
+    waitFor: null
+    parallelGroup: null
+    kind: model
+    budgetMs: 25000
+    onTimeout: human_task
+  - id: s5_resolve_info_case
+    agent: concierge
+    tool: resolve_case
+    instruction: "Close immediately as A_closed once verification passes and no follow-up action is pending. If a conflicting/missing fact requires human follow-up, call escalate_to_human instead of closing."
+    waitFor: verification.passed
+    parallelGroup: null
+    kind: deterministic
+    budgetMs: 5000
+    onTimeout: human_task
+approvalRequiredFor: []
+closeConditions: [guest_informed, evidence_recorded]
+openingKey: playbook.info_request.opening

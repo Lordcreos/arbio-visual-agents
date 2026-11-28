@@ -2,6 +2,45 @@
 
 Cada cambio en los tipos de caso o en los fixtures (huéspedes y reservas) que atiende el customer service. Fuente: data pack `Namainchick/arbio-bbh-2026@a7b2133` (snapshot del sáb 28.11.2026, 10:00).
 
+## 2.0.0 — 2026-11-28 (WP-O2/O3 v2: PRD §27, contratos v2, SLA 60 s / 5 min, 7 agentes y replay texto libre)
+
+### Conocimiento (`knowledge/`)
+- **`knowledge/cases.yaml` (v2, 19 tipos de caso)**:
+  - Añadido el tipo reservado **`info_request`** (`RESERVED_CASE_TYPES.minimal`, categoría `other.info_request`, `resolutionMode: autonomous`, `handlingClass: A_closed`, `playbookId: info_request`): cubre el tipo de mensaje más frecuente en los datos (FAQs de check-in, equipaje, aeropuerto, normas de visitas, disponibilidad de equipamiento) y el único 100 % cerrable en ~1 min con hechos `trusted`.
+  - Añadido **`handlingClass`** (`A_closed` | `B_handled_fix_pending` | `C_needs_person`) en los 19 casos según la tabla de viabilidad de `docs/AGENT_DESIGN.md` §6.3 y §7 (1 `A_closed`, 9 `B_handled_fix_pending`, 9 `C_needs_person`).
+  - Reasignados los 5 casos autónomos que usaban `human_handoff_generic` a sus playbooks propios (`late_checkout_turnover`, `item_and_stay_request`, `appliance_broken`, `parking_request`, `safety_device_chirp`).
+- **`knowledge/guest_catalog.yaml`**: añadida la subcategoría `other.info_request` (con 1 pregunta `info_topic`, ≤ 3 preguntas) para enlazar `info_request` al catálogo guiado.
+- **`knowledge/first_reply_templates.yaml` (NUEVO, esquema `FirstReplyTemplates`)**: 24 plantillas deterministas honestas (`fallbackLanguage: en`), cubriendo los 5 tipos (`autonomous`, `auditor_approval`, `human_escalation`, `failsafe`, `handling_missed`) en los 4 idiomas de los huéspedes en los datos (**EN, DE, ES, IT**) más plantillas específicas para `info_request`. Solo usan placeholders verificados (`{guestFirstName}`, `{caseReference}`, `{nextUpdateBy}`), sin promesas de técnico, hora, código ni importe.
+- **`knowledge/playbooks/*.yaml` (14 playbooks, 130 pasos con `kind`, `budgetMs`, `onTimeout` y `parallelGroup`)**:
+  - **6 playbooks nuevos**: `info_request.yaml`, `late_checkout_turnover.yaml`, `item_and_stay_request.yaml`, `appliance_broken.yaml`, `parking_request.yaml`, `safety_device_chirp.yaml`. Ningún caso autónomo cae ya en `human_handoff_generic`.
+  - **8 playbooks existentes actualizados a v2**: `access_lock_failure.yaml`, `cleaning_on_arrival.yaml`, `compensation_followup.yaml`, `double_booking_relocation.yaml`, `heating_unit_boiler.yaml`, `hot_water_building_outage.yaml`, `human_handoff_generic.yaml` (reducido solo a los 6 casos no autónomos sin playbook dedicado) y `wifi_outage.yaml`.
+  - Retirados los pasos `delegate_task` del Concierge (la orquestación pasa al motor determinista); añadidas ramas paralelas (`ops_and_comp`, `ops_stays_comp`, `stays_and_ops`, `ops_and_stays`, `stays_and_comp`), temporizadores `set_followup_timer`, uso del agente `stays` (`check_availability`, `get_turnover_window`), y presupuestos por paso verificados ≤ `AGENT_RUN_LIMITS[agent]` y camino crítico autónomo ≤ 300 s (`HANDLING_DEADLINE_MS`; máximo real 109 s en `hot_water_building_outage`).
+- **`knowledge/agents/*.md` (7 archivos de rol alineados con `AGENT_IDS`)**:
+  - **Nuevos**: `agents/triage.md` (etiquetado en ≤ 20 s, enlace a caso abierto, `FollowUpEffect`, `escalateOnly`), `agents/stays.md` (calendario, turnover de 216 min, orden de realojo HWW-10, HWW-1..4), `agents/sentinel.md` (3 detectores mínimos + recomendados, precedencia de hechos, solo emite señales).
+  - **Actualizados a v2**: `agents/concierge.md` (única voz ante el huésped, sin orquestación, relojes 20 s / 45 s / 60 s / 5 min, guardia AC35), `agents/operations.md`, `agents/compensation.md`, `agents/verifier.md` (puerta `target.type = handling`, fuera del camino de primera respuesta).
+- **`knowledge/triage.yaml` (v2, 72 reglas)**:
+  - Reglas por `sources` para señales no-huésped (`device`, `calendar`, `email`, `partner`, `system_timer`).
+  - Reglas sobre texto libre sin categoría de formulario (Airbnb/Booking.com/WhatsApp/email) en EN/DE/IT/ES (+ palabras FR `moisissure`, `punaises`), incluyendo palabras clave que faltaban (`itchy`, `red spots`, `bites`, `brown bugs`, `f.28`/`f28`, `only work again on monday`), regla nocturna de bloqueo (`23:00-07:00`) y de corte de edificio nocturno sin exigir categoría, y fallbacks por categoría para etiquetas del modelo rápido (`decideTriage`).
+  - Documentado el protocolo de seguimiento (`link_signal_to_case`, `FollowUpEffect`, `requiresRetriage` solo en `new_fact`/`aggravation`, `escalateOnly`).
+  - **Impacto medido en replay rules-only sobre los 90 mensajes reales del dataset (`decideTriage(rules, input, null)`)**: de **7/90 (7,8 %)** (históricos 3/48, futuros 4/42) a **69/90 (76,7 %)** (históricos 35/48, futuros 34/42; `autonomous=36, auditor_approval=11, human_escalation=22`); los 21/90 restantes son seguimientos/confirmaciones/saludos dependientes de contexto que corresponden al enlazado de seguimiento.
+- **`knowledge/routing.yaml` (v2, 40 reglas)** y **`knowledge/kb/entries.yaml`**: añadidas reglas de enrutado para `info_request` y por `sources` (`device`, `calendar`, `email`, `partner`, `system_timer`); añadidos `validFrom`/`validUntil`/`supersedes` en las entradas críticas del KB (`LIN-PLANNED-WORKS-20261128`, `KAN-12-WIFI-CURRENT`, `KAN-12-WIFI-OLD`, `KAN-DOOR-CODE`, `KAN-41-WASHER`).
+
+### Validador y evaluaciones (`evals/`, `@arbio/evals`)
+- **`evals/src/validate-knowledge.ts`**: añadidas comprobaciones v2 — casos reservados (`RESERVED_CASE_TYPES.minimal`), `handlingClass` obligatorio, ningún caso autónomo usando `human_handoff_generic`, `budgetMs`/`kind`/`onTimeout` por paso ≤ `AGENT_RUN_LIMITS[agent]` y camino crítico autónomo ≤ `HANDLING_DEADLINE_MS`, completitud de `first_reply_templates.yaml` en EN/DE/ES/IT × 5 tipos + higiene de placeholders y promesas prohibidas, presencia de los 7 `knowledge/agents/<id>.md`, y consistencia SLA en `evals/scenarios/*.yaml`.
+- **`evals/scenarios/S01..S14.yaml`** y **`evals/src/run-triage.ts`**: añadidos `expected.handlingClass`, `firstReplyMaxMs: 60000`, `handledMaxMs: 300000`, y `proactive: true` + `signal` en S02/S08/S10; `run-triage.ts` usa `decideTriage` y verifica presupuestos y `handlingClass` manteniendo **14/14** en verde.
+- **`evals/src/replay-freetext.ts`** (`pnpm --filter @arbio/evals run replay-freetext`) y **`evals/src/freetext-replay.test.ts`**: replay offline de texto libre y señales no-huésped (fixtures sintéticos multilingües sin copiar datos crudos + replay opcional sobre los 90 mensajes locales si `data/arbio/` es legible), pruebas de etiqueta de modelo y pruebas negativas del validador en `validate-knowledge.test.ts` (18/18 tests Vitest en verde).
+
+### Huecos de contrato detectados (sin editar `packages/contracts/`)
+1. **`TriageCondition` / `TriageInput` (`knowledge.ts`, `triage-rules.ts`)**: siguen faltando predicados estructurados sobre hechos verificados (`boiler_scope`, `planned_works_active`, `has_child_in_party`, `compensation_over_l1`) y sobre `signal.payload` (p. ej. `batteryPercent < 20`), de modo que las reglas sobre señales `device`/`calendar` dependen aún de palabras clave en `text`.
+2. **`FirstReplyTemplates` (`knowledge.ts`)**: el `superRefine` del esquema solo valida `fallbackLanguage` (`en`); la completitud por idioma (`en`/`de`/`es`/`it`) y el control de placeholders permitidos se han validado en `@arbio/evals`.
+3. **`PlaybookStep` / `Playbook` (`knowledge.ts`)**: `budgetMs`, `kind` y `onTimeout` siguen siendo opcionales y sin validación de tope contra `AGENT_RUN_LIMITS` / `HANDLING_DEADLINE_MS` en el contrato (se comprueba en `@arbio/evals`).
+4. **`KbCatalog` (`knowledge.ts`)**: falta exportar el envoltorio `{ version, entries: KbEntry[] }` compartido entre seed y validador.
+5. **`EvalScenario` (`knowledge.ts`)**: siguen faltando `reportedUrgency`, `local` (`{ day, hhmm }`) y `expected.ruleId` opcionales para escenarios con ventana horaria determinista.
+6. **`ArbioFixtures` (`property.ts`)**: todavía no expone baterías de cerraduras, ventanas de códigos ni eventos de puerta para los detectores de Sentinel (`lock_battery_low_before_arrival`).
+7. **`CompensationPolicy` / `CompensationRule` (`knowledge.ts`)**: siguen faltando `maxPctOfStay`, `kind: 'refund'`, base por noche afectada y L3 sin tope (`maxAmountMinor: null`).
+
+---
+
 ## 1.1.0 — 2026-11-28 (WP-O2: alineación con `@arbio/contracts` + validador `@arbio/evals`)
 
 ### Alineación de contratos (sin pérdida de contenido de v1.0.0)

@@ -9,8 +9,135 @@
 #   - Unavailable this weekend: Jonas Albrecht (8f743b3dd2a2a18bd68c8663), Stefan Huber (01f71cca89fc6c9d72a79c46), Priya Menon (326e4d325e96b1ed479694dd, GE Mon-Fri), Nadia Rossi (b70a98b6b1274b9dba32e5ec, FinOps Mon-Fri), Aylin Demir (919ae209cf23eb045146fd17).
 #   - Never phone/email real people; Operations creates internal service requests / human tasks.
 
-version: 1
+version: 2
 rules:
+  # ==================== INFO REQUEST & NON-GUEST SIGNALS (v2, PRD §27) ====================
+  - id: info_request_guest_comm
+    when:
+      caseTypes: [info_request]
+    targets:
+      - ref: 6213096e4461829f8814e3d4
+        role: owner_of_case
+        channel: internal_queue
+    doNotContact:
+      - "7744564f62565b04b93a2314" # owner Lindenhof (direct)
+      - "2fcb089de60880a30459fbe0" # owner Kanalblick (direct)
+      - "8010cbefd890b6cb1e5d6c81" # owner Hofgarten (direct)
+      - "e4119220d341b665fcde965e" # owner Stadtbahn (direct)
+      - "b70a98b6b1274b9dba32e5ec" # Nadia Rossi (FinOps, not guest channel)
+    note: "Information / FAQ requests (Class A_closed) are handled autonomously by Concierge from verified unit/KB facts; fallback queue is Guest Communication."
+
+  - id: signal_device_berlin
+    when:
+      sources: [device]
+      city: Berlin
+    targets:
+      - ref: ee1603d1d91df0af67ac0065
+        role: provider
+        channel: job
+      - ref: 6213096e4461829f8814e3d4
+        role: owner_of_case
+        channel: internal_queue
+    doNotContact:
+      - "7744564f62565b04b93a2314"
+      - "2fcb089de60880a30459fbe0"
+    note: "Device telemetry signals in Berlin (low lock battery, keypad unreachable, monthly door-code rotation) route to PM Berlin on call (Sophie) + Guest Comm."
+
+  - id: signal_device_vienna
+    when:
+      sources: [device]
+      city: Vienna
+    targets:
+      - ref: 0f4b0b0bd3d1d4ea1f71edbf
+        role: provider
+        channel: job
+      - ref: 6213096e4461829f8814e3d4
+        role: owner_of_case
+        channel: internal_queue
+    doNotContact:
+      - "8010cbefd890b6cb1e5d6c81"
+      - "e4119220d341b665fcde965e"
+    note: "Device telemetry signals in Vienna route to PM Vienna on call (Katharina) + Guest Comm."
+
+  - id: signal_calendar_overlap
+    when:
+      sources: [calendar]
+    targets:
+      - ref: d615bfffe2e77d0a4438ee2d
+        role: provider
+        channel: internal_queue
+      - ref: b3ec11eccd4788afec67f392
+        role: approver
+        channel: internal_queue
+    doNotContact:
+      - "7744564f62565b04b93a2314"
+      - "2fcb089de60880a30459fbe0"
+      - "8010cbefd890b6cb1e5d6c81"
+      - "e4119220d341b665fcde965e"
+    note: "Calendar signals (reservation overlap S08, new booking invalidating extension S07, late check-out vs turnover S05) route to Central Ops + Auditor."
+
+  - id: signal_email_ops_berlin
+    when:
+      sources: [email]
+      city: Berlin
+    targets:
+      - ref: ee1603d1d91df0af67ac0065
+        role: owner_of_case
+        channel: internal_queue
+      - ref: 6213096e4461829f8814e3d4
+        role: notify
+        channel: internal_queue
+    doNotContact:
+      - "7744564f62565b04b93a2314"
+      - "2fcb089de60880a30459fbe0"
+    note: "Ops mailbox signals in Berlin (HV Brandl planned works 9acba215, Kanalblick Dec door code 809c7b4d, Kowalczyk quote 521d6787) route to PM Berlin on call."
+
+  - id: signal_email_ops_vienna
+    when:
+      sources: [email]
+      city: Vienna
+    targets:
+      - ref: 0f4b0b0bd3d1d4ea1f71edbf
+        role: owner_of_case
+        channel: internal_queue
+      - ref: 6213096e4461829f8814e3d4
+        role: notify
+        channel: internal_queue
+    doNotContact:
+      - "8010cbefd890b6cb1e5d6c81"
+      - "e4119220d341b665fcde965e"
+    note: "Ops mailbox signals in Vienna (HV Pichler noise complaint 0c68605f, guest extension email 02829b66) route to PM Vienna on call."
+
+  - id: signal_partner_update
+    when:
+      sources: [partner]
+    targets:
+      - ref: 6213096e4461829f8814e3d4
+        role: owner_of_case
+        channel: internal_queue
+      - ref: d615bfffe2e77d0a4438ee2d
+        role: notify
+        channel: internal_queue
+    doNotContact:
+      - "7744564f62565b04b93a2314"
+      - "2fcb089de60880a30459fbe0"
+      - "8010cbefd890b6cb1e5d6c81"
+      - "e4119220d341b665fcde965e"
+    note: "Cleaning/maintenance partner updates (shifted start times, cleaner notes, technician reports) route to Guest Comm + Central Ops."
+
+  - id: signal_system_timer
+    when:
+      sources: [system_timer]
+    targets:
+      - ref: 6213096e4461829f8814e3d4
+        role: owner_of_case
+        channel: internal_queue
+      - ref: b3ec11eccd4788afec67f392
+        role: notify
+        channel: internal_queue
+    doNotContact: []
+    note: "Persisted follow-up timers and SLA watchdogs notify Guest Comm / Auditor; never silently dropped."
+
   # ==================== UNIT HEATING FAILURE (S01, HWW-7) ====================
   - id: unit_heating_berlin_weekend_night
     when:

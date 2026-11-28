@@ -1,0 +1,102 @@
+# Playbook: appliance_broken (v2, PRD §27, AGENT_DESIGN I06)
+# Covers S05 (Kanalblick Loft 4.1 washing machine out_of_order, job 31143390) and HWW-7 (in-flat broken equipment).
+
+id: appliance_broken
+version: 1
+title: In-flat broken appliance diagnosis, repair tracking, workaround, and L1 assessment
+caseTypes: [appliance_broken]
+sourceRefs: [S05, HWW-7]
+handlingClass: B_handled_fix_pending
+handledConditions: [requests_dispatched, followup_scheduled, guest_informed]
+safety:
+  - "T1 safety first: if gas smell, electrical sparks/shock, or water leaking from ceiling is reported, instruct guest to stay safe / call 112 and escalate immediately."
+  - "Check equipment state and open jobs via get_unit_status FIRST — NEVER claim an out_of_order appliance works (KAN-41-WASHER supersedes stale KAN-41-WASHER-FACILITIES)."
+  - "NEVER duplicate an already-open repair job (e.g. job 31143390 waiting for replacement part); link it instead."
+  - "Never promise a technician visit time or repair ETA before service.accepted is recorded. Non-urgent repairs on weekends wait until Monday (ElektroBlitz Berlin Mon-Fri; Installateur Wagner Vienna Sat morning only)."
+  - "Visits during a stay MUST be announced and require guest permission (HWW-7); nobody enters if the guest says no."
+  - "Any repair above the owner spend threshold (e.g. 300 EUR Lindenhof) or replacement requires owner written consent via Property Management ONLY."
+steps:
+  - id: s1_check_equipment_and_open_jobs
+    agent: operations
+    tool: get_unit_status
+    instruction: "Inspect unit equipment state (ok vs out_of_order) and existing openJobs (e.g. washing machine job 31143390 waiting part). Record whether a repair job already exists so we do not duplicate it."
+    waitFor: case.triaged
+    parallelGroup: null
+    kind: deterministic
+    budgetMs: 5000
+    onTimeout: human_task
+  - id: s2_first_reply_with_workaround
+    agent: concierge
+    tool: publish_customer_update
+    instruction: "Within 45 s (purpose=first_reply) in guest language: acknowledge the broken appliance honestly (correcting any wrong auto-reply if applicable), offer one safe remote check ONLY if not already known out_of_order, and share verified workarounds (e.g. Waschsalon Kanal ~300 m, open until 22:00 per KAN-41-WASHER). Never promise a visit time."
+    waitFor: null
+    parallelGroup: null
+    kind: model
+    budgetMs: 18000
+    onTimeout: template_reply
+  - id: s3_search_kb_and_budget
+    agent: operations
+    tool: search_knowledge
+    instruction: "Check KB entries (KAN-41-WASHER, stale KAN-41-WASHER-FACILITIES, owner budget thresholds LIN-OWNER-300, conflict C-07 on technician assignment) to ensure accurate routing and stale-listing flagging."
+    waitFor: null
+    parallelGroup: ops_and_comp
+    kind: deterministic
+    budgetMs: 5000
+    onTimeout: skip
+  - id: s4_link_or_request_repair
+    agent: operations
+    tool: request_service
+    instruction: "If no open job exists, create a maintenance service request to city PM + contractor (Berlin: PM 9b16942684b928b98f33f5f4 + ElektroBlitz dd54e7d341657b56b714fe19; Vienna: PM e309a2241b05cd22a6e76725 + Wagner 7e44e81f4cea178f780ffa7e) with priority and due date (HWW-7). If an open job exists (31143390), log a weekday task to PM to fix the stale facilities text instead of duplicating the repair."
+    waitFor: null
+    parallelGroup: ops_and_comp
+    kind: deterministic
+    budgetMs: 8000
+    onTimeout: human_task
+  - id: s5_assess_missing_amenity_comp
+    agent: compensation
+    tool: propose_compensation
+    instruction: "If an essential listed/promised amenity is unusable during the stay (e.g. S05 washing machine wrongly confirmed by auto-reply): assess demo_comp_2026_11 rule R-MISSING-ITEM (2500 minor = 25.00 EUR, L1). For channel bookings or totals > L1, submit request_review to auditor."
+    waitFor: null
+    parallelGroup: ops_and_comp
+    kind: model
+    budgetMs: 18000
+    onTimeout: human_task
+  - id: s6_schedule_repair_followup
+    agent: operations
+    tool: set_followup_timer
+    instruction: "Schedule a persisted provider_check follow-up timer (next working day morning if weekend, or 24 h) owned by Operations/PM so the repair and guest update stay tracked."
+    waitFor: null
+    parallelGroup: ops_and_comp
+    kind: deterministic
+    budgetMs: 4000
+    onTimeout: human_task
+  - id: s7_verify_handling
+    agent: verifier
+    tool: verify_result
+    instruction: "Verify (target.type=handling): existing open job not duplicated, stale facilities text not quoted as working, no unconfirmed technician time promised, compensation rule matches demo_comp_2026_11 if proposed, and follow-up timer exists."
+    waitFor: null
+    parallelGroup: null
+    kind: model
+    budgetMs: 25000
+    onTimeout: human_task
+  - id: s8_publish_handled_update
+    agent: concierge
+    tool: publish_customer_update
+    instruction: "Send consolidated update (purpose=handled) with honest job status, workaround, and next update time. Engine emits case.handled (Class B)."
+    waitFor: verification.passed
+    parallelGroup: null
+    kind: model
+    budgetMs: 15000
+    onTimeout: template_reply
+  - id: s9_resolve_after_repair
+    agent: concierge
+    tool: resolve_case
+    instruction: "Resolve only after technician completion report AND guest confirmation (or stay ends with verified workaround and compensation settled)."
+    waitFor: service.completed
+    parallelGroup: null
+    kind: external
+    budgetMs: 15000
+    onTimeout: human_task
+approvalRequiredFor: [request_review, request_refund]
+closeConditions: [fix_confirmed, guest_informed, evidence_recorded]
+openingKey: playbook.appliance_broken.opening

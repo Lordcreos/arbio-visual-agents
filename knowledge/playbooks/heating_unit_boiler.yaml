@@ -1,11 +1,13 @@
-# Playbook: heating_unit_boiler (aligned with @arbio/contracts Playbook + AGENT_TOOL_PERMISSIONS)
+# Playbook: heating_unit_boiler (v2, aligned with @arbio/contracts Playbook + AGENT_RUN_LIMITS)
 # Covers S01 (Vaillant Gastherme F.28 on cold Saturday with toddler) and HWW-7 (in-flat broken equipment).
 
 id: heating_unit_boiler
-version: 1
+version: 2
 title: Per-unit gas boiler heating and hot water failure (F.28)
 caseTypes: [unit_heating_failure]
 sourceRefs: [S01, HWW-7, HWW-11]
+handlingClass: C_needs_person
+handledConditions: [handoff_ready, followup_scheduled, guest_informed]
 safety:
   - "Applies when unit profile.technical.boiler is a per-flat Gastherme (NOT central building) and guest reports no heating, no hot water, or an error code."
   - "If guest smells gas, sees electrical hazard, or anyone is in danger: instruct guest to evacuate and call emergency services (112 DE/EU, 122 fire AT) FIRST (T1)."
@@ -18,69 +20,111 @@ steps:
   - id: s1_triage_and_immediate_reply
     agent: concierge
     tool: publish_customer_update
-    instruction: "After case.triaged (T2 human_escalation for toddler/<=17 C, <= 60s): tell guest a person from our team is taking over immediately, point them to the 1 portable electric heater in the hallway cupboard (LIN-31-HEATER), and guide the single safe reset ONLY if not already tried and not F.22/F.75."
+    instruction: "Within 45 s after case.triaged (purpose=first_reply, T2 human_escalation for toddler/<=17 C): tell guest a person from our team is taking over immediately, point them to the 1 portable electric heater in the hallway cupboard (LIN-31-HEATER), and guide the single safe reset ONLY if not already tried and not F.22/F.75. Include NO technician arrival promise."
     waitFor: case.triaged
     parallelGroup: null
-  - id: s2_escalate_to_pm_berlin
-    agent: concierge
-    tool: escalate_to_human
-    instruction: "Create urgent human escalation to PM Berlin on call (ee1603d1d91df0af67ac0065, Sophie Wendt) because toddler + 15 C + failed reset + weekend surcharge (180 EUR + hours) likely exceeds the 300 EUR owner call-first threshold while owner is OOO until Monday (HOW_WE_WORK §11)."
-    waitFor: null
-    parallelGroup: null
-  - id: s3_delegate_options_and_comp
-    agent: concierge
-    tool: delegate_task
-    instruction: "Delegate decision-card preparation to Operations and commercial standby assessment to Compensation."
-    waitFor: null
-    parallelGroup: null
-  - id: s4_prepare_decision_card
+    kind: model
+    budgetMs: 18000
+    onTimeout: template_reply
+  - id: s2_prepare_decision_card_ops
     agent: operations
     tool: search_knowledge
-    instruction: "Check LIN-HEAT-BACK, LIN-31-BOILER-HISTORY (2009 boiler, same F.28 on 11.11 job 31360996, 4,380 EUR replacement offer email 521d6787), LIN-31-HEATER (only 1 heater in stock), and LIN-OWNER-300. Assemble decision card for Sophie: (a) Kowalczyk today weekend emergency (180 EUR call-out + hours), (b) Kowalczyk Mon 08:00 normal rate, (c) additional heaters, (d) relocation via Central Ops (Felix Sat 09-17). Wait 30 min max before re-escalating to PM lead."
+    instruction: "Check LIN-HEAT-BACK, LIN-31-BOILER-HISTORY (2009 boiler, same F.28 on 11.11 job 31360996, 4,380 EUR replacement offer email 521d6787), LIN-31-HEATER (only 1 heater in stock), and LIN-OWNER-300. Assemble decision card options for Sophie Wendt: (a) Kowalczyk today weekend emergency (180 EUR call-out + hours > 300 EUR threshold), (b) Kowalczyk Mon 08:00 normal rate, (c) additional heaters, (d) relocation."
+    waitFor: null
+    parallelGroup: ops_stays_comp
+    kind: deterministic
+    budgetMs: 6000
+    onTimeout: human_task
+  - id: s3_check_relocation_options
+    agent: stays
+    tool: check_availability
+    instruction: "In parallel with Operations, check Berlin availability for 3 guests (2 adults + toddler) in HOW_WE_WORK §10 order (e.g. Balcony 21 free from Sun 29.11) so the PM decision card includes verified relocation options with asOf timestamp."
+    waitFor: null
+    parallelGroup: ops_stays_comp
+    kind: deterministic
+    budgetMs: 6000
+    onTimeout: skip
+  - id: s4_schedule_30m_update_timer
+    agent: operations
+    tool: set_followup_timer
+    instruction: "Schedule a persisted guest_update / decision_reminder timer at 30 min (HOW_WE_WORK §11 cadence: update every 30 min; re-escalate to PM lead if no plan)."
+    waitFor: null
+    parallelGroup: ops_stays_comp
+    kind: deterministic
+    budgetMs: 4000
+    onTimeout: human_task
+  - id: s5_escalate_to_pm_berlin
+    agent: concierge
+    tool: escalate_to_human
+    instruction: "Create urgent human task to PM Berlin on call (ee1603d1d91df0af67ac0065, Sophie Wendt) carrying the structured decisionCard (facts with sourceRefs, options, relocation availability, 300 EUR owner threshold while owner is OOO until Monday). Engine emits case.handled (Class C_needs_person, handoff ready <= 5 min)."
     waitFor: null
     parallelGroup: null
-  - id: s5_request_technician_after_pm_ok
+    kind: deterministic
+    budgetMs: 8000
+    onTimeout: escalate
+  - id: s6_request_technician_after_pm_ok
     agent: operations
     tool: request_service
     instruction: "Once PM Berlin on call approves the spend decision, send maintenance request to Haustechnik Kowalczyk (b70fe5232d0d2703da973a5d). Do NOT communicate any arrival time before service.accepted is recorded."
     waitFor: review.approved
     parallelGroup: null
-  - id: s6_handle_hotel_or_no_fix_today
+    kind: human
+    budgetMs: 10000
+    onTimeout: human_task
+  - id: s7_handle_hotel_or_no_fix_today
     agent: concierge
     tool: escalate_to_human
     instruction: "If guest requests hotel (13:30 child runny nose) OR technician reports broken ignition electrode / part only Monday (16:45): escalate L3 relocation/hotel spend decision to PM lead + Central Ops (Felix) and flag owner boiler replacement call for Jonas Albrecht on Monday (written owner consent required)."
     waitFor: null
     parallelGroup: null
-  - id: s7_keep_guest_updated_30m
+    kind: human
+    budgetMs: 10000
+    onTimeout: escalate
+  - id: s8_keep_guest_updated_30m
     agent: concierge
     tool: publish_customer_update
     instruction: "Update the guest at least every 30 minutes while unresolved with confirmed facts only (never promise hotel payment, owner consent, or unconfirmed arrival times)."
     waitFor: null
     parallelGroup: null
-  - id: s8_propose_compensation
+    kind: external
+    budgetMs: 15000
+    onTimeout: template_reply
+  - id: s9_propose_compensation
     agent: compensation
     tool: propose_compensation
     instruction: "ONLY after the fix branch has a recorded state (fixed or not fixable before Monday): propose R-HEATING-NIGHT (118 EUR/night affected, > 100 EUR -> L2)."
     waitFor: evidence.recorded
     parallelGroup: null
-  - id: s9_request_compensation_review
+    kind: external
+    budgetMs: 18000
+    onTimeout: human_task
+  - id: s10_request_compensation_review
     agent: compensation
     tool: request_review
     instruction: "Submit L2/L3 compensation (or hotel/relocation refund) to auditor/senior_finance for approval."
     waitFor: compensation.proposed
     parallelGroup: null
-  - id: s10_verify_fix_and_comp
+    kind: human
+    budgetMs: 8000
+    onTimeout: human_task
+  - id: s11_verify_fix_and_comp
     agent: verifier
     tool: verify_result
     instruction: "Verify repair requires BOTH technician operator_report AND guest confirmation (or confirmed relocation); verify compensation rule/level/approval separately."
     waitFor: null
     parallelGroup: null
-  - id: s11_resolve_case
+    kind: external
+    budgetMs: 25000
+    onTimeout: human_task
+  - id: s12_resolve_case
     agent: concierge
     tool: resolve_case
     instruction: "Resolve only after heating/hot water repair is confirmed by technician AND guest (or guest relocated and confirmed), guest is informed, and compensation branch is decided."
     waitFor: verification.passed
     parallelGroup: null
+    kind: external
+    budgetMs: 15000
+    onTimeout: human_task
 approvalRequiredFor: [request_review, request_refund]
 closeConditions: [fix_confirmed, guest_confirmed, guest_informed, evidence_recorded, compensation_settled]
 openingKey: playbook.heating_unit_boiler.opening

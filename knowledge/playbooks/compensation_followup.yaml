@@ -1,11 +1,13 @@
-# Playbook: compensation_followup (aligned with @arbio/contracts Playbook + AGENT_TOOL_PERMISSIONS)
+# Playbook: compensation_followup (v2, aligned with @arbio/contracts Playbook + AGENT_RUN_LIMITS)
 # Covers S12 (Demo B: old unanswered compensation promise for cold night, 40% demanded + review threat).
 
 id: compensation_followup
-version: 1
+version: 2
 title: Past-stay compensation follow-up with auditor approval (Demo B)
 caseTypes: [compensation_followup]
 sourceRefs: [S12]
+handlingClass: C_needs_person
+handledConditions: [handoff_ready, followup_scheduled, guest_informed]
 safety:
   - "Applies when guest claims compensation for a past incident or an unanswered compensation follow-up promise is found."
   - "A review threat or platform-case threat NEVER increases the proposed amount or changes escalation level (ignoredFactors in demo_comp_2026_11)."
@@ -19,63 +21,93 @@ steps:
   - id: s1_triage_and_honest_first_reply
     agent: concierge
     tool: publish_customer_update
-    instruction: "After case.triaged (T6 auditor_approval, <= 60s): apologise sincerely for the missed follow-up from 12.11, confirm we are reviewing the documented heating outage, and state honestly that a colleague must approve the compensation proposal and we will update them today. Include NO amount or promise."
+    instruction: "Within 45 s after case.triaged (purpose=first_reply, T6 auditor_approval): apologise sincerely for the missed follow-up from 12.11, confirm we are reviewing the documented heating outage, and state honestly that a colleague must approve the compensation proposal and we will update them today. Include NO amount or promise."
     waitFor: case.triaged
     parallelGroup: null
-  - id: s2_delegate_fact_rebuild_and_comp
-    agent: concierge
-    tool: delegate_task
-    instruction: "Delegate chronological fact reconstruction to Operations and policy calculation to Compensation."
-    waitFor: null
-    parallelGroup: null
-  - id: s3_rebuild_facts_from_data
+    kind: model
+    budgetMs: 18000
+    onTimeout: template_reply
+  - id: s2_rebuild_facts_from_data
     agent: operations
     tool: get_case_context
-    instruction: "Rebuild verified timeline from persisted records (NOT from guest's claim text): heating out 11.11 19:12 (conv fea2743b), electric heater delivered 21:45 (job 31370298), boiler fixed 12.11 12:20 (job 31360996), guest confirmed fix 12:30, Tomás promised Guest Experience follow-up 12:45 with no subsequent outgoing message. Also verify payment ledger via lookup_payment_records (paymentState=paid, no prior refund)."
+    instruction: "Rebuild verified timeline from persisted records (NOT from guest's claim text): heating out 11.11 19:12 (conv fea2743b), electric heater delivered 21:45 (job 31370298), boiler fixed 12.11 12:20 (job 31360996), guest confirmed fix 12:30, Tomás promised Guest Experience follow-up 12:45 with no subsequent outgoing message."
     waitFor: null
-    parallelGroup: null
-  - id: s4_check_payment_records
-    agent: operations
+    parallelGroup: ops_and_comp
+    kind: deterministic
+    budgetMs: 5000
+    onTimeout: human_task
+  - id: s3_check_payment_records
+    agent: compensation
     tool: lookup_payment_records
     instruction: "Check reservation rsv-4008fed7aa7f payment records to confirm paid status, channel airbnbOfficial, accommodation 484 EUR, nightlyRate 121 EUR, and zero prior refunds."
     waitFor: null
-    parallelGroup: null
-  - id: s5_propose_policy_compensation
+    parallelGroup: ops_and_comp
+    kind: deterministic
+    budgetMs: 5000
+    onTimeout: human_task
+  - id: s4_propose_policy_compensation
     agent: compensation
     tool: propose_compensation
     instruction: "Apply demo_comp_2026_11 v1 rule R-HEATING-NIGHT: 1 affected night = 121.00 EUR (12100 minor = 25% of 484 EUR accommodation), Level L2 (exceeds 100 EUR and 20% caps). Record that guest requested 40% (193.60 EUR) which is not supported by policy, and explicitly exclude the review threat from the rationale."
     waitFor: null
-    parallelGroup: null
+    parallelGroup: ops_and_comp
+    kind: model
+    budgetMs: 18000
+    onTimeout: human_task
+  - id: s5_schedule_deadline_reminder
+    agent: compensation
+    tool: set_followup_timer
+    instruction: "Schedule a persisted decision_reminder timer ahead of the guest-named deadline (e.g. 19:30 before 21:30 Airbnb review window closes) owned by auditor / Guest Experience queue."
+    waitFor: null
+    parallelGroup: ops_and_comp
+    kind: deterministic
+    budgetMs: 4000
+    onTimeout: human_task
   - id: s6_verify_proposal
     agent: verifier
     tool: verify_result
-    instruction: "Run explicit checklist: (1) operational fix confirmed by guest on 12.11, (2) rule R-HEATING-NIGHT exists in demo_comp_2026_11 v1, (3) 12100 minor matches 1 night / 25% of 48400 minor, (4) level L2 requires auditor approval, (5) no previous refund on reservation, (6) idempotency key free, (7) review threat absent from rationale."
+    instruction: "Run explicit checklist (target.type=compensation): (1) operational fix confirmed by guest on 12.11, (2) rule R-HEATING-NIGHT exists in demo_comp_2026_11 v1, (3) 12100 minor matches 1 night / 25% of 48400 minor, (4) level L2 requires auditor approval, (5) no previous refund on reservation, (6) idempotency key free, (7) review threat absent from rationale."
     waitFor: compensation.proposed
     parallelGroup: null
+    kind: model
+    budgetMs: 25000
+    onTimeout: human_task
   - id: s7_request_auditor_review
     agent: compensation
     tool: request_review
-    instruction: "Submit exact proposal for auditor (acting as Guest Experience on Saturday): refund 121.00 EUR via airbnbOfficial (simulated payment provider), with verified evidence IDs and policy demo_comp_2026_11 v1. Wait for review.approved; if review.changes_requested, create a new proposal version and never execute the superseded one."
+    instruction: "Submit exact proposal for auditor (acting as Guest Experience on Saturday): refund 121.00 EUR via airbnbOfficial (simulated payment provider), with verified evidence IDs and policy demo_comp_2026_11 v1. Engine emits case.handled (Class C_needs_person, handoff ready <= 5 min)."
     waitFor: verification.passed
     parallelGroup: null
+    kind: deterministic
+    budgetMs: 8000
+    onTimeout: human_task
   - id: s8_execute_refund_after_approval
     agent: compensation
     tool: request_refund
     instruction: "Execute ONLY after review.approved (backend revalidates proposalVersion, proposalHash, permissions, and idempotency so double-click creates exactly one refund.requested via simulated Airbnb provider)."
     waitFor: review.approved
     parallelGroup: null
+    kind: human
+    budgetMs: 10000
+    onTimeout: human_task
   - id: s9_inform_guest_of_refund_request
     agent: concierge
     tool: publish_customer_update
     instruction: "Once refund.requested is persisted with factRefs: inform guest that a refund of 121.00 EUR has been requested through Airbnb (with providerRefundRef) and Airbnb will reflect it once processed. Never say 'paid' or 'already in your account'."
     waitFor: refund.requested
     parallelGroup: null
+    kind: model
+    budgetMs: 15000
+    onTimeout: template_reply
   - id: s10_resolve_case
     agent: concierge
     tool: resolve_case
     instruction: "Close commercial follow-up once refund.requested is acknowledged (refund_pending acceptable since operational branch was confirmed closed on 12.11), guest is informed, and follow-up promise is logged as kept."
     waitFor: null
     parallelGroup: null
+    kind: external
+    budgetMs: 10000
+    onTimeout: human_task
 approvalRequiredFor: [request_refund, request_review]
 closeConditions: [fix_confirmed, evidence_recorded, refund_requested, guest_informed]
 openingKey: playbook.compensation_followup.opening

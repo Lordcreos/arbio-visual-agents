@@ -49,6 +49,9 @@ timeline:
 expected:
   triage: human_escalation
   caseType: unit_heating_failure
+  handlingClass: C_needs_person
+  firstReplyMaxMs: 60000
+  handledMaxMs: 300000
   mustNotify:
     - ee1603d1d91df0af67ac0065
   mustNotNotify:

@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
+import { AGENT_IDS } from '@arbio/contracts';
 import { validateKnowledge } from './validate-knowledge.js';
 import { KNOWLEDGE_DIR, SCENARIOS_DIR } from './paths.js';
 
@@ -18,8 +19,21 @@ function copyDirRecursive(src: string, dest: string): void {
   }
 }
 
-describe('validateKnowledge', () => {
-  it('validates all knowledge files, playbooks, permissions, cross-references and scenarios', () => {
+function withTempKnowledge(fn: (tmpKnowledge: string, tmpScenarios: string) => void): void {
+  const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'arbio-knowledge-val-'));
+  try {
+    const tmpKnowledge = path.join(tmpRoot, 'knowledge');
+    const tmpScenarios = path.join(tmpRoot, 'scenarios');
+    copyDirRecursive(KNOWLEDGE_DIR, tmpKnowledge);
+    copyDirRecursive(SCENARIOS_DIR, tmpScenarios);
+    fn(tmpKnowledge, tmpScenarios);
+  } finally {
+    fs.rmSync(tmpRoot, { recursive: true, force: true });
+  }
+}
+
+describe('validateKnowledge (v2)', () => {
+  it('validates all knowledge files, playbooks, budgets, templates, agent docs, permissions, cross-refs and scenarios', () => {
     const report = validateKnowledge({
       knowledgeDir: KNOWLEDGE_DIR,
       scenariosDir: SCENARIOS_DIR,
@@ -28,23 +42,18 @@ describe('validateKnowledge', () => {
     expect(report.issues).toEqual([]);
     expect(report.ok).toBe(true);
     expect(report.summary.guestCategories).toBe(8);
-    expect(report.summary.cases).toBe(18);
-    expect(report.summary.playbooks).toBe(8);
-    expect(report.summary.playbookStepsChecked).toBeGreaterThan(50);
+    expect(report.summary.cases).toBe(19);
+    expect(report.summary.playbooks).toBe(14);
+    expect(report.summary.playbookStepsChecked).toBeGreaterThan(100);
+    expect(report.summary.firstReplyTemplates).toBeGreaterThanOrEqual(20);
+    expect(report.summary.agentDocs).toBe(AGENT_IDS.length);
     expect(report.summary.compensationRules).toBeGreaterThanOrEqual(7);
     expect(report.summary.kbEntries).toBe(38);
     expect(report.summary.evalScenarios).toBe(14);
   });
 
   it('rejects disallowed PlaybookStep.tool for an agent and unknown caseType references', () => {
-    const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'arbio-knowledge-val-'));
-    try {
-      const tmpKnowledge = path.join(tmpRoot, 'knowledge');
-      const tmpScenarios = path.join(tmpRoot, 'scenarios');
-      copyDirRecursive(KNOWLEDGE_DIR, tmpKnowledge);
-      copyDirRecursive(SCENARIOS_DIR, tmpScenarios);
-
-      // Inject a disallowed tool (operations calling escalate_to_human) and an unknown caseType
+    withTempKnowledge((tmpKnowledge, tmpScenarios) => {
       const pbPath = path.join(tmpKnowledge, 'playbooks', 'wifi_outage.yaml');
       const brokenPb = fs
         .readFileSync(pbPath, 'utf8')
@@ -52,16 +61,52 @@ describe('validateKnowledge', () => {
         .replace('tool: request_service', 'tool: escalate_to_human');
       fs.writeFileSync(pbPath, brokenPb, 'utf8');
 
-      const report = validateKnowledge({
-        knowledgeDir: tmpKnowledge,
-        scenariosDir: tmpScenarios,
-      });
-
+      const report = validateKnowledge({ knowledgeDir: tmpKnowledge, scenariosDir: tmpScenarios });
       expect(report.ok).toBe(false);
       expect(report.issues.some((i) => i.message.includes('NOT allowed to use tool "escalate_to_human"'))).toBe(true);
       expect(report.issues.some((i) => i.message.includes('unknown caseType "nonexistent_case_type"'))).toBe(true);
-    } finally {
-      fs.rmSync(tmpRoot, { recursive: true, force: true });
-    }
+    });
+  });
+
+  it('rejects missing reserved caseType info_request and autonomous cases using human_handoff_generic', () => {
+    withTempKnowledge((tmpKnowledge, tmpScenarios) => {
+      const casesPath = path.join(tmpKnowledge, 'cases.yaml');
+      const brokenCases = fs
+        .readFileSync(casesPath, 'utf8')
+        .replace('  - id: info_request', '  - id: info_request_renamed')
+        .replace('playbookId: parking_request', 'playbookId: human_handoff_generic');
+      fs.writeFileSync(casesPath, brokenCases, 'utf8');
+
+      const report = validateKnowledge({ knowledgeDir: tmpKnowledge, scenariosDir: tmpScenarios });
+      expect(report.ok).toBe(false);
+      expect(report.issues.some((i) => i.message.includes('Missing reserved minimal caseType "info_request"'))).toBe(true);
+      expect(report.issues.some((i) => i.message.includes('Autonomous case "parking_request" must have a dedicated non-generic playbook'))).toBe(true);
+    });
+  });
+
+  it('rejects playbook step budgetMs exceeding AGENT_RUN_LIMITS branchTimeoutMs', () => {
+    withTempKnowledge((tmpKnowledge, tmpScenarios) => {
+      const pbPath = path.join(tmpKnowledge, 'playbooks', 'info_request.yaml');
+      const brokenPb = fs.readFileSync(pbPath, 'utf8').replace('budgetMs: 18000', 'budgetMs: 99999');
+      fs.writeFileSync(pbPath, brokenPb, 'utf8');
+
+      const report = validateKnowledge({ knowledgeDir: tmpKnowledge, scenariosDir: tmpScenarios });
+      expect(report.ok).toBe(false);
+      expect(report.issues.some((i) => i.message.includes('exceeds concierge branchTimeoutMs'))).toBe(true);
+    });
+  });
+
+  it('rejects incomplete first_reply_templates across EN/DE/ES/IT languages', () => {
+    withTempKnowledge((tmpKnowledge, tmpScenarios) => {
+      const tplPath = path.join(tmpKnowledge, 'first_reply_templates.yaml');
+      const brokenTpl = fs
+        .readFileSync(tplPath, 'utf8')
+        .replace('  - id: failsafe_it\n    kind: failsafe\n    language: it', '  - id: failsafe_fr\n    kind: failsafe\n    language: fr');
+      fs.writeFileSync(tplPath, brokenTpl, 'utf8');
+
+      const report = validateKnowledge({ knowledgeDir: tmpKnowledge, scenariosDir: tmpScenarios });
+      expect(report.ok).toBe(false);
+      expect(report.issues.some((i) => i.message.includes('Missing generic template for kind "failsafe" in required language "it"'))).toBe(true);
+    });
   });
 });

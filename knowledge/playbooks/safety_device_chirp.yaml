@@ -1,0 +1,93 @@
+# Playbook: safety_device_chirp (v2, PRD §27, AGENT_DESIGN I07)
+# Covers S06 (Hofgarten Ei Electronics 10-year sealed smoke detector periodic end-of-life chirp at 03:12).
+# Works 24/7: immediate safe KB guidance + replacement request to PM Vienna (Katharina holds 2 spares).
+
+id: safety_device_chirp
+version: 1
+title: Smoke detector periodic end-of-life chirp guidance and replacement
+caseTypes: [safety_device_chirp]
+sourceRefs: [S06]
+handlingClass: B_handled_fix_pending
+handledConditions: [requests_dispatched, followup_scheduled, guest_informed]
+safety:
+  - "T1 SAFETY GATE FIRST: distinguish a short periodic chirp (every ~40 s = end-of-life) from a continuous fire/smoke alarm or visible smoke/fire. If continuous alarm or smoke/fire -> tell guest to evacuate immediately and call 112 (EU) / 122 (AT fire) FIRST and escalate to human."
+  - "NEVER tell the guest to open the detector or remove the sealed 10-year battery (Ei Electronics 2016, HOF-SMOKE-DETECTORS / kne-43feb2ed2cf0)."
+  - "Guest MAY twist the detector off its ceiling mounting plate to silence the chirp temporarily, and a working replacement MUST go back on the ceiling (Austrian legal requirement) before the next guest (especially Berger family with 4-year-old) sleeps in the room."
+  - "Cleaners (e.g. Dario) do NOT carry spare smoke detectors; PM Vienna on call (Katharina Gruber, 0f4b0b0bd3d1d4ea1f71edbf) holds 2 spares at the Vienna office."
+  - "Never claim the detector has been replaced before PM Vienna / field ops records service.completed."
+steps:
+  - id: s1_confirm_non_fire_and_load_kb
+    agent: operations
+    tool: search_knowledge
+    instruction: "Confirm signal describes a periodic short chirp (NOT continuous fire alarm) and load trusted KB HOF-SMOKE-DETECTORS (kne-43feb2ed2cf0): Ei Electronics 10-year sealed unit, twist off ceiling mount to silence, never remove battery, 2 spares with Katharina in Vienna."
+    waitFor: case.triaged
+    parallelGroup: null
+    kind: deterministic
+    budgetMs: 4000
+    onTimeout: escalate
+  - id: s2_first_reply_24h_guidance
+    agent: concierge
+    tool: publish_customer_update
+    instruction: "Within 45 s (24/7, including night hours like 03:12, purpose=first_reply) in guest language (e.g. German): confirm first that if there is smoke or a continuous alarm they must evacuate and call 122/112; otherwise explain the short 40-second chirp is an end-of-life signal (not fire), instruct how to twist the detector off its ceiling mount to silence it safely without removing the sealed battery, and state we are arranging a full unit replacement."
+    waitFor: null
+    parallelGroup: null
+    kind: model
+    budgetMs: 18000
+    onTimeout: template_reply
+  - id: s3_request_detector_replacement
+    agent: operations
+    tool: request_service
+    instruction: "Create urgent maintenance service request to PM Vienna on call (0f4b0b0bd3d1d4ea1f71edbf, Katharina Gruber — 2 spares at Vienna office; do NOT rely on cleaner Dario alone) to replace the chirping detector on the ceiling before next check-in."
+    waitFor: null
+    parallelGroup: ops_replacement
+    kind: deterministic
+    budgetMs: 8000
+    onTimeout: human_task
+  - id: s4_check_turnover_and_next_arrival
+    agent: stays
+    tool: get_turnover_window
+    instruction: "Check today's turnover and arriving reservation (e.g. Berger family on Top 7) so replacement deadline is set strictly before the next guest checks in (~15:00)."
+    waitFor: null
+    parallelGroup: ops_replacement
+    kind: deterministic
+    budgetMs: 5000
+    onTimeout: skip
+  - id: s5_schedule_replacement_followup
+    agent: operations
+    tool: set_followup_timer
+    instruction: "Schedule a persisted provider_check follow-up timer (e.g. 60 min before next arrival check-in) owned by Operations / PM Vienna on call to guarantee the replacement detector is mounted."
+    waitFor: null
+    parallelGroup: ops_replacement
+    kind: deterministic
+    budgetMs: 4000
+    onTimeout: human_task
+  - id: s6_verify_handling
+    agent: verifier
+    tool: verify_result
+    instruction: "Verify (target.type=handling): reply did NOT advise removing sealed battery, T1 continuous-alarm caveat included, replacement dispatched to PM Vienna (with spares), and follow-up timer scheduled before next check-in."
+    waitFor: null
+    parallelGroup: null
+    kind: model
+    budgetMs: 25000
+    onTimeout: human_task
+  - id: s7_publish_handled_update
+    agent: concierge
+    tool: publish_customer_update
+    instruction: "Send consolidated update (purpose=handled) confirming replacement has been requested with our Vienna team and reminding the guest not to open the battery housing. Engine emits case.handled (Class B)."
+    waitFor: verification.passed
+    parallelGroup: null
+    kind: model
+    budgetMs: 15000
+    onTimeout: template_reply
+  - id: s8_resolve_after_replacement
+    agent: concierge
+    tool: resolve_case
+    instruction: "Close only after PM Vienna records service.completed confirming a working smoke detector is mounted back on the ceiling and guest is informed."
+    waitFor: service.completed
+    parallelGroup: null
+    kind: external
+    budgetMs: 15000
+    onTimeout: human_task
+approvalRequiredFor: [request_review]
+closeConditions: [fix_confirmed, guest_informed, evidence_recorded]
+openingKey: playbook.safety_device_chirp.opening

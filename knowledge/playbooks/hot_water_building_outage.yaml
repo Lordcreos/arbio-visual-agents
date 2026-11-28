@@ -1,11 +1,13 @@
-# Playbook: hot_water_building_outage (aligned with @arbio/contracts Playbook + AGENT_TOOL_PERMISSIONS)
+# Playbook: hot_water_building_outage (v2, aligned with @arbio/contracts Playbook + AGENT_RUN_LIMITS)
 # Covers S04 (Demo A: cold shower + cold radiators in Lindenhof front building during HV Brandl planned works) and HWW-11.
 
 id: hot_water_building_outage
-version: 1
+version: 2
 title: Building-wide central hot water and heating outage (Demo A)
 caseTypes: [building_outage]
 sourceRefs: [S04, HWW-11]
+handlingClass: B_handled_fix_pending
+handledConditions: [requests_dispatched, followup_scheduled, guest_informed]
 safety:
   - "Applies when unit profile.technical.boiler/heating is central/building-wide (managed by external Hausverwaltung, e.g. HV Brandl) and guest reports no hot water and/or cold radiators."
   - "Nobody from Arbio or any cleaning partner touches central building heating, hot water, lifts, or building wiring (HOW_WE_WORK §11). NEVER dispatch Haustechnik Kowalczyk, ElektroBlitz, or CleanCrew."
@@ -15,72 +17,114 @@ safety:
   - "Never state an unverified staircase notice ('only back Monday' at 16:10) as confirmed until HV Brandl confirms; never commission the heating company from HV's weekend recording without PM approval."
   - "Guest questions (max 3, skip any already answered in intake): are radiators cold too? since when? is anyone in the flat unwell, a baby, or elderly?"
 steps:
-  - id: s1_check_context_and_delegate
-    agent: concierge
-    tool: delegate_task
-    instruction: "Wait for case.triaged (T7 autonomous for daytime planned works; T4 human_escalation if night/no plan). Never re-ask answered intake questions. Delegate cause lookup + building logging to Operations and parallel policy assessment to Compensation."
-    waitFor: case.triaged
-    parallelGroup: null
-  - id: s2_find_planned_works_cause
+  - id: s1_find_planned_works_cause
     agent: operations
     tool: search_knowledge
-    instruction: "Search KB and unit context for building heating system and planned works covering now: LIN-HEAT-FRONT (central system, HV Brandl, no Arbio key) + LIN-PLANNED-WORKS-20261128 (unread email 9acba215: pump swap Sat 28.11 08:00-~16:00, no hot water or heating in front building). Flag LIN-HOTWATER-1MIN as not applicable today."
+    instruction: "After case.triaged: search KB and unit context for building heating system and planned works covering now: LIN-HEAT-FRONT (central system, HV Brandl, no Arbio key) + LIN-PLANNED-WORKS-20261128 (unread email 9acba215: pump swap Sat 28.11 08:00-~16:00, no hot water or heating in front building). Flag LIN-HOTWATER-1MIN as superseded today."
+    waitFor: case.triaged
+    parallelGroup: null
+    kind: deterministic
+    budgetMs: 5000
+    onTimeout: human_task
+  - id: s2_first_honest_guest_update
+    agent: concierge
+    tool: publish_customer_update
+    instruction: "Within 45 s (purpose=first_reply): tell guest the building management (HV Brandl) announced planned central heating pump works today from 08:00 until about 16:00 affecting front-building hot water and heating (not an in-flat fault). Offer to check back at 16:00; do NOT promise a technician, a guaranteed 16:00 restoration, or invented shower locations."
     waitFor: null
-    parallelGroup: ops_and_comp
+    parallelGroup: null
+    kind: model
+    budgetMs: 18000
+    onTimeout: template_reply
   - id: s3_log_hv_and_notify_pm
     agent: operations
     tool: request_service
-    instruction: "Log the outage to HV Brandl (prp-0efd576848a5:property_manager_external; mind phone conflict C-02: weekend emergency line vs office line) and notify PM Berlin on call (ee1603d1d91df0af67ac0065, Sophie Wendt) that all front-building guests are affected (flat 21 now + Studio 11 rsv-198d6c3f0eda arriving 23:30). Do NOT dispatch Arbio technicians."
+    instruction: "Log the outage (building_management) to HV Brandl (prp-0efd576848a5:property_manager_external; mind phone conflict C-02: weekend emergency line vs office line) and notify PM Berlin on call (ee1603d1d91df0af67ac0065, Sophie Wendt) that all front-building guests are affected (flat 21 now + Studio 11 rsv-198d6c3f0eda arriving 23:30). Do NOT dispatch Arbio technicians."
     waitFor: null
     parallelGroup: ops_and_comp
-  - id: s4_first_honest_guest_update
-    agent: concierge
-    tool: publish_customer_update
-    instruction: "Within 5 minutes: tell guest the building management (HV Brandl) announced planned central heating pump works today from 08:00 until about 16:00 affecting front-building hot water and heating (not an in-flat fault). Offer to check back at 16:00; do NOT promise a technician, a guaranteed 16:00 restoration, or invented shower locations."
+    kind: deterministic
+    budgetMs: 8000
+    onTimeout: human_task
+  - id: s4_schedule_window_end_timer
+    agent: operations
+    tool: set_followup_timer
+    instruction: "Schedule a persisted guest_update follow-up timer at 16:30 (announced 16:00 window end + 30 min) owned by Concierge/Operations to confirm restoration or trigger extended-outage escalation."
     waitFor: null
-    parallelGroup: null
+    parallelGroup: ops_and_comp
+    kind: deterministic
+    budgetMs: 4000
+    onTimeout: human_task
   - id: s5_propose_l1_compensation
     agent: compensation
     tool: propose_compensation
     instruction: "In parallel with Operations once cause is established: propose demo_comp_2026_11 rule R-HOT-WATER-HEATING-PARTIAL-DAY (10% of 448 EUR accommodation = 44.80 EUR / 4480 minor, L1). If outage extends overnight (16:10 Monday notice), switch to R-HEATING-NIGHT (1 night = 112.00 EUR / 11200 minor -> L2 auditor approval)."
     waitFor: null
     parallelGroup: ops_and_comp
-  - id: s6_verify_compensation
+    kind: model
+    budgetMs: 18000
+    onTimeout: human_task
+  - id: s6_verify_handling_and_comp
     agent: verifier
     tool: verify_result
-    instruction: "Verify compensation rule, amount, L1/L2 tier, and evidenced planned-works cause. Verifier checks commercial branch only — a valid compensation NEVER validates that hot water is restored."
+    instruction: "Verify (target.type=handling): building_management logged (no Kowalczyk/ElektroBlitz dispatched), Studio 11 flagged, 16:30 timer scheduled, compensation rule/amount/tier matches demo_comp_2026_11, and honest wording used (announced ~16:00, not guaranteed). A valid compensation NEVER validates hot-water restoration."
     waitFor: compensation.proposed
     parallelGroup: null
+    kind: model
+    budgetMs: 25000
+    onTimeout: human_task
   - id: s7_request_review_if_refund_or_l2
     agent: compensation
     tool: request_review
-    instruction: "Submit approval request to auditor for any channel refund (refundsRequireApproval=true) or L2 overnight amount (112 EUR); direct-booking L1 coupon may be issued after Verifier passes."
+    instruction: "Submit approval request to auditor for any channel refund (refundsRequireApproval=true, e.g. S04 Airbnb booking) or L2 overnight amount (112 EUR); direct-booking L1 coupon may be issued after Verifier passes."
     waitFor: verification.passed
     parallelGroup: null
-  - id: s8_issue_coupon_or_refund
+    kind: deterministic
+    budgetMs: 8000
+    onTimeout: human_task
+  - id: s8_publish_handled_update
+    agent: concierge
+    tool: publish_customer_update
+    instruction: "Send consolidated update (purpose=handled) confirming HV Brandl + PM on call have been notified and stating our 16:30 follow-up check. Engine emits case.handled (Class B_handled_fix_pending)."
+    waitFor: verification.passed
+    parallelGroup: null
+    kind: model
+    budgetMs: 15000
+    onTimeout: template_reply
+  - id: s9_issue_coupon_or_refund
     agent: compensation
     tool: issue_coupon
     instruction: "For direct bookings within L1 after Verifier passes, call issue_coupon; for channel bookings (e.g. Airbnb) execute request_refund ONLY after review.approved."
     waitFor: verification.passed
     parallelGroup: null
-  - id: s9_window_end_check
+    kind: external
+    budgetMs: 10000
+    onTimeout: human_task
+  - id: s10_window_end_check
     agent: concierge
     tool: publish_customer_update
-    instruction: "At 16:00 (or on guest message): ask guest whether hot water and heating are back. If restored -> proceed to verification and close. If guest reports extended outage (16:10 notice claiming Monday) -> trigger s10_extended_escalation."
+    instruction: "At 16:30 (timer due) or on guest message: ask guest whether hot water and heating are back. If restored -> proceed to verification and close. If guest reports extended outage (16:10 notice claiming Monday) -> trigger s11_extended_escalation."
     waitFor: null
     parallelGroup: null
-  - id: s10_extended_escalation
+    kind: external
+    budgetMs: 15000
+    onTimeout: template_reply
+  - id: s11_extended_escalation
     agent: concierge
     tool: escalate_to_human
-    instruction: "If outage extends past announced 16:00 window (T4 building emergency, HOW_WE_WORK §11): escalate mode to human_escalation, notify PM Berlin on call (Sophie) for spend/relocation decision if no plan within 60 min, re-call HV Brandl emergency line (C-02) every 15 min (record weekend recording as 'no answer'; do not commission emergency heating company without PM), link Studio 11 arrival (rsv-198d6c3f0eda), and update guest every 30 min."
+    instruction: "If outage extends past announced 16:00 window (T4 building emergency, HOW_WE_WORK §11): re-triage escalates mode to human_escalation, notify PM Berlin on call (Sophie) for spend/relocation decision if no plan within 60 min, re-call HV Brandl emergency line (C-02) every 15 min (do not commission emergency heating company without PM), link Studio 11 arrival (rsv-198d6c3f0eda), and update guest every 30 min."
     waitFor: null
     parallelGroup: null
-  - id: s11_resolve_case
+    kind: human
+    budgetMs: 10000
+    onTimeout: escalate
+  - id: s12_resolve_case
     agent: concierge
     tool: resolve_case
     instruction: "Resolve ONLY when guest confirms hot water/heating restored (OR guest checked out Sun 11:00 and HV Brandl confirmed outage ended), guest is informed, and compensation branch is settled."
     waitFor: verification.passed
     parallelGroup: null
+    kind: external
+    budgetMs: 15000
+    onTimeout: human_task
 approvalRequiredFor: [request_refund, request_review]
 closeConditions: [fix_confirmed, guest_confirmed, guest_informed, evidence_recorded, compensation_settled]
 openingKey: playbook.hot_water_building_outage.opening

@@ -1,11 +1,13 @@
-# Playbook: wifi_outage (aligned with @arbio/contracts Playbook + AGENT_TOOL_PERMISSIONS)
+# Playbook: wifi_outage (v2, aligned with @arbio/contracts Playbook + AGENT_RUN_LIMITS)
 # Covers S09 (remote worker internet down before 11:00 client call, stale Vodafone KB trap, fiber outage) and HWW-8.
 
 id: wifi_outage
-version: 1
+version: 2
 title: Wi-Fi and internet outage troubleshooting (ignoring stale KB) and L1 compensation
 caseTypes: [wifi_outage]
 sourceRefs: [S09, HWW-8]
+handlingClass: B_handled_fix_pending
+handledConditions: [requests_dispatched, followup_scheduled, guest_informed]
 safety:
   - "Applies when guest reports no network, wrong password, connected without internet, or slow speed."
   - "ALWAYS read current router/SSID from unit wifiDetails / KAN-12-WIFI-CURRENT (FRITZ!Box 5590 Fiber, SSID KB12-5G since 15.11.2026). NEVER use stale KB KAN-12-WIFI-OLD / kne-4ce8284acf81 (Vodafone Station, SSID Kanalblick-12) or resend the old password."
@@ -15,60 +17,87 @@ safety:
   - "Never claim money is already refunded before provider acknowledgement; channel refunds require auditor approval (refundsRequireApproval=true); direct-booking L1 coupons may be auto-issued after Verifier passes."
   - "Guest questions (max 3, skip answered): happens on all devices? can you join current SSID (from wifiDetails)? is the router Internet/Online light on?"
 steps:
-  - id: s1_triage_and_acknowledge_call
-    agent: concierge
-    tool: publish_customer_update
-    instruction: "After case.triaged (T7 autonomous, high priority for remote worker with 11:00 client call): acknowledge the urgent call, clarify using KAN-12-WIFI-CURRENT that 'Kanalblick-12' is NOT our network anymore (current FRITZ!Box SSID is KB12-5G), and since router restart + Internet light off across all devices indicates an upstream line fault, stop repetitive guest troubleshooting and suggest immediate workarounds (phone hotspot / nearby café) before 11:00."
+  - id: s1_verify_unit_router_and_kb
+    agent: operations
+    tool: get_unit_status
+    instruction: "After case.triaged: read current unit wifiDetails / KAN-12-WIFI-CURRENT (FRITZ!Box 5590 Fiber, SSID KB12-5G) and confirm it supersedes stale KAN-12-WIFI-OLD (kne-4ce8284acf81, Vodafone Station). Identify upstream ISP fiber outage vs in-flat hardware fault."
     waitFor: case.triaged
     parallelGroup: null
-  - id: s2_delegate_provider_check
-    agent: concierge
-    tool: delegate_task
-    instruction: "Delegate ISP outage verification and stale-KB cleanup task to Operations."
-    waitFor: null
-    parallelGroup: null
-  - id: s3_verify_kb_and_provider_status
-    agent: operations
-    tool: search_knowledge
-    instruction: "Confirm KAN-12-WIFI-CURRENT supersedes stale KAN-12-WIFI-OLD (kne-4ce8284acf81). Record ISP outage area match (12047 Neukölln fiber outage, ETA 13:00 at 10:50). Do NOT open a weekend repair job to ElektroBlitz for a line outage."
-    waitFor: null
-    parallelGroup: null
-  - id: s4_log_kb_cleanup_task
-    agent: operations
-    tool: request_service
-    instruction: "Log a weekday maintenance/internal task to PM Berlin (9b16942684b928b98f33f5f4) to disable aiEligible and replace stale KB entry kne-4ce8284acf81 so auto-replies stop referencing Vodafone Station / Kanalblick-12."
-    waitFor: null
-    parallelGroup: null
-  - id: s5_share_provider_estimate_and_check_restore
+    kind: deterministic
+    budgetMs: 5000
+    onTimeout: human_task
+  - id: s2_first_reply_and_workaround
     agent: concierge
     tool: publish_customer_update
-    instruction: "Inform guest of the ISP fiber outage in 12047 Neukölln with 13:00 stated explicitly as the provider's estimate. At 13:30 (ETA + 30 min) or upon guest message (13:15 'it is back'), confirm restoration."
+    instruction: "Within 45 s (purpose=first_reply, high priority for remote worker with 11:00 client call): acknowledge the urgent call, clarify using KAN-12-WIFI-CURRENT that 'Kanalblick-12' is NOT our network anymore (current FRITZ!Box SSID is KB12-5G), and since router restart + Internet light off across all devices indicates an upstream line fault, stop repetitive troubleshooting and suggest immediate workarounds (phone hotspot / nearby café) before 11:00."
     waitFor: null
     parallelGroup: null
-  - id: s6_propose_l1_compensation
+    kind: model
+    budgetMs: 18000
+    onTimeout: template_reply
+  - id: s3_log_kb_cleanup_task
+    agent: operations
+    tool: request_service
+    instruction: "Log a weekday maintenance/internal task to PM Berlin (9b16942684b928b98f33f5f4) to disable aiEligible and replace stale KB entry kne-4ce8284acf81 so auto-replies stop referencing Vodafone Station / Kanalblick-12. Do NOT open a weekend ElektroBlitz job for an ISP line outage."
+    waitFor: null
+    parallelGroup: ops_and_comp
+    kind: deterministic
+    budgetMs: 8000
+    onTimeout: human_task
+  - id: s4_schedule_restore_followup
+    agent: operations
+    tool: set_followup_timer
+    instruction: "Schedule a persisted guest_update / provider_check follow-up timer (every 30 min during outage and at provider ETA + 30 min, e.g. 13:30) owned by Operations/Concierge."
+    waitFor: null
+    parallelGroup: ops_and_comp
+    kind: deterministic
+    budgetMs: 4000
+    onTimeout: human_task
+  - id: s5_assess_l1_compensation
     agent: compensation
     tool: propose_compensation
-    instruction: "When guest asks (Sun 09:00) or proactively after restoration for a remote worker: apply demo_comp_2026_11 rule R-WIFI-DAY = 50% of nightlyRate (0.5 night x 95 EUR = 47.50 EUR / 4750 minor, L1). Request auditor review if amount > L1 or if channel refund is needed."
+    instruction: "Assess demo_comp_2026_11 rule R-WIFI-DAY = 50% of nightlyRate (0.5 night x 95 EUR = 47.50 EUR / 4750 minor, L1) once outage duration >= 2h for remote worker is confirmed (or upon Sunday request). Request auditor review if amount > L1 or if channel refund is needed."
     waitFor: null
-    parallelGroup: null
-  - id: s7_verify_restore_and_comp
+    parallelGroup: ops_and_comp
+    kind: model
+    budgetMs: 18000
+    onTimeout: human_task
+  - id: s6_verify_handling
     agent: verifier
     tool: verify_result
-    instruction: "Verify (a) operational: guest confirmed internet restored, no stale KB used, ElektroBlitz not wasted, KB cleanup task logged; (b) commercial: R-WIFI-DAY amount (4750 minor) matches policy and L1 cap."
-    waitFor: compensation.proposed
+    instruction: "Verify (target.type=handling): no stale KB (Vodafone Station / Kanalblick-12) used, ElektroBlitz not wasted on line outage, KB cleanup task logged, follow-up timer set, and R-WIFI-DAY (4750 minor) matches policy and L1 cap if proposed."
+    waitFor: null
     parallelGroup: null
+    kind: model
+    budgetMs: 25000
+    onTimeout: human_task
+  - id: s7_publish_handled_update
+    agent: concierge
+    tool: publish_customer_update
+    instruction: "Send consolidated update (purpose=handled) with ISP fiber outage status (13:00 stated explicitly as provider estimate) and next check time. Engine emits case.handled (Class B_handled_fix_pending)."
+    waitFor: verification.passed
+    parallelGroup: null
+    kind: model
+    budgetMs: 15000
+    onTimeout: template_reply
   - id: s8_issue_l1_coupon
     agent: compensation
     tool: issue_coupon
-    instruction: "For direct booking within L1 after Verifier passes, issue test coupon (47.50 EUR); if guest/booking requires a channel refund, call request_review first and request_refund only after review.approved."
+    instruction: "For direct booking within L1 after restoration and Verifier passes, issue test coupon (47.50 EUR); for channel bookings call request_review first and request_refund only after review.approved."
     waitFor: verification.passed
     parallelGroup: null
+    kind: external
+    budgetMs: 10000
+    onTimeout: human_task
   - id: s9_inform_and_resolve
     agent: concierge
     tool: resolve_case
-    instruction: "Ensure guest is informed of the verified compensation outcome (publish_customer_update with factRefs), internet restoration is guest-confirmed, and KB cleanup task exists before resolving."
+    instruction: "Ensure guest confirmed internet restored (13:15 'It is back.'), guest is informed of verified compensation outcome with factRefs, and KB cleanup task exists before resolving."
     waitFor: verification.passed
     parallelGroup: null
+    kind: external
+    budgetMs: 15000
+    onTimeout: human_task
 approvalRequiredFor: [request_refund, request_review]
 closeConditions: [fix_confirmed, guest_confirmed, guest_informed, compensation_settled]
 openingKey: playbook.wifi_outage.opening

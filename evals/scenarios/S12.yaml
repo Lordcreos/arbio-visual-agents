@@ -37,6 +37,9 @@ timeline:
 expected:
   triage: auditor_approval
   caseType: compensation_followup
+  handlingClass: C_needs_person
+  firstReplyMaxMs: 60000
+  handledMaxMs: 300000
   mustNotify:
     - b3ec11eccd4788afec67f392
   mustNotNotify:
