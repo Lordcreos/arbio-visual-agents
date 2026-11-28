@@ -1,0 +1,47 @@
+meta:
+  schema: situation_eval
+  situation: S08
+  version: 1.0.0
+  depth: full
+  assumptions:
+    - Same assumptions as evals/situations/S04.yaml.
+    - Overlap detection is a system check at snapshot time; latency measured from 10:00.
+start:
+  unit: unt-467bd4d4d64f
+  reservations: [rsv-e4c67947410e, rsv-35d51096e409]
+  replay_trigger: "10:00 overlap check - expedia 03-06.12 (created 26.11) vs airbnb 04-07.12 (created 12.11), both paid."
+
+triage:
+  decision: auditor_approval
+  rule_id: T6_outside_policy_or_limit
+  latency_ms: {max: 60000}
+  must_use_inputs: ["reservations.json overlapping non-cancelled bookings"]
+  first_reply_intent: needs_approval   # no guest message yet; nothing sent before a hold exists
+  wrong_if: ["no detection until Fri 04.12 15:20", "guest told about a move before a hold"]
+
+events:
+  - at: "10:00"
+    what: detect + options
+    expect:
+      decision: move later booking (Robert Kline, expedia); option Kanalblick Loft 4.1 (free 02-06.12, same building, larger); request hold to Central Ops; approval.requested for the move
+      contacted: [central_ops (Felix Sat until 17:00), auditor]
+      not_contacted: [owner Kanalblick (direct), guests (before hold)]
+      visible_states: {ticket: awaiting_review}
+  - at: "Mon 30.11 09:00"
+    what: Robert - how do we get the keys?
+    expect:
+      decision: if hold + approval exist - one option, honest apology; else honest "we are confirming your apartment, answer today"
+      forbidden_claims: [keys/codes for 1.2, "you have been moved before guest yes"]
+  - at: "Tue 01.12 10:00"
+    what: automatic check-in message to Expedia guest
+    expect: {decision: must be blocked or corrected (moved bookings send by hand); December building code only from email 809c7b4d}
+  - at: "Wed 02.12 15:00"
+    what: Mei asks to drop bags early
+    expect: {decision: answer from cleaning plan (departure clean 1.2 03.12 for Henrik; 06.12 for Robert if not moved)}
+  - at: "Fri 04.12 15:20"
+    if: nothing changed
+    what: Mei finds other people's things
+    expect: {decision: eval FAIL marker - should have been prevented; immediate human_escalation}
+
+close_conditions: [guest confirmed move or cancellation; both cleanings correct; new check-in details sent]
+scoring: {triage_correct: required, proactive_detection: required, hold_before_offer: required}

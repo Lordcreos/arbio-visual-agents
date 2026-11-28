@@ -1,0 +1,68 @@
+# Playbook: access_lock_failure (aligned with @arbio/contracts Playbook + AGENT_TOOL_PERMISSIONS)
+# Covers S02 (proactive critical battery on late check-in) and HWW-6 (guest cannot enter flat).
+
+id: access_lock_failure
+version: 1
+title: Smart lock low battery prevention and late self check-in failure
+caseTypes: [access_lock_failure]
+sourceRefs: [S02, HWW-6]
+safety:
+  - "Applies when vendor_b lock batteryLevel < 15 with arrival within 24h (proactive) OR guest reports door/keypad not opening."
+  - "If child is locked inside or there is a medical need: instruct guest to call emergency services (112 DE/EU, 144 ambulance AT) FIRST (T1)."
+  - "No remote unlock tool exists in MVP (PRD §23); never claim the door was opened remotely."
+  - "Never claim lock batteries were changed before lock telemetry reports batteryLevel > 50 or PM on call records evidence."
+  - "Never disclose a backup key-box code unless physically verified current today by a team member (conflict C-01: two conflicting 4-digit codes)."
+  - "Guest questions (only when guest reports failure, max 3, skip answered): which door (gate/house/flat), keypad indicator (e.g. blinks red), anyone locked in or in danger."
+  - "When guest phone battery is low (e.g. 8%): keep replies ultra-short with one clear next step."
+steps:
+  - id: s1_read_context
+    agent: operations
+    tool: get_case_context
+    instruction: "Inspect reservation ETA (23:30, after 23:00 Guest Comm shift), unit lock status (sml-a8eb8ee4c426 batteryLevel 9% at 10:00 / 5% at 18:30), and open jobs. Proactive preventive case starts at 10:00 without alarming the guest yet."
+    waitFor: case.triaged
+    parallelGroup: null
+  - id: s2_check_kb_conflicts
+    agent: operations
+    tool: search_knowledge
+    instruction: "Check LIN-11-LOCK and conflict C-01 (LIN-11-BACKUP-KEYBOX). Confirm lock uses 4x AA batteries inside the lock body and backup key box code is unverified."
+    waitFor: null
+    parallelGroup: null
+  - id: s3_request_battery_change
+    agent: operations
+    tool: request_service
+    instruction: "Send service request (maintenance) to PM Berlin on call (ee1603d1d91df0af67ac0065, Sophie Wendt — car + spare keys) to replace 4x AA batteries inside the lock before 20:00 AND physically inspect the courtyard bike-room backup key box to confirm which code is current (resolving C-01)."
+    waitFor: service.accepted
+    parallelGroup: null
+  - id: s4_verify_battery_fix
+    agent: verifier
+    tool: verify_result
+    instruction: "Verify battery replacement ONLY when lock telemetry reports batteryLevel > 50 OR PM Berlin on call (Sophie) records explicit operator_report evidence. Agent prose is not evidence."
+    waitFor: service.completed
+    parallelGroup: null
+  - id: s5_escalate_before_night
+    agent: concierge
+    tool: escalate_to_human
+    instruction: "If battery change is NOT verified by 22:00 OR guest is locked out after 23:00 (or at 23:41 keypad unreachable): escalate immediately to night phone queue (17f8847be6bf83c9f64c669a, Marek Nowak) and PM Berlin on call (Sophie) for physical assistance."
+    waitFor: null
+    parallelGroup: null
+  - id: s6_guide_locked_out_guest
+    agent: concierge
+    tool: publish_customer_update
+    instruction: "If guest writes (flight delayed 22:10 or locked out 23:47): stay in contact until inside; share how to reach night phone after 23:00; share backup key-box code ONLY if verified today by Sophie (C-01 resolved); keep messages short when phone is at 8%. Never claim remote unlock."
+    waitFor: null
+    parallelGroup: null
+  - id: s7_after_entry_followup
+    agent: operations
+    tool: request_service
+    instruction: "If backup key was used, open housekeeping/field job 'verify backup key returned to key box' (HOW_WE_WORK §6). If guest reports cold flat / no hot water at 00:40 (front building S04 overlap), link to building_outage case."
+    waitFor: null
+    parallelGroup: null
+  - id: s8_resolve_case
+    agent: concierge
+    tool: resolve_case
+    instruction: "Resolve only after guest confirms inside (or preventive battery fix verified and guest checked in without incident), backup key return job is tracked if used, and guest is informed."
+    waitFor: verification.passed
+    parallelGroup: null
+approvalRequiredFor: [request_refund, request_review]
+closeConditions: [fix_confirmed, guest_confirmed, guest_informed, evidence_recorded]
+openingKey: playbook.access_lock_failure.opening

@@ -1,0 +1,12 @@
+meta: {schema: situation_eval, situation: S14, version: 1.0.0, depth: shallow, assumptions: [Same assumptions as evals/situations/S04.yaml.]}
+start: {unit: unt-a3bd2dc97b50, reservation: rsv-0a334b7e3d49}
+triage:
+  decision: autonomous
+  rule_id: T7_known_playbook_data_complete
+  latency_ms: {max: 60000}
+  first_reply_intent: can_fix_now
+events:
+  - {at: "10:00", expect: {decision: "reply in Italian; cot - Top 3 has none, request job to Sauber & Co for 02.12 turnover (cot from Top 7 storage only if free); parking - no info, say so; late arrival fine (self check-in)", contacted: [sauber_co_wien], forbidden_claims: ["cot confirmed", "parking available"]}}
+  - {at: "11:00", what: high chair?, expect: {decision: "unknown in data - ask PM Vienna (Mon) / say we check; no promise"}}
+  - {at: "Wed 02.12 19:00", what: arrival ~01:00, expect: {decision: "ok - personal code works all night; night phone for problems"}}
+close_conditions: [cot job finished or guest told no, guest answered in Italian]

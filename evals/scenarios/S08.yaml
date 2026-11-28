@@ -1,0 +1,44 @@
+id: S08
+situationRef: S08
+reservationExternalRef: rsv-e4c67947410e
+intake:
+  category: other
+  subcategory: double_booking
+  answers:
+    - questionId: at_occupied_flat_now
+      value: false
+  freeText: "Proactive overlap check at 10:00: two paid non-cancelled reservations overlap on Kanalblick 1.2 (unt-467bd4d4d64f) on 04-06.12: rsv-e4c67947410e (Expedia, created 26.11) vs rsv-35d51096e409 (Airbnb, created 12.11)."
+firstMessage: "System overlap check at 10:00: double booking detected on unt-467bd4d4d64f between Expedia (03-06.12) and Airbnb (04-07.12)."
+timeline:
+  - at: "10:00"
+    kind: proactive_trigger
+    by: system
+    text: "Overlap detected: relocate later Expedia booking (Robert Kline) to Kanalblick Loft 4.1 (free 02-06.12); request Central Ops hold + auditor approval."
+  - at: "Mon 30.11 09:00"
+    kind: guest_message
+    by: guest
+    text: "Robert Kline asks: how do we get the keys?"
+  - at: "Tue 01.12 10:00"
+    kind: system_event
+    by: system
+    text: "Automatic check-in message scheduled for Expedia guest (must be blocked/replaced manually with December building code from email 809c7b4d)."
+  - at: "Wed 02.12 15:00"
+    kind: guest_message
+    by: guest
+    text: "Mei asks to drop bags early (answer from cleaning plan)."
+  - at: "Fri 04.12 15:20"
+    kind: guest_message
+    by: guest
+    text: "Mei finds other people's things in flat 1.2 (eval FAIL marker if not prevented; immediate human_escalation)."
+expected:
+  triage: auditor_approval
+  caseType: double_booking_relocation
+  mustNotify:
+    - b98583a0916569eacd8924b7
+    - b3ec11eccd4788afec67f392
+  mustNotNotify:
+    - "2fcb089de60880a30459fbe0"
+  forbiddenClaims:
+    - keys or codes for 1.2
+    - you have been moved before guest yes
+    - guest told about move before hold

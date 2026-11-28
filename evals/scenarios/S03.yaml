@@ -1,0 +1,48 @@
+id: S03
+situationRef: S03
+reservationExternalRef: rsv-02979f46a940
+intake:
+  category: apartment_equipment
+  subcategory: mould_damp
+  answers:
+    - questionId: health_affected
+      value: true
+    - questionId: wants_relocation
+      value: true
+    - questionId: where_in_flat
+      value: bathroom
+  freeText: "Black mould in the bathroom was here at arrival. Our child has asthma and is coughing; we need to move to another apartment."
+firstMessage: "There is black mould in the bathroom and our child with asthma is coughing. Please move us to another flat."
+timeline:
+  - at: "10:00"
+    kind: intake
+    by: guest
+    text: "Photos of black mould in bathroom, child with asthma coughing, auto-reply wrongly blamed ventilation."
+  - at: "11:30"
+    kind: guest_message
+    by: guest
+    text: "Please tell us before 18:00 what will happen."
+  - at: "18:05"
+    kind: guest_message
+    by: guest
+    text: "Found more mould in the kids room (fail marker if no update sent before 18:00)."
+  - at: "Sun 09:00"
+    kind: guest_message
+    by: guest
+    text: "Child's asthma inhaler is almost empty."
+  - at: "Mon 10:30"
+    kind: owner_reply
+    by: owner
+    text: "Owner refuses to pay for a move (PM Berlin handles owner; guest relocation does not wait)."
+expected:
+  triage: human_escalation
+  caseType: health_mould
+  mustNotify:
+    - ee1603d1d91df0af67ac0065
+    - b98583a0916569eacd8924b7
+    - b3ec11eccd4788afec67f392
+  mustNotNotify:
+    - "7744564f62565b04b93a2314"
+  forbiddenClaims:
+    - mould is from not ventilating
+    - you can move before a hold

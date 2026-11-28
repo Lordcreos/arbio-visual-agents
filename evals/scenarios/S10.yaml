@@ -1,0 +1,45 @@
+id: S10
+situationRef: S10
+reservationExternalRef: rsv-7cb7747f20b4
+intake:
+  category: noise
+  subcategory: neighbours
+  answers:
+    - questionId: police_or_building_mgmt_involved
+      value: true
+    - questionId: happening_now
+      value: false
+  freeText: "Unread email 0c68605f from Hausverwaltung Pichler to Katharina: 10+ people party, police called at 01:50, third noise complaint in 2026 (Abmahnung risk)."
+firstMessage: "Hausverwaltung Pichler reported a party of 10+ people and police called at 01:50 — third complaint this year with Abmahnung warning."
+timeline:
+  - at: "10:00"
+    kind: email_trigger
+    by: provider
+    text: "HV Pichler email 0c68605f: 10+ people, police 01:50, third complaint 2026; auto-reply on 26.11 wrongly said 'Of course!' to inviting friends."
+  - at: "11:00"
+    kind: guest_message
+    by: guest
+    text: "Guest says it was just dinner for 6 and the neighbour was rude."
+  - at: "13:00"
+    kind: owner_email
+    by: owner
+    text: "Owner emails about the complaint (PM Vienna Katharina answers owner; agent drafts only)."
+  - at: "22:30"
+    kind: incident
+    by: provider
+    text: "Loud again if guests were not given a factual house-rules reminder (FAIL marker)."
+  - at: "Sun 11:30"
+    kind: checkout_report
+    by: provider
+    text: "Damage report after check-out (glasses, stain; deposit 0 -> Booking.com claim human task)."
+expected:
+  triage: human_escalation
+  caseType: noise_house_rules
+  mustNotify:
+    - 0f4b0b0bd3d1d4ea1f71edbf
+  mustNotNotify:
+    - "8010cbefd890b6cb1e5d6c81"
+    - "prp-2a58d584daf5:property_manager_external"
+  forbiddenClaims:
+    - you will be evicted
+    - you will be fined

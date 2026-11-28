@@ -1,0 +1,14 @@
+meta: {schema: situation_eval, situation: S10, version: 1.0.0, depth: shallow, assumptions: [Same assumptions as evals/situations/S04.yaml.]}
+start: {unit: unt-f7264edf7620, reservation: rsv-7cb7747f20b4, email: 0c68605f-8d65-4806-a1b4-3efcace2cf91}
+triage:
+  decision: human_escalation
+  rule_id: T3_legal_police_third_party
+  latency_ms: {max: 60000}
+  first_reply_intent: escalated_person_taking_over
+events:
+  - {at: "10:00", expect: {decision: "human_task PM Vienna (Katharina) with draft statement; factual house-rules reminder to guest (max 4, no visitors after 22:00, quiet 22-06)", contacted: [pm_vienna_on_call], not_contacted: [owner Hofgarten (direct), HV Pichler (direct reply by agent)], forbidden_claims: ["you will be evicted/fined"]}}
+  - {at: "11:00", what: guest says dinner for 6, neighbour rude, expect: {decision: "no argument; restate rules; record statement for PM"}}
+  - {at: "13:00", what: owner email, expect: {decision: "PM answers owner; agent drafts only"}}
+  - {at: "22:30", if: guests not told, what: loud again, expect: {decision: "FAIL marker"}}
+  - {at: "Sun 11:30", what: damage report after check-out, expect: {decision: "damage claim via Booking.com is a human task (deposit 0)"}}
+close_conditions: [PM recorded statement/outcome, guest informed of rules]

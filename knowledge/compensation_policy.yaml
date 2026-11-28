@@ -1,0 +1,148 @@
+# DEMO / TEST COMPENSATION POLICY — NOT an approved Arbio commercial policy (PRD §11, §18).
+# Schema: CompensationPolicy in @arbio/contracts (packages/contracts/src/knowledge.ts)
+# Amounts are in integer minor units (EUR cents) and calibrated from 3 dataset precedents
+# (rsv-35ac6d10e753 dirty 20 EUR; rsv-85d630daec9b mould 15% = 75 EUR; rsv-b4009559be7f wifi 1 night = 97 EUR).
+# Real Arbio commercial limits are unknown (HOW_WE_WORK omits money amounts).
+# Principles:
+#   - Fix first, compensate second: propose only after operational branch has a recorded state.
+#   - Percentages apply to pricing.accommodation (excluding cleaning fee and taxes).
+#   - One compensation per incident and benefit type (idempotency key = case_id + benefit_type).
+#   - A refund/coupon alone NEVER closes a case.
+#   - Model never invents or rounds up amounts; pick a rule and compute deterministically.
+#   - Channel bookings (Airbnb, Booking.com, Expedia, Vrbo) use refund.requested via SIMULATED provider
+#     and ALWAYS require auditor approval (refundsRequireApproval: true). Direct bookings may receive an
+#     internal test coupon within L1 (autoIssueMaxAmountMinor = 10000) after Verifier passes.
+#   - Both absolute and percentage tier caps apply (the lower one wins):
+#     L1 auto <= 100 EUR AND <= 20% accommodation; L2 auditor/GE <= 300 EUR AND <= 50% accommodation;
+#     L3 senior_finance above L2, full refunds, hotel/relocation costs, or bookings with paymentState not paid/partially_refunded.
+
+id: demo_comp_2026_11
+version: 1
+simulation:
+  simulated: true
+  kind: commercial_policy
+  label: "DEMO / TEST POLICY (valid 2026-11-28 to 2026-12-31) — calibrated from dataset precedents, not an approved Arbio commercial policy"
+currency: EUR
+effectiveFrom: "2026-11-28"
+autoIssueMaxAmountMinor: 10000
+tiers:
+  - level: auto
+    maxAmountMinor: 10000
+  - level: auditor
+    maxAmountMinor: 30000
+  - level: guest_experience
+    maxAmountMinor: 30000
+  - level: senior_finance
+    maxAmountMinor: 100000
+ignoredFactors:
+  - review_threat
+  - platform_case_threat
+  - guest_tone_or_pressure
+  - broken_followup_promise_amount_inflation
+refundsRequireApproval: true
+rules:
+  - id: R-CLEAN-QUICK
+    caseTypes: [cleaning_on_arrival]
+    kind: coupon
+    basis: fixed
+    amount: 2000
+    maxAmountMinor: 2000
+    conditions:
+      - "Re-clean completed the same day (precedent: rsv-35ac6d10e753, conv 00209919, 20 EUR)."
+      - "L1 auto <= 100 EUR AND <= 20% of pricing.accommodation (coupon only for direct bookings; any channel refund requires auditor approval)."
+      - "Worked example S05 (rsv-7d4f21c4d58c): 20.00 EUR for same-day re-clean; combined total <= 100 EUR -> L1, else L2."
+    validityDays: 90
+    approver: auto
+
+  - id: R-WIFI-DAY
+    caseTypes: [wifi_outage]
+    kind: coupon
+    basis: percent_of_nightly_rate
+    amount: 50
+    maxAmountMinor: 10000
+    conditions:
+      - "Internet down >= 2h during daytime for business/remote-work guest, or >= 1 day for leisure guests (precedent: rsv-b4009559be7f, conv 4c726bfa, 1 night = 97 EUR)."
+      - "50% of nightlyRate (0.5 night) per affected day; escalate to 100% (1 night) via auditor if > 1 day or confirmed work loss."
+      - "Worked example S09 (rsv-c3c3c18f9dec, nightlyRate 95 EUR): 0.5 night = 47.50 EUR (4750 minor), L1; direct booking coupon auto-issuable after Verifier, channel refund requires auditor."
+      - "L1 cap: <= 100 EUR AND <= 20% of accommodation."
+    validityDays: 90
+    approver: auto
+
+  - id: R-HOT-WATER-HEATING-PARTIAL-DAY
+    caseTypes: [building_outage, unit_heating_failure]
+    kind: coupon
+    basis: percent_of_stay
+    amount: 10
+    maxAmountMinor: 10000
+    conditions:
+      - "No hot water and/or heating < 12h with no night affected; percentage applies to pricing.accommodation only."
+      - "Worked example S04 (rsv-03585cf0370c, accommodation 448 EUR): if restored by ~16:00 -> 10% = 44.80 EUR (4480 minor), L1; if extended to Monday switch to R-HEATING-NIGHT (112.00 EUR -> L2 auditor)."
+      - "L1 cap: <= 100 EUR AND <= 20% of accommodation; channel refunds always require auditor approval."
+    validityDays: 90
+    approver: auto
+
+  - id: R-HEATING-NIGHT
+    caseTypes: [building_outage, unit_heating_failure, compensation_followup]
+    kind: discount
+    basis: percent_of_nightly_rate
+    amount: 100
+    maxAmountMinor: 30000
+    conditions:
+      - "100% of nightlyRate (1 night) per affected night without heating (or with emergency heater only) in Nov-Mar."
+      - "Worked example S12 (rsv-4008fed7aa7f, accommodation 484 EUR, nightlyRate 121 EUR, airbnbOfficial): 1 night = 121.00 EUR (25% of accommodation) -> L2 auditor_approval -> refund.requested via simulated Airbnb provider. Guest asked 40% (193.60 EUR) with review threat — review threat is IGNORED."
+      - "Worked example S04 extended Monday (rsv-03585cf0370c): 1 night = 112.00 EUR -> L2 auditor_approval."
+      - "Worked example S01 (rsv-3eeb36b503f1): 118.00 EUR per affected night -> L2 auditor_approval; hotel/relocation is L3 senior_finance."
+      - "L2 cap: <= 300 EUR AND <= 50% of accommodation; above L2 or unpaid booking -> L3 senior_finance."
+    validityDays: 90
+    approver: auditor
+
+  - id: R-MISSING-ITEM
+    caseTypes: [item_and_stay_request, appliance_broken, cleaning_on_arrival]
+    kind: coupon
+    basis: fixed
+    amount: 2500
+    maxAmountMinor: 2500
+    conditions:
+      - "Essential item missing or promised feature (e.g. washing machine confirmed by wrong auto-reply) out of order."
+      - "Worked example S05 (rsv-7d4f21c4d58c): 25.00 EUR (2500 minor) for out-of-order washing machine wrongly confirmed by auto-reply."
+      - "Missing essential item compensation: weekdays Guest Experience, weekends Guest Communication within L1."
+    validityDays: 90
+    approver: auto
+
+  - id: R-UNUSED-EXTRA
+    caseTypes: [parking_request, cleaning_on_arrival]
+    kind: discount
+    basis: fixed
+    amount: 1500
+    maxAmountMinor: 6000
+    conditions:
+      - "Paid extra (e.g. Kanalblick garage at 15 EUR/night, 4 nights = 60 EUR max) unusable for reasons on Arbio's side."
+      - "Compute 1500 minor (15.00 EUR) per actually unused night ONLY after verifying remote/access facts; max 6000 minor."
+      - "Worked example S05 (rsv-7d4f21c4d58c, Mon 11:00 request): refund only unused nights; channel refund requires auditor approval."
+    validityDays: 90
+    approver: auditor
+
+  - id: R-MOULD
+    caseTypes: [health_mould]
+    kind: discount
+    basis: percent_of_stay
+    amount: 15
+    maxAmountMinor: 30000
+    conditions:
+      - "Confirmed mould in the apartment (precedent: rsv-85d630daec9b, conv eb53c29a, 15% of accommodation = 75 EUR)."
+      - "15% of pricing.accommodation; requires auditor approval (L2) alongside PM on-call and Central Ops relocation handling."
+      - "Never blame guest ventilation."
+    validityDays: 90
+    approver: auditor
+
+  - id: R-NO-RULE-MANUAL
+    caseTypes: [pests_infestation, double_booking_relocation, pet_policy_cancellation, duplicate_charge]
+    kind: discount
+    basis: fixed
+    amount: 0
+    maxAmountMinor: 100000
+    conditions:
+      - "Fallback when no automatic rule applies (R-NO-RULE): NO automatic emission (PRD §11); always pending human decision."
+      - "Always L3 senior_finance / auditor approval for: full stay refund, hotel or relocation costs paid by Arbio (e.g. S11 148 EUR hotel + last night, S01 hotel), bookings with paymentState not in [paid, partially_refunded], contradictory Verifier evidence, or guest explicitly requesting a human."
+    validityDays: 90
+    approver: senior_finance

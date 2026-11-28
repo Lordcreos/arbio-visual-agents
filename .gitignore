@@ -31,3 +31,4 @@ test-results/
 supabase/.temp/
 .DS_Store
 *.bak
+.pnpm-store/

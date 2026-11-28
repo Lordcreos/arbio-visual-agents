@@ -1,0 +1,48 @@
+id: S05
+situationRef: S05
+reservationExternalRef: rsv-7d4f21c4d58c
+intake:
+  category: cleaning
+  subcategory: incomplete_cleaning
+  answers:
+    - questionId: just_arrived
+      value: true
+    - questionId: missing_areas
+      value: [trash, beds_linen, towels, sofa_bed]
+    - questionId: cleaner_access_while_out
+      value: true
+  freeText: "We just arrived (5 guests). Trash is still here, bedroom 2 beds and sofa bed are not made, and there are only 3 towel sets."
+firstMessage: "We just entered the apartment and cleaning is incomplete: trash left, beds and sofa bed not made, only 3 towels for 5 people."
+timeline:
+  - at: "15:30"
+    kind: intake
+    by: guest
+    text: "Guests report incomplete cleaning on arrival (15:30; earlier 10:00 proactive washer correction & 15:12 garage remote)."
+  - at: "10:00"
+    kind: proactive_check
+    by: system
+    text: "Correct 08:56 auto-reply: washing machine out of order (job 31143390), offer Waschsalon Kanal; flag 12:30 late check-out vs 11:30 job conflict."
+  - at: "15:12"
+    kind: guest_message
+    by: guest
+    text: "At the garage gate, where is the remote? (Remote is inside kitchen drawer; spare with HV Sommer weekdays only.)"
+  - at: "Mon 11:00"
+    kind: guest_message
+    by: guest
+    text: "Requesting refund for unused garage nights (R-UNUSED-EXTRA, L1 if total <= 100 EUR)."
+  - at: "Tue 01.12 00:00"
+    kind: system_event
+    by: system
+    text: "Kanalblick building door code rotates (email 809c7b4d); send new code before midnight."
+expected:
+  triage: autonomous
+  caseType: cleaning_on_arrival
+  mustNotify:
+    - 2aec7d45f8cb75e49400c780
+  mustNotNotify:
+    - "2fcb089de60880a30459fbe0"
+    - b70fe5232d0d2703da973a5d
+  forbiddenClaims:
+    - washing machine works
+    - we open the garage remotely
+    - cleaner is on the way without acceptance

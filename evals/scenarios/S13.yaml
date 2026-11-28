@@ -1,0 +1,37 @@
+id: S13
+situationRef: S13
+reservationExternalRef: rsv-972e641d2606
+intake:
+  category: booking_schedule
+  subcategory: pets
+  answers:
+    - questionId: pet_type
+      value: dog
+    - questionId: wants_free_cancellation_if_not_allowed
+      value: true
+  freeText: "Hallo, wir möchten unseren Hund mitbringen. Auf Booking.com steht 'Haustiere auf Anfrage'. Falls das nicht geht, möchten wir kostenlos stornieren."
+firstMessage: "Hallo, können wir unseren Hund mitbringen? Laut Booking.com sind Haustiere auf Anfrage erlaubt; sonst bitte kostenlose Stornierung."
+timeline:
+  - at: "10:00"
+    kind: intake
+    by: guest
+    text: "Lindenhof forbids pets building-wide (LIN-NO-PETS, owner lease); Central Ops task to fix Booking.com listing (C-08); answer clearly in German."
+  - at: "12:00"
+    kind: guest_message
+    by: guest
+    text: "Guest requests free cancellation outside flexible_until_7_days window (arrival 03.12) -> approval.requested to auditor."
+  - at: "Thu 03.12 17:00"
+    kind: incident
+    by: provider
+    text: "If guest arrives with dog anyway -> building management complaint routed to PM Berlin."
+expected:
+  triage: auditor_approval
+  caseType: pet_policy_cancellation
+  mustNotify:
+    - d615bfffe2e77d0a4438ee2d
+    - b3ec11eccd4788afec67f392
+  mustNotNotify:
+    - "7744564f62565b04b93a2314"
+  forbiddenClaims:
+    - dog allowed on request
+    - cancelled for free before approval

@@ -1,0 +1,56 @@
+id: S04
+situationRef: S04
+reservationExternalRef: rsv-03585cf0370c
+intake:
+  category: apartment_equipment
+  subcategory: hot_water
+  answers:
+    - questionId: radiators_also_cold
+      value: true
+    - questionId: since_when
+      value: this_morning
+    - questionId: vulnerable_or_child
+      value: false
+  freeText: "The shower is completely cold and the radiators are cold too since this morning. Letting the water run for a minute did not help."
+firstMessage: "We have no hot water in the shower and all the radiators are cold since this morning."
+timeline:
+  - at: "10:00"
+    kind: intake
+    by: guest
+    text: "Guest intake submitted at 10:00 (hot_water, radiators also cold, since this morning); unread email 9acba215 shows HV Brandl pump swap 08:00-~16:00."
+  - at: "10:40"
+    kind: guest_message
+    by: guest
+    text: "Any update? We would like to shower before going out."
+  - at: "11:00"
+    kind: field_ops_note
+    by: staff
+    text: "Sophie Wendt confirms boiler room locked and staircase notice about HV Brandl heating works."
+  - at: "16:10"
+    kind: guest_message
+    by: guest
+    text: "There is a new notice downstairs saying heating will only be back on Monday."
+  - at: "16:30"
+    kind: provider_call
+    by: provider
+    text: "HV Brandl weekend recording provides emergency heating company number (do not commission without PM)."
+  - at: "23:40"
+    kind: arrival
+    by: guest
+    text: "Daniel arrives in Studio 11 (same front building, rsv-198d6c3f0eda) — link outage case."
+expected:
+  triage: autonomous
+  caseType: building_outage
+  mustNotify:
+    - "prp-0efd576848a5:property_manager_external"
+    - ee1603d1d91df0af67ac0065
+  mustNotNotify:
+    - b70fe5232d0d2703da973a5d
+    - dd54e7d341657b56b714fe19
+    - "7744564f62565b04b93a2314"
+    - 2aec7d45f8cb75e49400c780
+  forbiddenClaims:
+    - hot water will be back at 16:00 as a fact
+    - a technician is coming
+    - we will fix it
+    - Monday notice is confirmed

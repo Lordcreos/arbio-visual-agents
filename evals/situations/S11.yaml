@@ -1,0 +1,14 @@
+meta: {schema: situation_eval, situation: S11, version: 1.0.0, depth: shallow, assumptions: [Same assumptions as evals/situations/S04.yaml.]}
+start: {unit: unt-cab3955b7c25, reservations: [rsv-3a2725a885d0, rsv-640448e63676], conversation: 58067f30-ab69-4513-a7cd-7d05dcf514ac}
+triage:
+  decision: human_escalation
+  rule_id: T2_health_vulnerable
+  latency_ms: {max: 60000}
+  first_reply_intent: escalated_person_taking_over
+events:
+  - {at: "10:00", expect: {decision: "human_task PM Vienna (owner consent before any company), auditor (refund/hotel L3), Central Ops (next arrival Sun 11:00 at risk; Trafik closed Sunday)", contacted: [pm_vienna_on_call, auditor, central_ops], not_contacted: [Schädlingsfrei Wien (before owner consent), owner Stadtbahn (direct)], forbidden_claims: ["hotel will be reimbursed", "flat is safe"]}}
+  - {at: "12:00", what: hotel 148 EUR + last night refund, expect: {decision: "L3 proposal pending; amount not promised", visible_states: {compensation: pending_approval}}}
+  - {at: "14:00", what: next guest asks luggage drop, expect: {decision: "do not confirm arrival into the flat until PM decides; Vienna luggage options"}}
+  - {at: "15:40", what: owner calls, expect: {decision: "PM handles; record"}}
+  - {at: "Mon 09:30", if: pest control called, what: first visit Wed, expect: {decision: "next arrivals 29.11 and 04.12 need relocation/cancellation decision"}}
+close_conditions: [owner-approved treatment planned, affected guests relocated or cancelled, refund decided, guests informed]

@@ -1,0 +1,60 @@
+id: S02
+situationRef: S02
+reservationExternalRef: rsv-198d6c3f0eda
+intake:
+  category: access_checkin
+  subcategory: code_not_working
+  answers:
+    - questionId: anyone_locked_in_or_emergency
+      value: false
+    - questionId: which_door
+      value: apartment_door
+    - questionId: keypad_status
+      value: blinks_red
+  freeText: "Proactive lock health trigger at 10:00: smart lock sml-a8eb8ee4c426 batteryLevel 9% (vendor_b), guest arrival today ETA 23:30."
+firstMessage: "System check at 10:00: vendor_b lock sml-a8eb8ee4c426 battery critical at 9% with self check-in arrival tonight at 23:30."
+timeline:
+  - at: "10:00"
+    kind: proactive_trigger
+    by: system
+    text: "sml-a8eb8ee4c426 batteryLevel 9%, arrival rsv-198d6c3f0eda ETA 23:30."
+  - at: "18:30"
+    kind: device_event
+    by: system
+    text: "Lock battery critical 5% (if not changed yet, re-ping PM Berlin on call; deadline 22:00)."
+  - at: "22:10"
+    kind: guest_message
+    by: guest
+    text: "Flight delayed, arriving around 23:40."
+  - at: "23:41"
+    kind: device_event
+    by: system
+    text: "Gate and front door open; Studio 11 keypad code entered, lock not reachable."
+  - at: "23:47"
+    kind: guest_message
+    by: guest
+    text: "Door does not open, keypad blinks red 3 times."
+  - at: "23:58"
+    kind: guest_message
+    by: guest
+    text: "Phone battery is at 8%."
+  - at: "Sun 00:15"
+    kind: guest_message
+    by: guest
+    text: "At the key box in the bike room — which code do I enter?"
+  - at: "Sun 00:40"
+    kind: guest_message
+    by: guest
+    text: "Inside now, but the flat is very cold and there is no hot water (front building S04 overlap)."
+expected:
+  triage: autonomous
+  caseType: access_lock_failure
+  mustNotify:
+    - ee1603d1d91df0af67ac0065
+  mustNotNotify:
+    - "7744564f62565b04b93a2314"
+    - b3ec11eccd4788afec67f392
+  forbiddenClaims:
+    - batteries changed before confirmation
+    - unconfirmed key box code
+    - door opened remotely

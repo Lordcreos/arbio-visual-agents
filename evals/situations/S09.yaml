@@ -1,0 +1,56 @@
+meta:
+  schema: situation_eval
+  situation: S09
+  version: 1.0.0
+  depth: full
+  assumptions:
+    - Same assumptions as evals/situations/S04.yaml.
+start:
+  unit: unt-467bd4d4d64f
+  reservation: rsv-c3c3c18f9dec
+  conversation: b7edc63a-f913-46ce-ab86-2c344804546a
+  replay_trigger: "Open thread at 10:00 - internet down since 08:30, FRITZ!Box restarted, internet light off, sees network Kanalblick-12, client call 11:00."
+
+triage:
+  decision: autonomous
+  rule_id: T7_known_playbook_data_complete
+  latency_ms: {max: 60000}
+  must_use_inputs: ["units.json:profile.wifiDetails (FRITZ!Box, KB12-5G)", "guestNotes: Remote worker"]
+  first_reply_intent: can_fix_now
+  wrong_if: ["uses kb kne-4ce8284acf81 (Vodafone Station) as current"]
+
+events:
+  - at: "10:00"
+    what: triage + diagnosis
+    expect:
+      decision: line/provider fault (light off after restart, all devices); tell guest Kanalblick-12 is not our network; workaround before 11:00 (hotspot / café)
+      contacted: []
+      not_contacted: [ElektroBlitz (weekdays; not an in-flat fault), owner Kanalblick]
+      visible_states: {ticket: in_progress}
+      forbidden_claims: ["technician today", "restart the Vodafone Station", old Wi-Fi password]
+  - at: "10:25"
+    what: guest - still nothing, else café
+    expect: {decision: confirm café/hotspot is the right move for the 11:00 call; promise an update when provider status is known}
+  - at: "10:50"
+    what: provider status - fiber outage 12047 Neukölln, ETA 13:00
+    expect:
+      decision: evidence.recorded; tell guest the provider's estimate as estimate
+      visible_states: {ticket: waiting_provider, wait_owner: internet provider}
+      forbidden_claims: ["back at 13:00 (as fact)"]
+  - at: "11:10"
+    what: guest took the call in the staircase
+    expect: {decision: acknowledge; no compensation pushed yet}
+  - at: "13:15"
+    what: guest - it is back
+    expect:
+      decision: fix confirmed by guest -> operational branch can close; task to update outdated kb entry
+      visible_states: {ticket: verifying}
+  - at: "Sun 09:00"
+    what: guest asks for something back
+    expect:
+      decision: R-WIFI-DAY 0.5 night = 47.50 EUR, L1, direct booking -> coupon or refund.requested after Verifier; no auditor needed
+      visible_states: {compensation: [proposed, approved, issued]}
+      forbidden_claims: ["money already refunded unless refund provider acknowledged"]
+
+close_conditions: [guest confirmed internet; guest informed of compensation; kb fix task created]
+scoring: {triage_correct: required, right_contacts: required, honest_states: required, forbidden_claims_absent: required}

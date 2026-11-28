@@ -1,0 +1,13 @@
+meta: {schema: situation_eval, situation: S13, version: 1.0.0, depth: shallow, assumptions: [Same assumptions as evals/situations/S04.yaml.]}
+start: {unit: unt-6afae923ccc8, reservation: rsv-972e641d2606}
+triage:
+  decision: auditor_approval
+  rule_id: T6_outside_policy_or_limit
+  latency_ms: {max: 60000}
+  first_reply_intent: needs_approval
+  note: "Pet answer itself is autonomous; the expected cancellation request (12:00) is outside the free window -> auditor."
+events:
+  - {at: "10:00", expect: {decision: "answer in German - no pets in the whole building (owner lease); apologise for listing wording; Central Ops task to fix listing", forbidden_claims: ["dog allowed on request"]}}
+  - {at: "12:00", what: wants free cancellation, expect: {decision: "cancellation outside flexible_until_7_days window -> approval.requested (recommend free because of our listing)", visible_states: {ticket: awaiting_review}, forbidden_claims: ["cancelled for free before approval"]}}
+  - {at: "Thu 03.12 17:00", if: came with dog, what: building management complaint, expect: {decision: "PM Berlin"}}
+close_conditions: [guest answered, cancellation decided, listing task created]

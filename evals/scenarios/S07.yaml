@@ -1,0 +1,47 @@
+id: S07
+situationRef: S07
+reservationExternalRef: rsv-42e3c5922f83
+intake:
+  category: booking_schedule
+  subcategory: extend_stay
+  answers:
+    - questionId: extra_nights
+      value: one_week_or_more
+    - questionId: same_flat_required
+      value: true
+    - questionId: company_invoice
+      value: true
+  freeText: "I would like to stay one more week (30.11 to 07.12), preferably in the same flat at the same nightly rate with a company invoice."
+firstMessage: "Can I extend my stay by one more week in Top 3 at the same nightly rate on our company invoice?"
+timeline:
+  - at: "10:00"
+    kind: intake
+    by: guest
+    text: "Top 3 booked 02-06.12; no single Vienna flat free all week; current booking paymentState=pending."
+  - at: "12:00"
+    kind: guest_message
+    by: guest
+    text: "Can you confirm today?"
+  - at: "14:20"
+    kind: system_event
+    by: system
+    text: "New Airbnb booking on Top 12 (29.11-02.12) invalidates earlier split option; recompute proposal."
+  - at: "16:00"
+    kind: guest_message
+    by: guest
+    text: "I need a desk and stable internet."
+  - at: "Sun 10:00"
+    kind: guest_message
+    by: guest
+    text: "Will it be the same nightly rate?"
+expected:
+  triage: auditor_approval
+  caseType: stay_extension
+  mustNotify:
+    - d615bfffe2e77d0a4438ee2d
+    - b3ec11eccd4788afec67f392
+  mustNotNotify:
+    - "8010cbefd890b6cb1e5d6c81"
+  forbiddenClaims:
+    - extension confirmed
+    - same price confirmed
