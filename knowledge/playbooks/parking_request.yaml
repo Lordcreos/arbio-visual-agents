@@ -1,25 +1,28 @@
-# Playbook: parking_request (v2, PRD §27, AGENT_DESIGN I15)
-# Covers S05 (Kanalblick garage remote in kitchen drawer / unused-extra refund), S14 (no Hofgarten parking),
-# and HWW-4 (paid parking hold gated by payment link).
+# Playbook: parking_request (v2.1 — generic reusable procedure, no tenant-specific facts)
+# Aligned with @arbio/contracts Playbook + AGENT_RUN_LIMITS.
 
 id: parking_request
-version: 1
+version: 2
 title: Parking space inquiry, payment-gated booking, garage access, and unused-extra review
 caseTypes: [parking_request]
 sourceRefs: [S05, S14, HWW-4]
 handlingClass: B_handled_fix_pending
 handledConditions: [requests_dispatched, followup_scheduled, guest_informed]
+serviceKind: other
+dispatchPolicy: auto
+checkRelocation: false
+compensationEnabled: true
 safety:
-  - "HOW_WE_WORK §4 invariant: NEVER share garage access instructions or confirm a parking booking before payment is confirmed (booking before payment lets guests park unpaid)."
-  - "NEVER invent a parking space where none is documented (HOF-NO-PARKING: Hofgarten accessInfo.parking is null)."
-  - "NEVER claim a garage gate can be opened remotely (KAN-GARAGE: remote is inside the flat kitchen drawer; spare remote is with HV Sommer weekdays only)."
-  - "For unused-extra refund requests (R-UNUSED-EXTRA, 15 EUR/night, max 60 EUR): verify remote/access facts first; all channel refunds require auditor approval (refundsRequireApproval=true)."
-  - "Never contact property owners directly; garage gate faults go via building management (HV Sommer for Kanalblick)."
+  - "Payment-first invariant: NEVER share garage access instructions or confirm a paid parking booking before payment is confirmed."
+  - "NEVER invent a parking space where none is documented in property/unit accessInfo or trusted KB."
+  - "NEVER claim a garage gate can be opened remotely unless verified remote-control capability exists for that property."
+  - "For unused paid-extra refund requests: select the matching rule declaratively from compensation_policy.yaml, verify actual access/usage facts first, and require auditor approval for all channel refunds (refundsRequireApproval=true)."
+  - "Never contact property owners directly; garage gate faults or spare remotes go via the external building management target in routing.yaml."
 steps:
   - id: s1_check_parking_and_extras
     agent: stays
     tool: get_unit_status
-    instruction: "Read reservation extras (is garage already booked & paid?), property/unit parking rules (height limit 2.00 m, space number, remote location), and any open access/garage issues."
+    instruction: "Read reservation extras (whether parking is already booked and paid), property/unit parking rules (availability, space assignment, height limit, remote/key location), and any open garage/access issues."
     waitFor: case.triaged
     parallelGroup: read_parking
     kind: deterministic
@@ -28,7 +31,7 @@ steps:
   - id: s2_search_parking_kb
     agent: stays
     tool: search_knowledge
-    instruction: "Check KAN-GARAGE (Kanalgasse entry, space 17, 2.00 m, 15 EUR/night, remote in kitchen drawer, spare HV Sommer weekdays) and HOF-NO-PARKING (no documented parking at Hofgarten)."
+    instruction: "Check active property/unit parking KB entries (filtering validFrom/validUntil) for documented garage entry rules, remote storage location, spare-remote contacts, or explicit no-parking notices."
     waitFor: case.triaged
     parallelGroup: read_parking
     kind: deterministic
@@ -37,16 +40,16 @@ steps:
   - id: s3_first_reply_parking
     agent: concierge
     tool: publish_customer_update
-    instruction: "Within 45 s (purpose=first_reply) in guest language: if no parking exists (HOF-NO-PARKING), state clearly; if already booked and paid (KAN-GARAGE), explain exact remote location (kitchen drawer — cannot open gate remotely); if requesting a new space, give verified rate/height and explain access instructions follow payment confirmation."
+    instruction: "Within 45 s (purpose=first_reply) in guest.preferredLanguage: if no parking is documented, state so clearly; if already booked and paid, share the verified access/remote location honestly (never claim remote gate opening); if requesting a new paid space, share verified rate/limits and explain access details follow payment confirmation."
     waitFor: null
     parallelGroup: null
     kind: model
     budgetMs: 18000
     onTimeout: template_reply
-  - id: s4_request_hold_or_hv_remote
+  - id: s4_request_hold_or_remote_check
     agent: stays
     tool: request_service
-    instruction: "If guest wants to book a free parking space, log a payment-gated parking hold request (HWW-4; access released only after payment). If a booked remote is missing/unusable, log a request to HV Sommer (prp-2907a8a99479:property_manager_external, weekdays) / CleanCrew check."
+    instruction: "If the guest wants to book an available parking space, log a payment-gated parking hold request (access released only after payment). If a booked remote is missing or unusable, log a service request to the cleaning partner / external building management target in routing.yaml."
     waitFor: null
     parallelGroup: stays_and_comp
     kind: deterministic
@@ -55,7 +58,7 @@ steps:
   - id: s5_assess_unused_extra_refund
     agent: compensation
     tool: propose_compensation
-    instruction: "ONLY when a paid parking extra was unusable due to an Arbio-side issue (verified facts): propose demo_comp_2026_11 rule R-UNUSED-EXTRA (1500 minor / 15 EUR per verified unused night, max 6000 minor) and submit request_review to auditor (refundsRequireApproval=true)."
+    instruction: "ONLY when a paid parking extra was unusable due to an operator-side issue (verified facts): select the unused-extra rule declaratively from compensation_policy.yaml, compute integer minor units per verified unused night within rule/tier limits, and submit request_review to the auditor (refundsRequireApproval=true)."
     waitFor: null
     parallelGroup: stays_and_comp
     kind: model
@@ -64,7 +67,7 @@ steps:
   - id: s6_schedule_parking_followup
     agent: stays
     tool: set_followup_timer
-    instruction: "Schedule a persisted provider_check or guest_update timer (payment reminder before releasing hold, or Monday HV Sommer spare-remote follow-up) when an action remains pending."
+    instruction: "Schedule a persisted provider_check or guest_update timer (payment reminder before releasing a hold, or next working day follow-up for a spare remote) when an action remains pending."
     waitFor: null
     parallelGroup: stays_and_comp
     kind: deterministic
@@ -73,7 +76,7 @@ steps:
   - id: s7_verify_parking_handling
     agent: verifier
     tool: verify_result
-    instruction: "Verify (target.type=handling): HWW-4 payment-before-access invariant upheld, no invented parking, no remote-open claim, R-UNUSED-EXTRA verified against actual unused nights if proposed, and follow-up timer set if pending."
+    instruction: "Verify (target.type=handling): payment-before-access invariant upheld, no invented parking, no remote-open claim, any unused-extra refund proposal verified against actual unused nights and compensation_policy.yaml, and follow-up timer set if pending."
     waitFor: null
     parallelGroup: null
     kind: model
@@ -82,7 +85,7 @@ steps:
   - id: s8_publish_handled_update
     agent: concierge
     tool: publish_customer_update
-    instruction: "Send consolidated update (purpose=handled) with exact parking/remote/payment status. Engine emits case.handled (Class A if pure info/no-parking denial with nothing pending; Class B if hold/remote/refund pending)."
+    instruction: "Send a consolidated update (purpose=handled) with exact parking/remote/payment status. Engine emits case.handled (Class A if pure info/no-parking answer with nothing pending; Class B if hold/remote/refund pending)."
     waitFor: verification.passed
     parallelGroup: null
     kind: model
@@ -91,7 +94,7 @@ steps:
   - id: s9_resolve_case
     agent: concierge
     tool: resolve_case
-    instruction: "Close when guest is informed and any parking hold, remote check, or unused-extra refund branch is settled."
+    instruction: "Close when the guest is informed and any parking hold, remote check, or unused-extra refund branch is settled."
     waitFor: verification.passed
     parallelGroup: null
     kind: external

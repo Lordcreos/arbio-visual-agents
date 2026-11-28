@@ -2,6 +2,41 @@
 
 Cada cambio en los tipos de caso o en los fixtures (huéspedes y reservas) que atiende el customer service. Fuente: data pack `Namainchick/arbio-bbh-2026@a7b2133` (snapshot del sáb 28.11.2026, 10:00).
 
+## 2.1.0 — 2026-11-28 (Auditoría `ARCH_VALIDATION.md`: limpieza I6 multi-tenant, routing/política/plantillas como datos y replay 90/94)
+
+### Limpieza I6 y generalización multi-organización (`knowledge/`)
+- **`knowledge/playbooks/*.yaml` (14 playbooks, 130 pasos — 0 hechos de Arbio)**:
+  - Eliminados todos los hechos específicos de Arbio e incidentes S01–S14 (nombres de edificios/unidades como `Lindenhof`, `Kanalblick`, `Hofgarten`, `Stadtbahn`, personas y proveedores como `HV Brandl`, `Sophie Wendt`, `Katharina Gruber`, `Marek Nowak`, `Kowalczyk`, `CleanCrew`, `Sauber & Co`, `Schädlingsfrei`, `Herr Lechner`, `Frau Weiß`, modelos/SSIDs como `FRITZ!Box`, `KB12-5G`, `Vodafone Station`, IDs `rsv-`/`unt-`/`bld-`/`prp-`/`kne-`/`LIN-`/`KAN-`/`HOF-`/`STB-`, números de trabajo/correo e importes en EUR trabajados). Todos los playbooks son ahora procedimientos genéricos reutilizables para cualquier organización y propiedad; los hechos de edificio/unidad/incidente viven exclusivamente en `knowledge/kb/` y en la BD en tiempo de ejecución.
+  - Añadidos los metadatos declarativos v2.1 del motor en los 14 playbooks (`serviceKind`, `dispatchPolicy`, `checkRelocation`, `compensationEnabled`) para eliminar `switch (caseType)` en backend.
+- **`knowledge/agents/*.md` (7 archivos de rol — 0 hechos de Arbio)**: generalizadas las instrucciones de `concierge.md`, `operations.md`, `compensation.md`, `verifier.md`, `triage.md`, `stays.md` y `sentinel.md` para que el prompt de sistema sea agnóstico a inquilino/ciudad/propiedad.
+- **`knowledge/routing.yaml` (v3, 41 reglas)**:
+  - Añadidos `defaultQueueRef: "6213096e4461829f8814e3d4"` (cola por defecto de la organización, sin hardcodear IDs en backend), `defaultTimezone: "Europe/Berlin"`, `cityTimezones` (`Berlin`, `Vienna`) y `propertyTimezones` por propiedad externa como datos IANA.
+  - Añadida regla final agnóstica de ciudad `default_org_fallback_queue` (`when: {}`) para que cualquier ciudad o propiedad nueva resuelva siempre desde datos.
+- **`knowledge/compensation_policy.yaml` (v2, 8 reglas)**:
+  - Añadido `maxPercentOfAccommodation` en cada nivel de `tiers[]` (`auto: 20`, `auditor: 50`, `guest_experience: 50`, `senior_finance: 100`).
+  - Añadida selección declarativa en cada regla (`priority`, `manualOnly`, `when` con `overnightAffected`, `minDurationHours`, `flags`, `caseTypes`) alineada con `CompensationRuleCondition` / `selectCompensationRule` / `tierCapMinor`.
+  - Limpiados los ejemplos trabajados específicos de S04/S05/S09/S12 de `conditions[]`.
+- **`knowledge/first_reply_templates.yaml` (v2, 24 plantillas)**:
+  - Añadido mapa de datos `emergencyNumbersByCountry` (`DEFAULT`, `DE`, `AT`, `ES`, `IT`, `FR`, `CH`, `GB`, `US` con `general`, `fire`, `medical`, `police`).
+  - Reemplazados todos los teléfonos fijos (`112`, `122`, `144`) de las plantillas `human_escalation` y `failsafe` (EN/DE/ES/IT) por el placeholder verificado `{emergencyNumber}`.
+- **`knowledge/kb/entries.yaml`**: añadido `validUntil: "2026-11-20T00:00:00+01:00"` en `KAN-41-WASHER-FACILITIES` para filtrado automático por vigencia.
+
+### Validador y replay (`evals/`, `@arbio/evals`)
+- **`evals/src/validate-knowledge.ts` y `validate-knowledge.test.ts`**:
+  - Añadido guardia **I6** (`FORBIDDEN_TENANT_INCIDENT_PATTERNS`) que falla la validación si cualquier playbook (`knowledge/playbooks/*.yaml`) o rol (`knowledge/agents/*.md`) contiene nombres, propiedades, proveedores, IDs de recurso/KB o importes de incidente de Arbio.
+  - Añadidas comprobaciones v2.1 para `routing.yaml` (`defaultQueueRef`, `defaultTimezone`, `cityTimezones`, `propertyTimezones` IANA válidos y regla fallback `when: {}`), `compensation_policy.yaml` (`maxPercentOfAccommodation`, `priority`, `manualOnly`, `when`) y `first_reply_templates.yaml` (`emergencyNumbersByCountry` completo y prohibición de números de emergencia hardcodeados en el texto).
+- **`evals/src/replay-freetext.ts` y `freetext-replay.test.ts`**: reporta ambas métricas del dataset real en modo rules-only (`decideTriage(rules, input, null)`):
+  - **90 mensajes de texto reales de huéspedes** (48 históricos + 42 `kind=guest_message` futuros): de **7/90 (7,8 %)** a **69/90 (76,7 %)** (históricos 35/48, futuros 34/42; `autonomous=36, auditor_approval=11, human_escalation=22`).
+  - **94 eventos totales `by=guest`** (48 históricos + 46 `by=guest` futuros de `ARCH_VALIDATION.md`, que incluyen 4 eventos no-mensaje `phone_call`/`arrival`/`checkout`/`review`): de **7/94 (7,4 %)** a **69/94 (73,4 %)**.
+
+### Campos nuevos requeridos en contratos v2.1 (`packages/contracts/src/knowledge.ts`, sin editar desde este track)
+1. **`Routing`**: `defaultQueueRef: z.string().min(1).optional()`, **`defaultTimezone: z.string().min(1).optional()`**, **`cityTimezones: z.record(z.string().min(1), z.string().min(1)).optional()`**, **`propertyTimezones: z.record(z.string().min(1), z.string().min(1)).optional()`**, y relajar `RoutingRule.when.city` de `z.enum(['Berlin', 'Vienna'])` a `z.string().min(1).optional()`.
+2. **`CompensationPolicy` / `CompensationRule`**: `tiers[].maxPercentOfAccommodation: z.number().min(0).max(100).optional()`, `rules[].priority: z.number().int().optional()`, `rules[].manualOnly: z.boolean().optional()`, y `rules[].when: CompensationRuleCondition.optional()` (`caseTypes`, `subcategories`, `overnightAffected`, `minDurationHours`, `maxDurationHours`, `channels`, `months`, `flags`).
+3. **`FirstReplyTemplates`**: `emergencyNumbersByCountry: z.record(/^(?:[A-Z]{2}|DEFAULT)$/, EmergencyNumbers).optional()` (`general`, `fire?`, `medical?`, `police?`, `gas?`) y placeholder verificado `{emergencyNumber}`.
+4. **`Playbook`**: metadatos declarativos `serviceKind`, `dispatchPolicy`, `checkRelocation`, `compensationEnabled`.
+
+---
+
 ## 2.0.0 — 2026-11-28 (WP-O2/O3 v2: PRD §27, contratos v2, SLA 60 s / 5 min, 7 agentes y replay texto libre)
 
 ### Conocimiento (`knowledge/`)

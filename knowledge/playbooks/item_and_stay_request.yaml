@@ -1,25 +1,29 @@
-# Playbook: item_and_stay_request (v2, PRD §27, AGENT_DESIGN I15)
-# Covers S14 (Italian family: travel cot, high chair, parking info, 01:00 late self check-in) and HWW-5.
+# Playbook: item_and_stay_request (v2.1 — generic reusable procedure, no tenant-specific facts)
+# Aligned with @arbio/contracts Playbook + AGENT_RUN_LIMITS.
 
 id: item_and_stay_request
-version: 1
+version: 2
 title: Guest item request (baby cot, high chair, extras) and late-arrival coordination
 caseTypes: [item_and_stay_request]
 sourceRefs: [S14, HWW-5]
 handlingClass: B_handled_fix_pending
 handledConditions: [requests_dispatched, followup_scheduled, guest_informed]
+serviceKind: cleaning_partner
+dispatchPolicy: auto
+checkRelocation: false
+compensationEnabled: true
 safety:
-  - "Answer in guest.preferredLanguage (e.g. Italian in S14 — Concierge translates; NEVER route to Nadia Rossi FinOps)."
-  - "Check real unit and building inventory via get_unit_status before promising any item; never assume a building has a storage room."
-  - "Before borrowing a shared item from another unit (e.g. Top 7 baby cot for Top 3), check that donor unit's bookings via check_availability."
-  - "Never claim an item (travel cot, high chair) will be in the flat before the cleaning partner records service.accepted."
-  - "If an item or amenity is not documented (e.g. Hofgarten high chair, Hofgarten parking HOF-NO-PARKING), state so honestly and log a weekday PM check instead of inventing availability."
-  - "Verify smart-lock battery via get_device_status before confirming trouble-free late-night self check-in."
+  - "Always answer in guest.preferredLanguage (Concierge translates when needed; NEVER route guest communication to finance/back-office staff in routing.yaml doNotContact)."
+  - "Check actual unit and building inventory via get_unit_status before promising any item; never assume a building has a storage room or spare stock."
+  - "Before borrowing a shared item stored in another unit, check that donor unit's bookings via check_availability so we do not create a conflict."
+  - "Never claim a requested item (travel cot, high chair, extra linen) will be in the apartment before the cleaning partner records service.accepted."
+  - "If an item or amenity (such as a high chair or parking) is not documented in unit/property records, state so honestly and log a weekday Property Management check instead of inventing availability."
+  - "Verify smart-lock status and battery via get_device_status before confirming trouble-free late-night self check-in."
 steps:
   - id: s1_check_unit_inventory_and_lock
     agent: operations
     tool: get_unit_status
-    instruction: "Inspect unit equipment, building inventory (e.g. Top 3 has no cot; Top 7 storage holds baby cot ame-3f4a62c3a35c), and parking facts (HOF-NO-PARKING = null). Confirm smart-lock self check-in works at requested late arrival hour (e.g. 01:00)."
+    instruction: "Inspect unit equipment, shared building inventory (checking whether a requested item is available in storage or another unit), documented parking availability, and smart-lock self check-in readiness for the guest's stated arrival time."
     waitFor: case.triaged
     parallelGroup: null
     kind: deterministic
@@ -28,7 +32,7 @@ steps:
   - id: s2_first_reply_in_guest_language
     agent: concierge
     tool: publish_customer_update
-    instruction: "Within 45 s (purpose=first_reply) in guest.preferredLanguage (e.g. Italian): confirm self check-in works at 01:00 (with night phone fallback if needed), state honestly what is being requested from the cleaning partner (baby cot), what is unknown and being checked with PM on Monday (high chair), and that no parking is listed at Hofgarten."
+    instruction: "Within 45 s (purpose=first_reply) in guest.preferredLanguage: confirm whether self check-in works at the guest's arrival hour (noting night-phone fallback per routing.yaml if applicable), state honestly which items are being requested from the cleaning partner, which items are unconfirmed and queued for Property Management review, and honest parking status from verified records."
     waitFor: null
     parallelGroup: null
     kind: model
@@ -37,7 +41,7 @@ steps:
   - id: s3_check_donor_unit_schedule
     agent: stays
     tool: check_availability
-    instruction: "Verify donor unit schedule (e.g. Top 7 reservations Berger/Steiner) so borrowing the stored baby cot for Top 3 on the 02.12 turnover does not conflict with a family staying in Top 7."
+    instruction: "When fulfilling a request by transferring a shared item from another unit's storage, verify the donor unit's booking schedule across the guest's dates to ensure no conflict."
     waitFor: null
     parallelGroup: ops_and_stays
     kind: deterministic
@@ -46,7 +50,7 @@ steps:
   - id: s4_request_item_transfer_job
     agent: operations
     tool: request_service
-    instruction: "Create cleaning_partner job for Sauber & Co Wien (fb7bdca5867c9faacdfdf684) or CleanCrew Berlin (2aec7d45f8cb75e49400c780) to transfer and set up the item during the arrival-day turnover (HWW-5). Log a weekday internal task to PM Vienna (e309a2241b05cd22a6e76725) for any unconfirmed item (high chair). Never route to FinOps or contact owners."
+    instruction: "Create a cleaning_partner job using the city's cleaning partner in routing.yaml to transfer and set up confirmed available items during the arrival-day turnover. Log a weekday internal task to the city's Property Management team for any undocumented/unconfirmed item. Respect doNotContact (never route to FinOps or contact owners)."
     waitFor: null
     parallelGroup: ops_and_stays
     kind: deterministic
@@ -55,7 +59,7 @@ steps:
   - id: s5_schedule_turnover_followup
     agent: operations
     tool: set_followup_timer
-    instruction: "Schedule a persisted provider_check follow-up timer ahead of arrival-day turnover (or Monday morning for PM high-chair check) so the request is never forgotten."
+    instruction: "Schedule a persisted provider_check follow-up timer ahead of the arrival-day turnover (and next working day morning for any Property Management stock check) so the request is never missed."
     waitFor: null
     parallelGroup: ops_and_stays
     kind: deterministic
@@ -64,7 +68,7 @@ steps:
   - id: s6_verify_handling
     agent: verifier
     tool: verify_result
-    instruction: "Verify (target.type=handling): reply is in guest language, no unconfirmed cot/high-chair/parking was promised, Nadia Rossi (FinOps) and owners were NOT contacted, cleaning_partner job and follow-up timer exist."
+    instruction: "Verify (target.type=handling): reply is in guest.preferredLanguage, no unconfirmed item or undocumented parking was promised, routing.yaml doNotContact was respected, and both the service request and follow-up timer exist."
     waitFor: null
     parallelGroup: null
     kind: model
@@ -73,7 +77,7 @@ steps:
   - id: s7_publish_handled_update
     agent: concierge
     tool: publish_customer_update
-    instruction: "Send consolidated update (purpose=handled) in guest language confirming the transfer job has been requested and stating when we will confirm setup. Engine emits case.handled (Class B)."
+    instruction: "Send a consolidated update (purpose=handled) in guest.preferredLanguage confirming the transfer/setup job has been requested and stating when we will confirm completion. Engine emits case.handled (Class B)."
     waitFor: verification.passed
     parallelGroup: null
     kind: model
@@ -82,7 +86,7 @@ steps:
   - id: s8_resolve_after_item_placed
     agent: concierge
     tool: resolve_case
-    instruction: "Close once cleaning partner confirms item placed (service.completed) and guest is informed."
+    instruction: "Close once the cleaning partner confirms the item is placed (service.completed) and the guest is informed."
     waitFor: service.completed
     parallelGroup: null
     kind: external

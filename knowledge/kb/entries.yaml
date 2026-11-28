@@ -177,6 +177,7 @@ entries:
     appliesTo: [unt-01c572fed84c, equipment, laundry]
     reliability: stale
     conflictsWith: [KAN-41-WASHER]
+    validUntil: "2026-11-20T00:00:00+01:00"
     note: "Superseded by KAN-41-WASHER; flag for correction."
 
   - id: KAN-41-CLEANING-RULE

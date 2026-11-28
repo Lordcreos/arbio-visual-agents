@@ -32,15 +32,100 @@ const KbCatalogFile = z.object({
   entries: z.array(KbEntry).min(1),
 });
 
+const EmergencyCountryEntry = z.object({
+  general: z.string().min(1),
+  fire: z.string().min(1).optional(),
+  medical: z.string().min(1).optional(),
+  police: z.string().min(1).optional(),
+  gas: z.string().min(1).optional(),
+});
+
+const RoutingV21Extensions = z.object({
+  defaultQueueRef: z.string().min(1),
+  defaultTimezone: z.string().min(1),
+  cityTimezones: z.record(z.string().min(1), z.string().min(1)),
+  propertyTimezones: z.record(z.string().min(1), z.string().min(1)).optional(),
+});
+
+const CompensationPolicyV21Extensions = z.object({
+  tiers: z
+    .array(
+      z.object({
+        level: z.string().min(1),
+        maxPercentOfAccommodation: z.number().gt(0).lte(100),
+      }),
+    )
+    .min(1),
+  rules: z
+    .array(
+      z.object({
+        id: z.string().min(1),
+        priority: z.number().int(),
+        manualOnly: z.boolean(),
+        when: z.record(z.string(), z.unknown()),
+      }),
+    )
+    .min(1),
+});
+
+const FirstReplyTemplatesV21Extensions = z.object({
+  emergencyNumbersByCountry: z.record(z.string().min(1), EmergencyCountryEntry),
+});
+
 export const REQUIRED_TEMPLATE_LANGUAGES = ['en', 'de', 'es', 'it'] as const;
-const ALLOWED_TEMPLATE_PLACEHOLDERS = new Set(['guestFirstName', 'caseReference', 'nextUpdateBy']);
+export const REQUIRED_EMERGENCY_COUNTRIES = ['DEFAULT', 'DE', 'AT', 'ES', 'IT'] as const;
+const ALLOWED_TEMPLATE_PLACEHOLDERS = new Set([
+  'guestFirstName',
+  'caseReference',
+  'nextUpdateBy',
+  'emergencyNumber',
+]);
 const GENERIC_HANDOFF_PLAYBOOK_ID = 'human_handoff_generic';
+const HARDCODED_EMERGENCY_NUMBER_PATTERN = /\b(112|122|144|911|999)\b/;
 const FORBIDDEN_TEMPLATE_PATTERNS = [
   /\btechnician\s+(is\s+on\s+the\s+way|will\s+arrive|confirmed)\b/i,
   /\brefund\s+(has\s+been\s+)?paid\b/i,
   /\bmoney\s+is\s+in\s+your\s+account\b/i,
   /\bpassed\s+this\s+on\s+to\s+my\s+colleagues\b/i,
 ] as const;
+
+/**
+ * I6 guard (ARCH_VALIDATION.md): playbooks and agent role docs must remain reusable across
+ * organizations/properties and MUST NOT hardcode Arbio-specific incident names, staff, vendors,
+ * properties, external IDs, or worked EUR incident figures.
+ */
+export const FORBIDDEN_TENANT_INCIDENT_PATTERNS: readonly { label: string; regex: RegExp }[] = [
+  { label: 'external HV name', regex: /\bHV\s+(Brandl|Sommer|Pichler)\b/i },
+  {
+    label: 'Arbio staff/owner/guest name',
+    regex:
+      /\b(Sophie\s+Wendt|Katharina\s+Gruber|Marek\s+Nowak|Felix\s+Brandt|Jonas\s+Albrecht|Stefan\s+Huber|Priya\s+Menon|Nadia\s+Rossi|Frau\s+Weiß|Herr\s+Lechner|Robert\s+Kline|Olena\s+Shevchenko|Dario\s+Lukić)\b/i,
+  },
+  {
+    label: 'Arbio vendor name',
+    regex: /\b(Kowalczyk|ElektroBlitz|CleanCrew|Sauber\s*&\s*Co|Installateur\s+Wagner|Schädlingsfrei)\b/i,
+  },
+  {
+    label: 'Arbio property/unit/local landmark',
+    regex: /\b(Lindenhof|Kanalblick|Hofgarten|Stadtbahn|Waschsalon\s+Kanal|Kanalgasse|Hauptbahnhof|Trafik|KeyPoint|Neukölln|12047)\b/i,
+  },
+  {
+    label: 'Arbio hardware/SSID',
+    regex: /\b(FRITZ!Box|Vodafone\s+Station|KB12-5G|Kanalblick-12|Vaillant|Ei\s+Electronics|vendor_b)\b/i,
+  },
+  {
+    label: 'Arbio dataset resource/KB ID',
+    regex: /\b(rsv-|unt-|bld-|prp-|sml-|ame-|kne-|LIN-|KAN-|HOF-|STB-)[a-zA-Z0-9_-]+/,
+  },
+  {
+    label: 'Arbio incident job/email/people ID',
+    regex: /\b(31143390|31360996|31370298|31295767|31961140|9acba215|809c7b4d|521d6787|0c68605f|fea2743b|ee1603d1d91df0af67ac0065|0f4b0b0bd3d1d4ea1f71edbf|17f8847be6bf83c9f64c669a)\b/i,
+  },
+  {
+    label: 'worked Arbio incident EUR figure',
+    regex: /\b(448\s*EUR|44\.80|112\.00|121\.00|193\.60|484\s*EUR|47\.50|4,380|180\s*EUR|148\s*EUR|118\s*EUR)\b/i,
+  },
+];
 
 export interface ValidationIssue {
   file: string;
@@ -119,6 +204,27 @@ function collectDuplicateIds(ids: readonly string[]): string[] {
 function isAutonomousHandlingClass(value: HandlingClass | undefined): boolean {
   if (!value) return false;
   return (AUTONOMOUS_HANDLING_CLASSES as readonly HandlingClass[]).includes(value);
+}
+
+function isValidIanaTimezone(tz: string): boolean {
+  try {
+    Intl.DateTimeFormat(undefined, { timeZone: tz });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function checkNoTenantHardcodes(filePath: string, content: string, issues: ValidationIssue[]): void {
+  for (const rule of FORBIDDEN_TENANT_INCIDENT_PATTERNS) {
+    const match = content.match(rule.regex);
+    if (match) {
+      issues.push({
+        file: filePath,
+        message: `I6 tenant-specific hardcode (${rule.label}) found: "${match[0]}" — move building/incident facts to knowledge/kb/`,
+      });
+    }
+  }
 }
 
 /**
@@ -267,7 +373,7 @@ export function validateKnowledge(options: ValidateKnowledgeOptions = {}): Valid
     }
   }
 
-  // 4. Parse routing.yaml
+  // 4. Parse routing.yaml (+ v2.1 data-driven defaults & timezones)
   const routingPath = path.join(knowledgeDir, 'routing.yaml');
   const routingRaw = readYamlFile(routingPath, issues);
   let routing: Routing | null = null;
@@ -283,10 +389,64 @@ export function validateKnowledge(options: ValidateKnowledgeOptions = {}): Valid
       for (const dup of collectDuplicateIds(routing.rules.map((r) => r.id))) {
         issues.push({ file: routingPath, message: `Duplicate routing rule id: "${dup}"` });
       }
+
+      const v21 = RoutingV21Extensions.safeParse(routingRaw);
+      if (!v21.success) {
+        for (const msg of formatZodIssues(v21.error)) {
+          issues.push({ file: routingPath, message: `v2.1 routing extension: ${msg}` });
+        }
+      } else {
+        if (!isValidIanaTimezone(v21.data.defaultTimezone)) {
+          issues.push({
+            file: routingPath,
+            message: `Invalid defaultTimezone "${v21.data.defaultTimezone}"`,
+          });
+        }
+        for (const [city, tz] of Object.entries(v21.data.cityTimezones)) {
+          if (!isValidIanaTimezone(tz)) {
+            issues.push({
+              file: routingPath,
+              message: `Invalid IANA timezone "${tz}" for city "${city}"`,
+            });
+          }
+        }
+        for (const [prop, tz] of Object.entries(v21.data.propertyTimezones ?? {})) {
+          if (!isValidIanaTimezone(tz)) {
+            issues.push({
+              file: routingPath,
+              message: `Invalid IANA timezone "${tz}" for property "${prop}"`,
+            });
+          }
+        }
+        for (const rule of routing.rules) {
+          if (rule.when.city && !v21.data.cityTimezones[rule.when.city]) {
+            issues.push({
+              file: routingPath,
+              message: `Routing rule "${rule.id}" references city "${rule.when.city}" missing from cityTimezones`,
+            });
+          }
+        }
+      }
+
+      const hasOrgFallback = routing.rules.some(
+        (r) =>
+          !r.when.caseTypes &&
+          !r.when.categories &&
+          !r.when.city &&
+          !r.when.localTime &&
+          !r.when.language &&
+          !r.when.sources,
+      );
+      if (!hasOrgFallback) {
+        issues.push({
+          file: routingPath,
+          message: 'routing.yaml must include a generic city-agnostic fallback rule (when: {})',
+        });
+      }
     }
   }
 
-  // 5. Parse compensation_policy.yaml
+  // 5. Parse compensation_policy.yaml (+ v2.1 maxPercentOfAccommodation & declarative selectors)
   const policyPath = path.join(knowledgeDir, 'compensation_policy.yaml');
   const policyRaw = readYamlFile(policyPath, issues);
   let policy: CompensationPolicy | null = null;
@@ -302,10 +462,25 @@ export function validateKnowledge(options: ValidateKnowledgeOptions = {}): Valid
       for (const dup of collectDuplicateIds(policy.rules.map((r) => r.id))) {
         issues.push({ file: policyPath, message: `Duplicate compensation rule id: "${dup}"` });
       }
+
+      const v21 = CompensationPolicyV21Extensions.safeParse(policyRaw);
+      if (!v21.success) {
+        for (const msg of formatZodIssues(v21.error)) {
+          issues.push({ file: policyPath, message: `v2.1 compensation_policy extension: ${msg}` });
+        }
+      } else {
+        const hasManualFallback = v21.data.rules.some((r) => r.manualOnly);
+        if (!hasManualFallback) {
+          issues.push({
+            file: policyPath,
+            message: 'compensation_policy.yaml must include at least one manualOnly: true fallback rule',
+          });
+        }
+      }
     }
   }
 
-  // 6. Parse first_reply_templates.yaml (v2, AC31)
+  // 6. Parse first_reply_templates.yaml (v2 AC31 + v2.1 emergencyNumbersByCountry)
   const templatesPath = path.join(knowledgeDir, 'first_reply_templates.yaml');
   const templatesRaw = readYamlFile(templatesPath, issues);
   let firstReplyTemplates: FirstReplyTemplates | null = null;
@@ -322,22 +497,46 @@ export function validateKnowledge(options: ValidateKnowledgeOptions = {}): Valid
         issues.push({ file: templatesPath, message: `Duplicate template id: "${dup}"` });
       }
 
-      // Completeness check: every kind in every required guest language (en, de, es, it)
-      for (const lang of REQUIRED_TEMPLATE_LANGUAGES) {
-        for (const kind of FIRST_REPLY_TEMPLATE_KINDS) {
-          const hasGeneric = firstReplyTemplates.templates.some(
-            (t) => t.language === lang && t.kind === kind && t.caseType === null,
-          );
-          if (!hasGeneric) {
+      const v21 = FirstReplyTemplatesV21Extensions.safeParse(templatesRaw);
+      if (!v21.success) {
+        for (const msg of formatZodIssues(v21.error)) {
+          issues.push({ file: templatesPath, message: `v2.1 first_reply_templates extension: ${msg}` });
+        }
+      } else {
+        for (const country of REQUIRED_EMERGENCY_COUNTRIES) {
+          if (!v21.data.emergencyNumbersByCountry[country]) {
             issues.push({
               file: templatesPath,
-              message: `Missing generic template for kind "${kind}" in required language "${lang}"`,
+              message: `Missing emergencyNumbersByCountry entry for required key "${country}"`,
             });
           }
         }
       }
 
-      // Placeholder hygiene and forbidden-claim guard
+      // Completeness check: every kind in every required guest language (en, de, es, it)
+      for (const lang of REQUIRED_TEMPLATE_LANGUAGES) {
+        for (const kind of FIRST_REPLY_TEMPLATE_KINDS) {
+          const generic = firstReplyTemplates.templates.find(
+            (t) => t.language === lang && t.kind === kind && t.caseType === null,
+          );
+          if (!generic) {
+            issues.push({
+              file: templatesPath,
+              message: `Missing generic template for kind "${kind}" in required language "${lang}"`,
+            });
+          } else if (
+            (kind === 'human_escalation' || kind === 'failsafe') &&
+            !generic.body.includes('{emergencyNumber}')
+          ) {
+            issues.push({
+              file: templatesPath,
+              message: `Template "${generic.id}" must reference {emergencyNumber} from emergencyNumbersByCountry`,
+            });
+          }
+        }
+      }
+
+      // Placeholder hygiene, no hardcoded country emergency numbers, and forbidden-claim guard
       for (const tpl of firstReplyTemplates.templates) {
         const placeholders = tpl.body.match(/\{([a-zA-Z0-9_]+)\}/g) ?? [];
         for (const rawPlaceholder of placeholders) {
@@ -348,6 +547,12 @@ export function validateKnowledge(options: ValidateKnowledgeOptions = {}): Valid
               message: `Template "${tpl.id}" uses disallowed placeholder ${rawPlaceholder}`,
             });
           }
+        }
+        if (HARDCODED_EMERGENCY_NUMBER_PATTERN.test(tpl.body)) {
+          issues.push({
+            file: templatesPath,
+            message: `Template "${tpl.id}" hardcodes a country emergency number in prose; use {emergencyNumber} instead`,
+          });
         }
         for (const pattern of FORBIDDEN_TEMPLATE_PATTERNS) {
           if (pattern.test(tpl.body)) {
@@ -361,13 +566,16 @@ export function validateKnowledge(options: ValidateKnowledgeOptions = {}): Valid
     }
   }
 
-  // 7. Parse playbooks/*.yaml (permissions + v2 budgets & critical path)
+  // 7. Parse playbooks/*.yaml (permissions + v2 budgets & critical path + I6 generic guard)
   const playbookFiles = listYamlFiles(playbooksDir);
   if (playbookFiles.length === 0) {
     issues.push({ file: playbooksDir, message: 'No playbook YAML files found' });
   }
   const playbooks = new Map<string, { file: string; data: Playbook }>();
   for (const pbFile of playbookFiles) {
+    const rawContent = fs.existsSync(pbFile) ? fs.readFileSync(pbFile, 'utf8') : '';
+    checkNoTenantHardcodes(pbFile, rawContent, issues);
+
     const raw = readYamlFile(pbFile, issues);
     if (raw === null) continue;
     const parsed = Playbook.safeParse(raw);
@@ -459,7 +667,7 @@ export function validateKnowledge(options: ValidateKnowledgeOptions = {}): Valid
     }
   }
 
-  // 8. Check agent role instruction files match AGENT_IDS registry
+  // 8. Check agent role instruction files match AGENT_IDS registry (+ I6 generic guard)
   for (const agentId of AGENT_IDS) {
     const docPath = path.join(agentsDir, `${agentId}.md`);
     if (!fs.existsSync(docPath)) {
@@ -469,6 +677,8 @@ export function validateKnowledge(options: ValidateKnowledgeOptions = {}): Valid
       });
     } else {
       summary.agentDocs += 1;
+      const docContent = fs.readFileSync(docPath, 'utf8');
+      checkNoTenantHardcodes(docPath, docContent, issues);
     }
   }
 
@@ -779,11 +989,13 @@ if (isMainModule()) {
   );
   console.log(`  cases:         ${s.cases} case types`);
   console.log(`  triage:        ${s.triageRules} rules`);
-  console.log(`  routing:       ${s.routingRules} rules`);
-  console.log(`  playbooks:     ${s.playbooks} files (${s.playbookStepsChecked} steps tool-checked & budget-checked)`);
-  console.log(`  templates:     ${s.firstReplyTemplates} first-reply templates`);
-  console.log(`  agents:        ${s.agentDocs} role instruction files`);
-  console.log(`  policy:        ${s.compensationRules} compensation rules`);
+  console.log(`  routing:       ${s.routingRules} rules (v2.1 defaultQueueRef + timezones)`);
+  console.log(
+    `  playbooks:     ${s.playbooks} files (${s.playbookStepsChecked} steps tool/budget/I6-checked)`,
+  );
+  console.log(`  templates:     ${s.firstReplyTemplates} first-reply templates (country emergency data)`);
+  console.log(`  agents:        ${s.agentDocs} role instruction files (I6-checked)`);
+  console.log(`  policy:        ${s.compensationRules} compensation rules (v2.1 % caps + declarative selectors)`);
   console.log(`  kb:            ${s.kbEntries} entries`);
   console.log(`  scenarios:     ${s.evalScenarios} eval scenarios`);
   void PLAYBOOKS_DIR;

@@ -9,7 +9,22 @@
 #   - Unavailable this weekend: Jonas Albrecht (8f743b3dd2a2a18bd68c8663), Stefan Huber (01f71cca89fc6c9d72a79c46), Priya Menon (326e4d325e96b1ed479694dd, GE Mon-Fri), Nadia Rossi (b70a98b6b1274b9dba32e5ec, FinOps Mon-Fri), Aylin Demir (919ae209cf23eb045146fd17).
 #   - Never phone/email real people; Operations creates internal service requests / human tasks.
 
-version: 2
+version: 3
+# v2.1 data-driven routing defaults (eliminates hardcoded staff IDs and timezones in backend TS):
+# - defaultQueueRef: organization default escalation/fallback queue (Guest Communication)
+# - defaultTimezone / cityTimezones / propertyTimezones: IANA timezones as data (not hardcoded to Berlin/Vienna)
+# Note: RoutingRule.when.city is currently z.enum(['Berlin', 'Vienna']) in contracts v2;
+# contracts v2.1 relaxes it to z.string().min(1).optional() so any new city works purely from data.
+defaultQueueRef: "6213096e4461829f8814e3d4"
+defaultTimezone: "Europe/Berlin"
+cityTimezones:
+  Berlin: "Europe/Berlin"
+  Vienna: "Europe/Vienna"
+propertyTimezones:
+  prp-0efd576848a5: "Europe/Berlin"
+  prp-2907a8a99479: "Europe/Berlin"
+  prp-2a58d584daf5: "Europe/Vienna"
+  prp-6ba760f356ae: "Europe/Vienna"
 rules:
   # ==================== INFO REQUEST & NON-GUEST SIGNALS (v2, PRD §27) ====================
   - id: info_request_guest_comm
@@ -714,3 +729,13 @@ rules:
       - "80204b2637f39f058f9823c3" # Lena Hartmann (07-15)
       - "ce9f5895823b3860b75d7bc8" # Tomás Ribeiro (15-23)
     note: "Night phone 23:00-07:00 Fri-Sun: Marek Nowak (en/pl/de). Written messages wait until 07:00; urgent issues route to night phone."
+
+  # ==================== GENERIC CITY-AGNOSTIC ORG FALLBACK (v2.1) ====================
+  - id: default_org_fallback_queue
+    when: {}
+    targets:
+      - ref: 6213096e4461829f8814e3d4
+        role: owner_of_case
+        channel: internal_queue
+    doNotContact: []
+    note: "Generic organization fallback queue (matches defaultQueueRef) when no city, caseType, source, or language rule applies; ensures any new city or property resolves cleanly from data."

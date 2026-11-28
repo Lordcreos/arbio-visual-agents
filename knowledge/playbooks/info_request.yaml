@@ -1,25 +1,29 @@
-# Playbook: info_request (v2, PRD §27, AGENT_DESIGN I01)
-# Covers FAQ, check-in timing, airport directions, luggage storage, late self check-in, visitors/house rules,
+# Playbook: info_request (v2.1 — generic reusable procedure, no tenant-specific facts)
+# Covers FAQ, check-in timing, transit directions, luggage storage, late self check-in, house rules,
 # and amenity checks. Closable in ~1 minute (Class A_closed) when backed by trusted facts.
 
 id: info_request
-version: 1
+version: 2
 title: General guest information and FAQ backed by trusted unit and KB facts
 caseTypes: [info_request]
 sourceRefs: [S02, S05, S08, S10, S11, S14, PRD-27]
 handlingClass: A_closed
 handledConditions: [guest_informed, evidence_recorded]
+serviceKind: null
+dispatchPolicy: none
+checkRelocation: false
+compensationEnabled: false
 safety:
-  - "Check fact precedence (equipment state > unit profile > KB by date) before answering — never repeat auto-reply traps (e.g. KAN-41-WASHER out of order, HOF-12-RULES no visitors after 22:00, KAN-12-WIFI-OLD stale router, LIN-PLANNED-WORKS-20261128 active outage)."
+  - "Apply strict fact precedence (live equipment state > unit profile > KB by date and validFrom/validUntil) before answering — never repeat stale facilities blurbs, superseded router/Wi-Fi notes, or normal FAQs during an active planned outage."
   - "Only state facts with reliability=trusted as certain (AC35). For unverified entries say 'according to our notes'."
-  - "If a fact is conflicting (e.g. C-01 backup key-box code) or absent (e.g. Hofgarten parking or high chair), state honestly we are checking it and escalate/open a human task instead of guessing."
-  - "Never disclose raw access or key-box codes unless guest reservation is verified and code is confirmed current today."
-  - "If the question uncovers a real defect, outage, or policy exception (e.g. washing machine out of order or double-booked flat), re-triage or open the specialist branch rather than closing."
+  - "If a fact is conflicting (reliability=conflicting) or absent from verified records, state honestly that we are checking and open a human task instead of guessing."
+  - "Never disclose raw access or key-box codes unless the guest's reservation is verified and the code is confirmed current today."
+  - "If the question uncovers a real defect, outage, or policy exception (e.g. an out_of_order appliance or double-booked unit), re-triage or open the specialist branch rather than closing."
 steps:
   - id: s1_load_unit_facts
     agent: concierge
     tool: get_unit_status
-    instruction: "Read verified equipment states, open jobs, inventory, and resolved facts for the guest's unit (precedence: equipment state > unit profile > KB by date). Catch traps like out-of-order washing machines or active maintenance."
+    instruction: "Read verified equipment states, open jobs, inventory, and resolved unit facts (precedence: equipment state > unit profile > KB by date). Catch traps such as out-of-order appliances or active maintenance."
     waitFor: case.triaged
     parallelGroup: read_context
     kind: deterministic
@@ -28,7 +32,7 @@ steps:
   - id: s2_search_kb_rules
     agent: concierge
     tool: search_knowledge
-    instruction: "Retrieve relevant KB entries (check-in times, luggage options kne-c8bca49063ac / kne-ad1a1d43d3f8, house rules HOF-12-RULES, airport transit, parking HOF-NO-PARKING / KAN-GARAGE) and inspect reliability and conflictsWith."
+    instruction: "Retrieve relevant active KB entries (check-in/out windows, luggage options, house rules, occupancy/visitor limits, transit, parking) and inspect reliability, validFrom/validUntil, supersedes, and conflictsWith."
     waitFor: case.triaged
     parallelGroup: read_context
     kind: deterministic
@@ -37,7 +41,7 @@ steps:
   - id: s3_answer_guest
     agent: concierge
     tool: publish_customer_update
-    instruction: "Reply within 45 s (purpose=first_reply) in guest.preferredLanguage using ONLY trusted facts (cite factRefs + knowledgeRefs). Keep it concise and actionable; if an item/service is unknown or conflicting, state so honestly and note that a colleague will check."
+    instruction: "Reply within 45 s (purpose=first_reply) in guest.preferredLanguage using ONLY trusted facts (cite factRefs + knowledgeRefs). Keep it concise and actionable; if a detail is unknown or conflicting, state so honestly and note that a colleague will verify."
     waitFor: null
     parallelGroup: null
     kind: model
@@ -46,7 +50,7 @@ steps:
   - id: s4_verify_fact_honesty
     agent: verifier
     tool: verify_result
-    instruction: "Verify (target.type=handling): no stale or conflicting KB entry was stated as fact (AC35), no raw unverified code was disclosed, house rules were respected (e.g. HOF-12-RULES max 4 / no visitors after 22:00), and guest's actual question was answered."
+    instruction: "Verify (target.type=handling): no stale or conflicting KB entry was stated as fact (AC35), no raw unverified code was disclosed, property house rules were respected, and the guest's actual question was answered."
     waitFor: null
     parallelGroup: null
     kind: model

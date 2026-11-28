@@ -10,7 +10,11 @@ import {
 } from '@arbio/contracts';
 import { REPO_ROOT } from './paths.js';
 import { loadTriageRules } from './run-triage.js';
-import { loadDatasetGuestMessages, replayFreeTextRulesOnly } from './replay-freetext.js';
+import {
+  loadDatasetAllGuestEvents,
+  loadDatasetGuestMessages,
+  replayFreeTextRulesOnly,
+} from './replay-freetext.js';
 
 interface SyntheticFreeTextCase {
   label: string;
@@ -247,7 +251,7 @@ describe('offline free-text and non-guest signal triage replay (v2)', () => {
     });
   });
 
-  it('replays all 90 real dataset guest messages when local data/arbio is readable', () => {
+  it('replays all 90 real dataset guest messages and all 94 by=guest events when local data/arbio is readable', () => {
     const dataDir = path.join(REPO_ROOT, 'data', 'arbio', 'data');
     const convPath = path.join(dataDir, 'conversations.json');
     let readable = false;
@@ -259,12 +263,18 @@ describe('offline free-text and non-guest signal triage replay (v2)', () => {
     }
     if (!readable) return;
 
-    const samples = loadDatasetGuestMessages(dataDir);
-    expect(samples).toHaveLength(90);
-
-    const summary = replayFreeTextRulesOnly(rules, samples);
+    const msgSamples = loadDatasetGuestMessages(dataDir);
+    expect(msgSamples).toHaveLength(90);
+    const msgSummary = replayFreeTextRulesOnly(rules, msgSamples);
     // Baseline in AGENT_DESIGN.md was 7/90 (7.8%); v2 rules decide >= 65/90 (>72%)
-    expect(summary.decided).toBeGreaterThanOrEqual(65);
-    expect(summary.rate).toBeGreaterThanOrEqual(0.72);
+    expect(msgSummary.decided).toBeGreaterThanOrEqual(65);
+    expect(msgSummary.rate).toBeGreaterThanOrEqual(0.72);
+
+    const allGuestSamples = loadDatasetAllGuestEvents(dataDir);
+    expect(allGuestSamples).toHaveLength(94);
+    const allSummary = replayFreeTextRulesOnly(rules, allGuestSamples);
+    // Baseline in ARCH_VALIDATION.md was 7/94 (7.4%); v2 rules decide >= 69/94 (>73%)
+    expect(allSummary.decided).toBeGreaterThanOrEqual(69);
+    expect(allSummary.rate).toBeGreaterThanOrEqual(0.73);
   });
 });

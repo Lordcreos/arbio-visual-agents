@@ -1,26 +1,30 @@
-# Playbook: access_lock_failure (v2, aligned with @arbio/contracts Playbook + AGENT_RUN_LIMITS)
-# Covers S02 (proactive critical battery on late check-in) and HWW-6 (guest cannot enter flat).
+# Playbook: access_lock_failure (v2.1 — generic reusable procedure, no tenant-specific facts)
+# Aligned with @arbio/contracts Playbook + AGENT_RUN_LIMITS.
 
 id: access_lock_failure
-version: 2
-title: Smart lock low battery prevention and late self check-in failure
+version: 3
+title: Smart lock low-battery prevention and self check-in access failure
 caseTypes: [access_lock_failure]
 sourceRefs: [S02, HWW-6]
 handlingClass: B_handled_fix_pending
 handledConditions: [requests_dispatched, followup_scheduled, guest_informed]
+serviceKind: maintenance
+dispatchPolicy: auto
+checkRelocation: false
+compensationEnabled: false
 safety:
-  - "Applies when vendor_b lock batteryLevel < 15 with arrival within 24h (proactive) OR guest reports door/keypad not opening."
-  - "If child is locked inside or there is a medical need: instruct guest to call emergency services (112 DE/EU, 144 ambulance AT) FIRST (T1)."
-  - "No remote unlock tool exists in MVP (PRD §23); never claim the door was opened remotely."
-  - "Never claim lock batteries were changed before lock telemetry reports batteryLevel > 50 or PM on call records evidence."
-  - "Never disclose a backup key-box code unless physically verified current today by a team member (conflict C-01: two conflicting 4-digit codes)."
-  - "Guest questions (only when guest reports failure, max 3, skip answered): which door (gate/house/flat), keypad indicator (e.g. blinks red), anyone locked in or in danger."
-  - "When guest phone battery is low (e.g. 8%): keep replies ultra-short with one clear next step."
+  - "Applies proactively when smart-lock telemetry reports low/critical battery ahead of an upcoming arrival OR when a guest reports a door/keypad not opening."
+  - "If a child is locked inside or there is a medical/safety emergency: instruct the guest to call local emergency services (from first_reply_templates.yaml emergencyNumbersByCountry) FIRST (T1)."
+  - "No remote unlock tool exists unless explicitly enabled in tool permissions; never claim a door was unlocked remotely."
+  - "Never claim lock batteries were replaced before device telemetry confirms healthy charge (>50%) or field ops records service.completed."
+  - "Never disclose a backup key-box code unless the guest is verified AND a team member physically verified the current code (never guess when KB/unit records conflict)."
+  - "Guest questions (only when guest reports failure, max 3, skip already answered): which door (gate/building/unit), keypad indicator (e.g. blinking red or no light), and whether anyone is locked in or in danger."
+  - "When the guest reports low phone battery: keep replies ultra-short with one clear next step."
 steps:
   - id: s1_read_device_and_context
     agent: operations
     tool: get_device_status
-    instruction: "Inspect reservation ETA (23:30, after 23:00 Guest Comm shift), smart-lock battery and door events (sml-a8eb8ee4c426 batteryLevel 9% at 10:00 / 5% at 18:30), and code validity window (never return raw code). Proactive preventive case starts at 10:00 without alarming the guest yet."
+    instruction: "Inspect reservation ETA against local shift hours (using the property timezone in routing.yaml), smart-lock battery level, recent door/keypad events, and access-code validity window (never return raw access codes). Proactive preventive cases run internally without alarming the guest unless arrival is at risk."
     waitFor: case.triaged
     parallelGroup: ops_read
     kind: deterministic
@@ -29,7 +33,7 @@ steps:
   - id: s2_check_kb_conflicts
     agent: operations
     tool: search_knowledge
-    instruction: "Check LIN-11-LOCK and conflict C-01 (LIN-11-BACKUP-KEYBOX). Confirm lock uses 4x AA batteries inside the lock body and backup key box code is unverified."
+    instruction: "Retrieve active unit/building access KB entries (checking reliability, validFrom/validUntil, and conflictsWith) for lock battery type, door-code rotation schedules, and backup key-box rules. Flag any conflicting key-box code records as unverified."
     waitFor: case.triaged
     parallelGroup: ops_read
     kind: deterministic
@@ -38,7 +42,7 @@ steps:
   - id: s3_first_reply_if_guest_waiting
     agent: concierge
     tool: publish_customer_update
-    instruction: "When a guest is waiting (purpose=first_reply, <= 45 s; skipped for silent proactive 10:00 case): stay in contact until inside, give concise step-by-step check, share night phone after 23:00, share backup key-box code ONLY if verified today by Sophie (C-01 resolved), and keep messages ultra-short if phone battery is 8%. Never claim remote unlock."
+    instruction: "When a guest is waiting (purpose=first_reply, <= 45 s; skipped for silent proactive cases): stay in contact until inside, give concise step-by-step checks grounded in trusted KB, share the on-call night phone if inside night hours per routing.yaml, share a backup key-box code ONLY if verified current today, and keep messages ultra-short if phone battery is low. Never claim remote unlock."
     waitFor: null
     parallelGroup: null
     kind: model
@@ -47,7 +51,7 @@ steps:
   - id: s4_request_battery_change
     agent: operations
     tool: request_service
-    instruction: "Send service request (maintenance) to PM Berlin on call (ee1603d1d91df0af67ac0065, Sophie Wendt — car + spare keys) to replace 4x AA batteries inside the lock before 20:00 AND physically inspect the courtyard bike-room backup key box to confirm which code is current (resolving C-01)."
+    instruction: "Create a maintenance service request to the on-call Property Management / field ops target in routing.yaml to replace the smart-lock batteries ahead of arrival AND physically verify any conflicting backup key-box code on site. Respect doNotContact (never contact property owners directly)."
     waitFor: null
     parallelGroup: ops_dispatch
     kind: deterministic
@@ -56,7 +60,7 @@ steps:
   - id: s5_schedule_pre_arrival_timer
     agent: operations
     tool: set_followup_timer
-    instruction: "Schedule a persisted provider_check follow-up timer (18:00 check, hard escalation cutoff 22:00 before 23:30 arrival; or 5 min timer while guest is locked out at the door) owned by Operations / PM on call."
+    instruction: "Schedule a persisted provider_check follow-up timer well ahead of the guest's ETA (with a hard pre-arrival escalation cutoff; or a 5-minute check timer when a guest is locked out at the door) owned by Operations / on-call Property Management."
     waitFor: null
     parallelGroup: ops_dispatch
     kind: deterministic
@@ -65,7 +69,7 @@ steps:
   - id: s6_verify_handling
     agent: verifier
     tool: verify_result
-    instruction: "Verify (target.type=handling): battery swap + C-01 verification requested, no unverified key-box code disclosed, no remote unlock claimed, and pre-arrival follow-up timer exists. For final fix verification (target.type=service), require lock telemetry >50% OR Sophie operator_report."
+    instruction: "Verify (target.type=handling): battery/lock service request and any conflicting-code verification were dispatched, no unverified key-box code was disclosed, no remote unlock was claimed, and a pre-arrival follow-up timer exists. For final fix verification (target.type=service), require healthy lock telemetry (>50%) OR an operator_report."
     waitFor: null
     parallelGroup: null
     kind: model
@@ -74,7 +78,7 @@ steps:
   - id: s7_escalate_if_night_or_unverified
     agent: concierge
     tool: escalate_to_human
-    instruction: "If battery change is NOT verified by 22:00 OR guest is locked out after 23:00 (23:47 keypad unreachable, C-01 unresolved): escalate immediately to night phone queue (17f8847be6bf83c9f64c669a, Marek Nowak) and PM Berlin on call (Sophie) with full decision card."
+    instruction: "If preventive battery replacement is not verified before the pre-arrival cutoff OR a guest is locked out during night hours / with an unresolved backup-code conflict: escalate immediately to the night phone / on-call Property Management targets in routing.yaml with a structured decisionCard."
     waitFor: null
     parallelGroup: null
     kind: human
@@ -83,7 +87,7 @@ steps:
   - id: s8_after_entry_followup
     agent: operations
     tool: request_service
-    instruction: "If backup key was used, open housekeeping/field job 'verify backup key returned to key box' (HOW_WE_WORK §6). If guest reports cold flat / no hot water at 00:40 (front building S04 overlap), link to building_outage case."
+    instruction: "If a physical backup key was used, open a housekeeping/field job to verify the backup key is returned to the key box. If the guest reports a separate active issue after entry (e.g. cold apartment / no hot water), link it to the matching open building/unit case."
     waitFor: service.completed
     parallelGroup: null
     kind: external
@@ -92,7 +96,7 @@ steps:
   - id: s9_resolve_case
     agent: concierge
     tool: resolve_case
-    instruction: "Resolve only after guest confirms inside (or preventive battery fix verified and guest checked in without incident), backup key return job is tracked if used, and guest is informed."
+    instruction: "Resolve only after the guest confirms they are inside (or preventive battery fix is verified and check-in succeeded without incident), any backup-key return job is tracked, and the guest is informed."
     waitFor: verification.passed
     parallelGroup: null
     kind: external

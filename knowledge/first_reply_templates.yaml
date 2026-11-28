@@ -1,16 +1,63 @@
-# Arbio Visual Agents — Deterministic first-reply templates (PRD §27, AC31)
-# Schema: FirstReplyTemplates in @arbio/contracts (packages/contracts/src/knowledge.ts)
+# Deterministic first-reply templates (PRD §27, AC31 — v2.1 multi-tenant & country-aware)
+# Schema: FirstReplyTemplates in @arbio/contracts (v2 + v2.1 additive field: emergencyNumbersByCountry)
 # Triggered server-side at FIRST_REPLY_TEMPLATE_AT_MS (45 s) if Concierge has not yet published,
 # at FIRST_REPLY_DEADLINE_MS (60 s) as failsafe, or at HANDLING_DEADLINE_MS (300 s) as handling_missed.
 #
 # Invariants:
-#   - Allowed verified placeholders ONLY: {guestFirstName}, {caseReference}, {nextUpdateBy}.
+#   - Allowed verified placeholders ONLY: {guestFirstName}, {caseReference}, {nextUpdateBy}, {emergencyNumber}.
+#   - Emergency numbers come strictly from emergencyNumbersByCountry[property.countryCode] ?? emergencyNumbersByCountry.default.
 #   - Honest: says what we understood, what happens next, who handles it, and when they hear again.
 #   - NEVER promises a technician, visit time, access code, or compensation/refund amount.
-#   - Complete across all 5 FirstReplyTemplateKind values in EN, DE, ES, and IT (languages in dataset).
+#   - Complete across all 5 FirstReplyTemplateKind values in EN, DE, ES, and IT.
 
-version: 1
+version: 2
 fallbackLanguage: en
+emergencyNumbersByCountry:
+  DEFAULT:
+    general: "112"
+    fire: "112"
+    medical: "112"
+    police: "112"
+  DE:
+    general: "112"
+    fire: "112"
+    medical: "112"
+    police: "110"
+  AT:
+    general: "112"
+    fire: "122"
+    medical: "144"
+    police: "133"
+  ES:
+    general: "112"
+    fire: "080"
+    medical: "061"
+    police: "091"
+  IT:
+    general: "112"
+    fire: "115"
+    medical: "118"
+    police: "113"
+  FR:
+    general: "112"
+    fire: "18"
+    medical: "15"
+    police: "17"
+  CH:
+    general: "112"
+    fire: "118"
+    medical: "144"
+    police: "117"
+  GB:
+    general: "999"
+    fire: "999"
+    medical: "999"
+    police: "999"
+  US:
+    general: "911"
+    fire: "911"
+    medical: "911"
+    police: "911"
 templates:
   # ==================== ENGLISH (en — fallback) ====================
   - id: autonomous_en
@@ -38,7 +85,7 @@ templates:
     body: >-
       Hi {guestFirstName}, we have logged your message under reference {caseReference} and assigned it
       directly to a specialist on our team, who is taking over your case now. If anyone is in immediate
-      danger, please call 112 first. You will receive an update by {nextUpdateBy}.
+      danger, please call {emergencyNumber} first. You will receive an update by {nextUpdateBy}.
 
   - id: failsafe_en
     kind: failsafe
@@ -47,7 +94,7 @@ templates:
     body: >-
       Hi {guestFirstName}, we received your message under reference {caseReference}. To make sure you get
       accurate help, a person from our team is taking over your case now and reviewing your reservation
-      details. If this is an emergency, please call 112 first. We will update you by {nextUpdateBy}.
+      details. If this is an emergency, please call {emergencyNumber} first. We will update you by {nextUpdateBy}.
 
   - id: handling_missed_en
     kind: handling_missed
@@ -93,7 +140,7 @@ templates:
     body: >-
       Hallo {guestFirstName}, wir haben Ihr Anliegen unter {caseReference} erfasst und direkt an eine
       Ansprechperson in unserem Team übergeben, die den Fall jetzt übernimmt. Bei akuter Gefahr rufen Sie
-      bitte zuerst 112 an (in Österreich 122 Feuerwehr / 144 Rettung). Update bis {nextUpdateBy}.
+      bitte zuerst {emergencyNumber} an. Update bis {nextUpdateBy}.
 
   - id: failsafe_de
     kind: failsafe
@@ -102,7 +149,7 @@ templates:
     body: >-
       Hallo {guestFirstName}, wir haben Ihre Nachricht unter der Referenz {caseReference} erhalten. Eine
       Ansprechperson aus unserem Team übernimmt Ihren Fall jetzt persönlich und prüft Ihre Buchungsdaten.
-      Im Notfall wählen Sie bitte zuerst 112. Wir melden uns bis {nextUpdateBy}.
+      Im Notfall wählen Sie bitte zuerst {emergencyNumber}. Wir melden uns bis {nextUpdateBy}.
 
   - id: handling_missed_de
     kind: handling_missed
@@ -147,8 +194,8 @@ templates:
     caseType: null
     body: >-
       Hola {guestFirstName}, hemos registrado tu caso con la referencia {caseReference} y una persona de
-      nuestro equipo se hace cargo ahora mismo. Si existe cualquier peligro inmediato, llama primero al 112.
-      Recibirás una actualización antes de {nextUpdateBy}.
+      nuestro equipo se hace cargo ahora mismo. Si existe cualquier peligro inmediato, llama primero al
+      {emergencyNumber}. Recibirás una actualización antes de {nextUpdateBy}.
 
   - id: failsafe_es
     kind: failsafe
@@ -157,7 +204,7 @@ templates:
     body: >-
       Hola {guestFirstName}, hemos recibido tu mensaje con la referencia {caseReference}. Para atenderte con
       precisión, una persona de nuestro equipo asume tu caso ahora mismo y está revisando tu reserva. En
-      caso de emergencia llama primero al 112. Te actualizaremos antes de {nextUpdateBy}.
+      caso de emergencia llama primero al {emergencyNumber}. Te actualizaremos antes de {nextUpdateBy}.
 
   - id: handling_missed_es
     kind: handling_missed
@@ -202,8 +249,8 @@ templates:
     caseType: null
     body: >-
       Ciao {guestFirstName}, abbiamo registrato il caso con il riferimento {caseReference} e una persona del
-      nostro team se ne sta occupando direttamente ora. In caso di pericolo immediato chiama prima il 112.
-      Riceverai un aggiornamento entro {nextUpdateBy}.
+      nostro team se ne sta occupando direttamente ora. In caso di pericolo immediato chiama prima il
+      {emergencyNumber}. Riceverai un aggiornamento entro {nextUpdateBy}.
 
   - id: failsafe_it
     kind: failsafe
@@ -212,7 +259,7 @@ templates:
     body: >-
       Ciao {guestFirstName}, abbiamo ricevuto il tuo messaggio (riferimento {caseReference}). Per garantirti
       assistenza accurata, una persona del nostro team sta prendendo in carico il caso e verificando la tua
-      prenotazione. In caso di emergenza chiama prima il 112. Ti aggiorneremo entro {nextUpdateBy}.
+      prenotazione. In caso di emergenza chiama prima il {emergencyNumber}. Ti aggiorneremo entro {nextUpdateBy}.
 
   - id: handling_missed_it
     kind: handling_missed

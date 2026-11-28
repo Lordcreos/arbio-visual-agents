@@ -32,8 +32,8 @@ function withTempKnowledge(fn: (tmpKnowledge: string, tmpScenarios: string) => v
   }
 }
 
-describe('validateKnowledge (v2)', () => {
-  it('validates all knowledge files, playbooks, budgets, templates, agent docs, permissions, cross-refs and scenarios', () => {
+describe('validateKnowledge (v2.1)', () => {
+  it('validates all knowledge files, playbooks, budgets, I6 neutrality, templates, v2.1 extensions, agent docs, permissions, cross-refs and scenarios', () => {
     const report = validateKnowledge({
       knowledgeDir: KNOWLEDGE_DIR,
       scenariosDir: SCENARIOS_DIR,
@@ -96,17 +96,56 @@ describe('validateKnowledge (v2)', () => {
     });
   });
 
-  it('rejects incomplete first_reply_templates across EN/DE/ES/IT languages', () => {
+  it('rejects Arbio-specific incident hardcodes in playbooks (I6 guard)', () => {
+    withTempKnowledge((tmpKnowledge, tmpScenarios) => {
+      const pbPath = path.join(tmpKnowledge, 'playbooks', 'hot_water_building_outage.yaml');
+      const polluted = fs
+        .readFileSync(pbPath, 'utf8')
+        .replace('building management', 'HV Brandl for rsv-198d6c3f0eda (448 EUR)');
+      fs.writeFileSync(pbPath, polluted, 'utf8');
+
+      const report = validateKnowledge({ knowledgeDir: tmpKnowledge, scenariosDir: tmpScenarios });
+      expect(report.ok).toBe(false);
+      expect(report.issues.some((i) => i.message.includes('I6 tenant-specific hardcode (external HV name)'))).toBe(true);
+      expect(report.issues.some((i) => i.message.includes('I6 tenant-specific hardcode (Arbio dataset resource/KB ID)'))).toBe(true);
+      expect(report.issues.some((i) => i.message.includes('I6 tenant-specific hardcode (worked Arbio incident EUR figure)'))).toBe(true);
+    });
+  });
+
+  it('rejects incomplete first_reply_templates or hardcoded country emergency numbers', () => {
     withTempKnowledge((tmpKnowledge, tmpScenarios) => {
       const tplPath = path.join(tmpKnowledge, 'first_reply_templates.yaml');
       const brokenTpl = fs
         .readFileSync(tplPath, 'utf8')
-        .replace('  - id: failsafe_it\n    kind: failsafe\n    language: it', '  - id: failsafe_fr\n    kind: failsafe\n    language: fr');
+        .replace('  - id: failsafe_it\n    kind: failsafe\n    language: it', '  - id: failsafe_fr\n    kind: failsafe\n    language: fr')
+        .replace('please call {emergencyNumber} first.', 'please call 112 first.');
       fs.writeFileSync(tplPath, brokenTpl, 'utf8');
 
       const report = validateKnowledge({ knowledgeDir: tmpKnowledge, scenariosDir: tmpScenarios });
       expect(report.ok).toBe(false);
       expect(report.issues.some((i) => i.message.includes('Missing generic template for kind "failsafe" in required language "it"'))).toBe(true);
+      expect(report.issues.some((i) => i.message.includes('hardcodes a country emergency number in prose'))).toBe(true);
+    });
+  });
+
+  it('rejects missing v2.1 routing defaultQueueRef/timezone or compensation maxPercentOfAccommodation', () => {
+    withTempKnowledge((tmpKnowledge, tmpScenarios) => {
+      const routingPath = path.join(tmpKnowledge, 'routing.yaml');
+      const brokenRouting = fs
+        .readFileSync(routingPath, 'utf8')
+        .replace('defaultTimezone: "Europe/Berlin"', 'defaultTimezone: "Not/A_Zone"');
+      fs.writeFileSync(routingPath, brokenRouting, 'utf8');
+
+      const policyPath = path.join(tmpKnowledge, 'compensation_policy.yaml');
+      const brokenPolicy = fs
+        .readFileSync(policyPath, 'utf8')
+        .replace('    maxPercentOfAccommodation: 20\n', '');
+      fs.writeFileSync(policyPath, brokenPolicy, 'utf8');
+
+      const report = validateKnowledge({ knowledgeDir: tmpKnowledge, scenariosDir: tmpScenarios });
+      expect(report.ok).toBe(false);
+      expect(report.issues.some((i) => i.message.includes('Invalid defaultTimezone'))).toBe(true);
+      expect(report.issues.some((i) => i.message.includes('v2.1 compensation_policy extension'))).toBe(true);
     });
   });
 });

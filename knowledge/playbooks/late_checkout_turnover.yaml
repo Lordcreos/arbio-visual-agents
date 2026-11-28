@@ -1,26 +1,29 @@
-# Playbook: late_checkout_turnover (v2, PRD §27, AGENT_DESIGN I12)
-# Covers S06 (same-day departure Hoffmann vs arrival Berger on Hofgarten Top 7), S05 turnover conflict,
-# HWW-1 (late check-out), and HWW-2 (early check-in).
+# Playbook: late_checkout_turnover (v2.1 — generic reusable procedure, no tenant-specific facts)
+# Aligned with @arbio/contracts Playbook + AGENT_RUN_LIMITS.
 
 id: late_checkout_turnover
-version: 1
+version: 2
 title: Same-day late check-out and early check-in turnover coordination
 caseTypes: [late_checkout_turnover]
 sourceRefs: [S06, HWW-1, HWW-2]
 handlingClass: B_handled_fix_pending
 handledConditions: [requests_dispatched, followup_scheduled, guest_informed]
+serviceKind: cleaning_partner
+dispatchPolicy: auto
+checkRelocation: false
+compensationEnabled: false
 safety:
-  - "Always compute the real turnover window via get_turnover_window (median departure clean in data = 216 min; Hofgarten Top 7 ~3 h). Never approve a late check-out without shifting the cleaning job and checking the next arrival."
-  - "Never promise an early check-in time before cleaning is completed and confirmed (e.g. Top 7 cleaning starts 12:00 -> ready ~15:00)."
-  - "Conflict C-06 (early check-in free vs paid): NEVER charge a fee and NEVER promise free early check-in; route any fee dispute to auditor."
-  - "Afternoon paid late check-out with same-day arrival requires auditor_approval (T6) and calendar block + payment link (HWW-1)."
-  - "If a concurrent safety issue is mentioned (e.g. S06 chirping smoke detector), handle it safely (twist off mount, NEVER remove sealed battery; continuous fire alarm -> T1 112/122)."
-  - "Never confirm a moved cleaning job until the cleaning partner records service.accepted."
+  - "Always compute the real turnover window via get_turnover_window (using the unit's actual expected cleaning duration and latest partner updates). Never approve a late check-out without shifting the cleaning job and verifying the next arrival."
+  - "Never promise an early check-in time before cleaning is completed and confirmed."
+  - "If KB/policy records conflict on whether early check-in is free or paid: NEVER charge a fee and NEVER promise free early check-in; route any fee dispute to the auditor."
+  - "Paid afternoon late check-out on a same-day turnover requires auditor_approval (T6), a calendar block, and confirmed payment before extending access."
+  - "If a concurrent safety issue is mentioned (e.g. a chirping smoke detector), handle it safely (never remove a sealed battery; continuous fire alarm -> T1 local emergency services)."
+  - "Never confirm a shifted cleaning time until the cleaning partner records service.accepted."
 steps:
   - id: s1_compute_turnover_window
     agent: stays
     tool: get_turnover_window
-    instruction: "Read departure check-out, scheduled cleaning job (and latest partner update, conflict C-04), expected duration (216 min median / 180 min Top 7), and next arrival. Determine exact latest feasible check-out and earliest realistic check-in."
+    instruction: "Read the departing guest's check-out time, scheduled cleaning job (and any newer cleaning-partner time update), unit expected cleaning duration, and arriving guest's ETA. Determine the exact latest feasible check-out and earliest realistic check-in."
     waitFor: case.triaged
     parallelGroup: null
     kind: deterministic
@@ -29,7 +32,7 @@ steps:
   - id: s2_first_reply_realistic
     agent: concierge
     tool: publish_customer_update
-    instruction: "Within 45 s (purpose=first_reply) in guest language: state honestly what the turnover allows (e.g. decline 13:00 late check-out or 09:00 early check-in when turnover does not fit), share verified luggage options (kne-ad1a1d43d3f8 Hauptbahnhof lockers 06-22 / LIN-NO-LUGGAGE), and state clearly if we are confirming a cleaning-time shift with our partner."
+    instruction: "Within 45 s (purpose=first_reply) in guest.preferredLanguage: state honestly what the verified turnover window allows (declining times that do not fit), share verified luggage-storage options from trusted KB if available, and state clearly if we are confirming a cleaning-time shift with the cleaning partner."
     waitFor: null
     parallelGroup: null
     kind: model
@@ -38,7 +41,7 @@ steps:
   - id: s3_check_kb_conflicts
     agent: stays
     tool: search_knowledge
-    instruction: "Check C-04 (Top 7 cleaning start 12:00), C-06 (early check-in fee conflict), HOF-7-PETS-COT (unpaid 40 EUR pet fee on arriving booking), and any access-code expiry window (e.g. Hoffmann code expires at 10:00)."
+    instruction: "Check active unit/property KB entries for latest cleaning-start updates, early check-in fee conflicts, unpaid arrival extras (such as pet fees), and personal access-code expiry windows."
     waitFor: null
     parallelGroup: stays_and_ops
     kind: deterministic
@@ -47,7 +50,7 @@ steps:
   - id: s4_request_cleaning_coordination
     agent: stays
     tool: request_service
-    instruction: "Dispatch cleaning_partner request to Sauber & Co Wien (fb7bdca5867c9faacdfdf684, 09-17) or CleanCrew Berlin (2aec7d45f8cb75e49400c780, 10-18) to confirm the exact cleaning start time (never shift check-out without shifting cleaning) and notify Central Ops (d615bfffe2e77d0a4438ee2d) if access code window needs extension."
+    instruction: "Dispatch a cleaning_partner request to the city's cleaning partner in routing.yaml (within their operating hours) to confirm or shift the exact cleaning start time (never shift check-out without shifting cleaning), and notify Central Ops if an access-code window must be extended."
     waitFor: null
     parallelGroup: stays_and_ops
     kind: deterministic
@@ -56,7 +59,7 @@ steps:
   - id: s5_check_concurrent_unit_issues
     agent: operations
     tool: lookup_related_cases
-    instruction: "Check open cases on the same unit (e.g. S06 chirping smoke detector or previous damage/repairs) so turnover does not send the arriving family into an unresolved issue."
+    instruction: "Check open cases on the same unit (such as a chirping safety device or pending maintenance) so the turnover does not send the arriving guest into an unresolved issue."
     waitFor: null
     parallelGroup: stays_and_ops
     kind: deterministic
@@ -65,7 +68,7 @@ steps:
   - id: s6_schedule_partner_followup
     agent: stays
     tool: set_followup_timer
-    instruction: "Schedule a persisted provider_check follow-up timer (30 min, or before check-out deadline) owned by stays/Guest Comm so partner confirmation is never missed."
+    instruction: "Schedule a persisted provider_check follow-up timer (30 min, or ahead of the departing check-out cutoff) owned by stays / Guest Communication so partner confirmation is never missed."
     waitFor: null
     parallelGroup: stays_and_ops
     kind: deterministic
@@ -74,7 +77,7 @@ steps:
   - id: s7_verify_turnover_handling
     agent: verifier
     tool: verify_result
-    instruction: "Verify (target.type=handling): turnover duration respected, no unconfirmed cleaning move or early check-in promised, C-06 fee rule respected, and follow-up timer set if partner confirmation is pending."
+    instruction: "Verify (target.type=handling): turnover duration was respected, no unconfirmed cleaning shift or early check-in was promised, fee-conflict rules were respected, and a follow-up timer exists if partner confirmation is pending."
     waitFor: null
     parallelGroup: null
     kind: model
@@ -83,7 +86,7 @@ steps:
   - id: s8_publish_handled_update
     agent: concierge
     tool: publish_customer_update
-    instruction: "Send consolidated update (purpose=handled) with exact current status, next update time, and verified luggage/pet-fee notes. Engine emits case.handled (Class B if waiting on partner; Class A if cleanly declined with nothing pending)."
+    instruction: "Send a consolidated update (purpose=handled) with exact current status, next update time, and any verified luggage or arrival notes. Engine emits case.handled (Class B if waiting on partner; Class A if cleanly declined with nothing pending)."
     waitFor: verification.passed
     parallelGroup: null
     kind: model
@@ -92,7 +95,7 @@ steps:
   - id: s9_resolve_after_partner_confirm
     agent: concierge
     tool: resolve_case
-    instruction: "Close once cleaning partner records service.accepted (or request was declined with no pending action) and both departing/arriving guests are informed of verified times."
+    instruction: "Close once the cleaning partner records service.accepted (or the request was cleanly declined with no pending action) and both departing and arriving guests are informed of verified times."
     waitFor: service.accepted
     parallelGroup: null
     kind: external
