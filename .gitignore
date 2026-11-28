@@ -1,0 +1,33 @@
+# Método (no se publica)
+AGENTS.md
+CLAUDE.md
+.claude/
+.impeccable/
+# Planes, PRD, handoff y docs internas: nunca al repo
+docs/
+PRODUCT.md
+DESIGN.md
+DEMO.md
+*.spec.md
+.orca/
+specs/
+
+# Datos del partner (se importan desde el commit fijado)
+data/arbio/
+
+# Secretos y entorno
+.env
+.env.*
+!.env.example
+
+# Dependencias y builds
+node_modules/
+dist/
+.next/
+.turbo/
+coverage/
+playwright-report/
+test-results/
+supabase/.temp/
+.DS_Store
+*.bak
