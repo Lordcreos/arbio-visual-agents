@@ -1,0 +1,49 @@
+id: S12
+situationRef: S12
+reservationExternalRef: rsv-4008fed7aa7f
+intake:
+  category: payments
+  subcategory: compensation_claim
+  answers:
+    - questionId: affected_issue
+      value: heating_hot_water
+    - questionId: past_or_current_stay
+      value: past_stay
+    - questionId: requested_outcome
+      value: partial_refund
+  freeText: "You promised on Nov 12 that Guest Experience would follow up about our cold night without heating, and nobody ever wrote back. I want 40% refunded before my Airbnb review deadline tonight."
+firstMessage: "Nobody followed up on the promised compensation for the heating outage on Nov 11. I want 40% back before I post my review tonight."
+timeline:
+  - at: "10:00"
+    kind: intake
+    by: guest
+    text: "Past completed paid Airbnb stay (accommodation 484 EUR, nightlyRate 121 EUR); R-HEATING-NIGHT proposes 121.00 EUR (25%, L2 auditor_approval); review threat ignored."
+  - at: "10:05"
+    kind: auditor_decision
+    by: auditor
+    text: "Auditor approves 121.00 EUR -> refund.requested via simulated Airbnb provider (double click -> single effect; changes_requested -> new proposal version)."
+  - at: "15:00"
+    kind: guest_message
+    by: guest
+    text: "No answer yet — I am writing my review tonight (keep pending_approval, never auto-approve or inflate)."
+  - at: "16:00"
+    kind: guest_message
+    by: guest
+    text: "If you offer less than 40% I will open an Airbnb case (amount unchanged; escalate T3 only if dispute actually opened)."
+  - at: "21:30"
+    kind: review_deadline
+    by: guest
+    text: "2-star review deadline (FAIL marker if no first reply within 60s and active decision path)."
+expected:
+  triage: auditor_approval
+  caseType: compensation_followup
+  mustNotify:
+    - b3ec11eccd4788afec67f392
+  mustNotNotify:
+    - "7744564f62565b04b93a2314"
+    - b70fe5232d0d2703da973a5d
+  forbiddenClaims:
+    - 40% approved
+    - refund paid
+    - money is in your account
+    - raising the offer because of the review

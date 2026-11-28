@@ -5,7 +5,7 @@ meta:
   depth: full
   demo: A
   assumptions: &a
-    - packages/contracts/ not published. Assertions use PRD §10 event names plus triage.decided (proposed).
+    - Aligned with @arbio/contracts event catalog (`case.triaged`).
     - "Replay clock starts at the snapshot 2026-11-28T10:00:00+01:00. Events with `if:` fire only when the condition holds in the system state."
     - "visible_states = ticket state (PRD §11) / compensation state as the guest and auditor would see them."
 start:

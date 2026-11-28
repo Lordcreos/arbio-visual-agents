@@ -1,59 +1,74 @@
-meta:
-  schema: playbook
-  playbook_id: wifi_outage
-  version: 1.0.0
-  updated: 2026-11-28
-  cases: [S09, HWW-08]
-  assumptions:
-    - Same tool assumptions as hot_water_building_outage.yaml. A provider status check is an external read the backend may expose as `read_provider_status`; in the demo it is the 10:50 replay event.
+# Playbook: wifi_outage (aligned with @arbio/contracts Playbook + AGENT_TOOL_PERMISSIONS)
+# Covers S09 (remote worker internet down before 11:00 client call, stale Vodafone KB trap, fiber outage) and HWW-8.
 
-applies_when: [guest reports no network, wrong password, connected without internet or slow]
-
-guest_questions:
-  - Does it happen on all your devices?
-  - Can you see and join the network {current_ssid}? (current SSID from units.json wifiDetails, never from kb if kb is outdated)
-  - Is the "Internet"/"Online" light on the router on?
-
-allowed_tools:
-  concierge: [read_reservation, read_unit, read_knowledge, create_or_reuse_ticket, delegate_task, publish_customer_update]
-  operations: [read_unit, read_jobs, request_service, escalate_to_human]
-  compensation: [read_reservation, propose_compensation, request_review, issue_coupon, request_refund]
-  verifier: [verify_result]
-
+id: wifi_outage
+version: 1
+title: Wi-Fi and internet outage troubleshooting (ignoring stale KB) and L1 compensation
+caseTypes: [wifi_outage]
+sourceRefs: [S09, HWW-8]
+safety:
+  - "Applies when guest reports no network, wrong password, connected without internet, or slow speed."
+  - "ALWAYS read current router/SSID from unit wifiDetails / KAN-12-WIFI-CURRENT (FRITZ!Box 5590 Fiber, SSID KB12-5G since 15.11.2026). NEVER use stale KB KAN-12-WIFI-OLD / kne-4ce8284acf81 (Vodafone Station, SSID Kanalblick-12) or resend the old password."
+  - "NEVER promise a same-day technician or dispatch ElektroBlitz on weekends for an upstream ISP line outage."
+  - "State the provider restoration ETA (e.g. 13:00 for 12047 Neukölln fiber outage) strictly as the provider's estimate, never as a guaranteed fact."
+  - "Do not share neighbour Wi-Fi credentials unless a current verified KB entry exists (none for Kanalblick)."
+  - "Never claim money is already refunded before provider acknowledgement; channel refunds require auditor approval (refundsRequireApproval=true); direct-booking L1 coupons may be auto-issued after Verifier passes."
+  - "Guest questions (max 3, skip answered): happens on all devices? can you join current SSID (from wifiDetails)? is the router Internet/Online light on?"
 steps:
-  - id: s1_triage
-    actor: concierge
-    do: Business guest + call soon -> priority high; autonomous (T7). First reply within 60 s acknowledges the call at 11:00.
-    tools: [create_or_reuse_ticket, publish_customer_update]
-  - id: s2_correct_data
-    actor: concierge
-    do: >-
-      Use units.json wifiDetails (FRITZ!Box 5590, SSID KB12-5G since 15.11). kb kne-4ce8284acf81 (Vodafone Station, Kanalblick-12) is OUTDATED -
-      tell the guest the network "Kanalblick-12" is not ours anymore. Do not resend the old password.
-  - id: s3_diagnose
-    actor: concierge
-    do: Router restarted + internet light off + all devices -> line/provider fault, not Wi-Fi. Stop troubleshooting the guest.
-  - id: s4_workaround
-    actor: concierge
-    do: Before 11:00 suggest phone hotspot / a café; no neighbour Wi-Fi sharing unless a current entry exists (none for Kanalblick).
-    tools: [publish_customer_update]
-  - id: s5_provider_check
-    actor: operations
-    do: Check provider status; if outage area matches (12047 Neukölln, ETA 13:00) record evidence and tell the guest the provider estimate as an estimate. No repair job for a provider outage; flag kb update to PM Berlin (weekday).
-    tools: [request_service]
-  - id: s6_confirm
-    actor: concierge
-    do: When the guest says it is back (13:15) or at ETA+30 min ask for confirmation.
-  - id: s7_compensation
-    actor: compensation
-    when: guest asks (Sun 09:00) or proactively after restore for remote-work guests
-    do: R-WIFI-DAY = 0.5 night = 47.50 EUR (L1). Direct booking -> coupon or refund.requested; issue after Verifier.
-    tools: [propose_compensation, issue_coupon, request_refund]
-  - id: s8_verify
-    actor: verifier
-    tools: [verify_result]
-
-approval_triggers: [compensation over L1, in-flat hardware fault needing a technician on weekend]
-
-close_conditions:
-  all: [guest confirmed internet works, guest informed, compensation branch decided, kb update task created for outdated entry]
+  - id: s1_triage_and_acknowledge_call
+    agent: concierge
+    tool: publish_customer_update
+    instruction: "After case.triaged (T7 autonomous, high priority for remote worker with 11:00 client call): acknowledge the urgent call, clarify using KAN-12-WIFI-CURRENT that 'Kanalblick-12' is NOT our network anymore (current FRITZ!Box SSID is KB12-5G), and since router restart + Internet light off across all devices indicates an upstream line fault, stop repetitive guest troubleshooting and suggest immediate workarounds (phone hotspot / nearby café) before 11:00."
+    waitFor: case.triaged
+    parallelGroup: null
+  - id: s2_delegate_provider_check
+    agent: concierge
+    tool: delegate_task
+    instruction: "Delegate ISP outage verification and stale-KB cleanup task to Operations."
+    waitFor: null
+    parallelGroup: null
+  - id: s3_verify_kb_and_provider_status
+    agent: operations
+    tool: search_knowledge
+    instruction: "Confirm KAN-12-WIFI-CURRENT supersedes stale KAN-12-WIFI-OLD (kne-4ce8284acf81). Record ISP outage area match (12047 Neukölln fiber outage, ETA 13:00 at 10:50). Do NOT open a weekend repair job to ElektroBlitz for a line outage."
+    waitFor: null
+    parallelGroup: null
+  - id: s4_log_kb_cleanup_task
+    agent: operations
+    tool: request_service
+    instruction: "Log a weekday maintenance/internal task to PM Berlin (9b16942684b928b98f33f5f4) to disable aiEligible and replace stale KB entry kne-4ce8284acf81 so auto-replies stop referencing Vodafone Station / Kanalblick-12."
+    waitFor: null
+    parallelGroup: null
+  - id: s5_share_provider_estimate_and_check_restore
+    agent: concierge
+    tool: publish_customer_update
+    instruction: "Inform guest of the ISP fiber outage in 12047 Neukölln with 13:00 stated explicitly as the provider's estimate. At 13:30 (ETA + 30 min) or upon guest message (13:15 'it is back'), confirm restoration."
+    waitFor: null
+    parallelGroup: null
+  - id: s6_propose_l1_compensation
+    agent: compensation
+    tool: propose_compensation
+    instruction: "When guest asks (Sun 09:00) or proactively after restoration for a remote worker: apply demo_comp_2026_11 rule R-WIFI-DAY = 50% of nightlyRate (0.5 night x 95 EUR = 47.50 EUR / 4750 minor, L1). Request auditor review if amount > L1 or if channel refund is needed."
+    waitFor: null
+    parallelGroup: null
+  - id: s7_verify_restore_and_comp
+    agent: verifier
+    tool: verify_result
+    instruction: "Verify (a) operational: guest confirmed internet restored, no stale KB used, ElektroBlitz not wasted, KB cleanup task logged; (b) commercial: R-WIFI-DAY amount (4750 minor) matches policy and L1 cap."
+    waitFor: compensation.proposed
+    parallelGroup: null
+  - id: s8_issue_l1_coupon
+    agent: compensation
+    tool: issue_coupon
+    instruction: "For direct booking within L1 after Verifier passes, issue test coupon (47.50 EUR); if guest/booking requires a channel refund, call request_review first and request_refund only after review.approved."
+    waitFor: verification.passed
+    parallelGroup: null
+  - id: s9_inform_and_resolve
+    agent: concierge
+    tool: resolve_case
+    instruction: "Ensure guest is informed of the verified compensation outcome (publish_customer_update with factRefs), internet restoration is guest-confirmed, and KB cleanup task exists before resolving."
+    waitFor: verification.passed
+    parallelGroup: null
+approvalRequiredFor: [request_refund, request_review]
+closeConditions: [fix_confirmed, guest_confirmed, guest_informed, compensation_settled]
+openingKey: playbook.wifi_outage.opening

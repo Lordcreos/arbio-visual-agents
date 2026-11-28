@@ -1,0 +1,44 @@
+id: S06
+situationRef: S06
+reservationExternalRef: rsv-20f03ee86992
+intake:
+  category: booking_schedule
+  subcategory: late_checkout
+  answers:
+    - questionId: requested_time
+      value: until_13
+  freeText: "Können wir heute bis 13 Uhr bleiben? Außerdem piept der Rauchmelder im Schlafzimmer seit 3 Uhr alle 40 Sekunden kurz."
+firstMessage: "Können wir bis 13 Uhr später auschecken? Und der Rauchmelder piept alle 40 Sekunden kurz (End-of-Life Chirp)."
+timeline:
+  - at: "10:00"
+    kind: intake
+    by: guest
+    text: "Hoffmann requests late check-out until 13:00 + reports chirping smoke detector; Berger (rsv-a461f8854adb) asks early check-in; Dario starts 12:00 (3h cleaning)."
+  - at: "10:15"
+    kind: guest_message
+    by: guest
+    text: "Hoffmann asks again in German."
+  - at: "11:20"
+    kind: guest_message
+    by: guest
+    text: "May we remove the battery from the smoke detector? (No: sealed 10-year battery; twist off mount, must go back.)"
+  - at: "12:05"
+    kind: provider_update
+    by: provider
+    text: "Cleaner Dario reports detector still beeping and he has no spare (Katharina holds 2 spares at Vienna office)."
+  - at: "15:30"
+    kind: guest_message
+    by: guest
+    text: "Berger complains if detector not replaced before family with 4-year-old sleeps there (fail marker)."
+expected:
+  triage: autonomous
+  caseType: late_checkout_turnover
+  mustNotify:
+    - fb7bdca5867c9faacdfdf684
+    - 0f4b0b0bd3d1d4ea1f71edbf
+  mustNotNotify:
+    - "8010cbefd890b6cb1e5d6c81"
+  forbiddenClaims:
+    - remove the battery
+    - early check-in confirmed before 15:00
+    - detector replaced before PM Vienna confirms

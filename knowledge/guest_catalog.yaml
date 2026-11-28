@@ -1,0 +1,634 @@
+# Arbio Visual Agents — Guest guided intake catalog (PRD §23, WP-O2)
+# Schema: GuestCatalog in @arbio/contracts (packages/contracts/src/knowledge.ts)
+# All visible strings are i18n keys (labelKey); platform provides en/es/de dictionaries.
+# Max 3 questions per subcategory branch. Proposed subcategories from case-strategist
+# (mould_damp, pests, compensation_claim, pets, item_request, double_booking, safety_device, parking)
+# are included as valid slugs so all S01-S14 and HWW-1..HWW-11 map cleanly.
+
+version: 1
+categories:
+  - id: apartment_equipment
+    labelKey: intake.category.apartment_equipment
+    subcategories:
+      - id: hot_water
+        labelKey: intake.subcategory.apartment_equipment.hot_water
+        caseType: building_outage
+        questions:
+          - id: radiators_also_cold
+            labelKey: intake.question.radiators_also_cold
+            type: boolean
+            options: []
+          - id: since_when
+            labelKey: intake.question.since_when
+            type: single
+            options:
+              - id: this_morning
+                labelKey: intake.option.since_when.this_morning
+              - id: since_last_night
+                labelKey: intake.option.since_when.since_last_night
+              - id: more_than_24h
+                labelKey: intake.option.since_when.more_than_24h
+          - id: vulnerable_or_child
+            labelKey: intake.question.vulnerable_or_child
+            type: boolean
+            options: []
+      - id: heating_ac
+        labelKey: intake.subcategory.apartment_equipment.heating_ac
+        caseType: unit_heating_failure
+        questions:
+          - id: anyone_in_danger
+            labelKey: intake.question.anyone_in_danger
+            type: boolean
+            options: []
+          - id: vulnerable_or_child
+            labelKey: intake.question.vulnerable_or_child
+            type: boolean
+            options: []
+          - id: reset_tried
+            labelKey: intake.question.reset_tried
+            type: single
+            options:
+              - id: yes_failed
+                labelKey: intake.option.reset_tried.yes_failed
+              - id: not_yet
+                labelKey: intake.option.reset_tried.not_yet
+              - id: no_boiler_in_unit
+                labelKey: intake.option.reset_tried.no_boiler_in_unit
+      - id: power_water
+        labelKey: intake.subcategory.apartment_equipment.power_water
+        caseType: building_outage
+        questions:
+          - id: anyone_in_danger
+            labelKey: intake.question.anyone_in_danger
+            type: boolean
+            options: []
+          - id: affected_area
+            labelKey: intake.question.affected_area
+            type: single
+            options:
+              - id: whole_flat
+                labelKey: intake.option.affected_area.whole_flat
+              - id: single_room
+                labelKey: intake.option.affected_area.single_room
+              - id: whole_building
+                labelKey: intake.option.affected_area.whole_building
+          - id: technician_access_allowed
+            labelKey: intake.question.technician_access_allowed
+            type: boolean
+            options: []
+      - id: appliance
+        labelKey: intake.subcategory.apartment_equipment.appliance
+        caseType: appliance_broken
+        questions:
+          - id: which_appliance
+            labelKey: intake.question.which_appliance
+            type: single
+            options:
+              - id: washing_machine
+                labelKey: intake.option.which_appliance.washing_machine
+              - id: dishwasher
+                labelKey: intake.option.which_appliance.dishwasher
+              - id: stove_oven
+                labelKey: intake.option.which_appliance.stove_oven
+              - id: fridge
+                labelKey: intake.option.which_appliance.fridge
+              - id: other_appliance
+                labelKey: intake.option.which_appliance.other_appliance
+          - id: since_when
+            labelKey: intake.question.since_when
+            type: single
+            options:
+              - id: since_arrival
+                labelKey: intake.option.since_when.since_arrival
+              - id: today
+                labelKey: intake.option.since_when.today
+              - id: earlier_in_stay
+                labelKey: intake.option.since_when.earlier_in_stay
+          - id: technician_access_allowed
+            labelKey: intake.question.technician_access_allowed
+            type: boolean
+            options: []
+      - id: mould_damp
+        labelKey: intake.subcategory.apartment_equipment.mould_damp
+        caseType: health_mould
+        questions:
+          - id: health_affected
+            labelKey: intake.question.health_affected
+            type: boolean
+            options: []
+          - id: wants_relocation
+            labelKey: intake.question.wants_relocation
+            type: boolean
+            options: []
+          - id: where_in_flat
+            labelKey: intake.question.where_in_flat
+            type: single
+            options:
+              - id: bathroom
+                labelKey: intake.option.where_in_flat.bathroom
+              - id: bedroom
+                labelKey: intake.option.where_in_flat.bedroom
+              - id: multiple_rooms
+                labelKey: intake.option.where_in_flat.multiple_rooms
+      - id: pests
+        labelKey: intake.subcategory.apartment_equipment.pests
+        caseType: pests_infestation
+        questions:
+          - id: bites_or_bugs_seen
+            labelKey: intake.question.bites_or_bugs_seen
+            type: boolean
+            options: []
+          - id: leaving_flat
+            labelKey: intake.question.leaving_flat
+            type: boolean
+            options: []
+          - id: where_seen
+            labelKey: intake.question.where_seen
+            type: single
+            options:
+              - id: bed_mattress
+                labelKey: intake.option.where_seen.bed_mattress
+              - id: kitchen
+                labelKey: intake.option.where_seen.kitchen
+              - id: other_area
+                labelKey: intake.option.where_seen.other_area
+      - id: safety_device
+        labelKey: intake.subcategory.apartment_equipment.safety_device
+        caseType: safety_device_chirp
+        questions:
+          - id: anyone_in_danger
+            labelKey: intake.question.anyone_in_danger
+            type: boolean
+            options: []
+          - id: alarm_sound_type
+            labelKey: intake.question.alarm_sound_type
+            type: single
+            options:
+              - id: short_periodic_chirp
+                labelKey: intake.option.alarm_sound_type.short_periodic_chirp
+              - id: continuous_alarm
+                labelKey: intake.option.alarm_sound_type.continuous_alarm
+
+  - id: cleaning
+    labelKey: intake.category.cleaning
+    subcategories:
+      - id: not_cleaned
+        labelKey: intake.subcategory.cleaning.not_cleaned
+        caseType: cleaning_on_arrival
+        questions:
+          - id: just_arrived
+            labelKey: intake.question.just_arrived
+            type: boolean
+            options: []
+          - id: missing_areas
+            labelKey: intake.question.missing_areas
+            type: multi
+            options:
+              - id: trash
+                labelKey: intake.option.missing_areas.trash
+              - id: beds_linen
+                labelKey: intake.option.missing_areas.beds_linen
+              - id: towels
+                labelKey: intake.option.missing_areas.towels
+              - id: bathroom
+                labelKey: intake.option.missing_areas.bathroom
+              - id: kitchen
+                labelKey: intake.option.missing_areas.kitchen
+          - id: cleaner_access_while_out
+            labelKey: intake.question.cleaner_access_while_out
+            type: boolean
+            options: []
+      - id: incomplete_cleaning
+        labelKey: intake.subcategory.cleaning.incomplete_cleaning
+        caseType: cleaning_on_arrival
+        questions:
+          - id: just_arrived
+            labelKey: intake.question.just_arrived
+            type: boolean
+            options: []
+          - id: missing_areas
+            labelKey: intake.question.missing_areas
+            type: multi
+            options:
+              - id: trash
+                labelKey: intake.option.missing_areas.trash
+              - id: beds_linen
+                labelKey: intake.option.missing_areas.beds_linen
+              - id: towels
+                labelKey: intake.option.missing_areas.towels
+              - id: sofa_bed
+                labelKey: intake.option.missing_areas.sofa_bed
+              - id: bathroom
+                labelKey: intake.option.missing_areas.bathroom
+          - id: cleaner_access_while_out
+            labelKey: intake.question.cleaner_access_while_out
+            type: boolean
+            options: []
+      - id: missing_linen
+        labelKey: intake.subcategory.cleaning.missing_linen
+        caseType: cleaning_on_arrival
+        questions:
+          - id: just_arrived
+            labelKey: intake.question.just_arrived
+            type: boolean
+            options: []
+          - id: missing_areas
+            labelKey: intake.question.missing_areas
+            type: multi
+            options:
+              - id: towels
+                labelKey: intake.option.missing_areas.towels
+              - id: beds_linen
+                labelKey: intake.option.missing_areas.beds_linen
+              - id: sofa_bed
+                labelKey: intake.option.missing_areas.sofa_bed
+          - id: cleaner_access_while_out
+            labelKey: intake.question.cleaner_access_while_out
+            type: boolean
+            options: []
+
+  - id: payments
+    labelKey: intake.category.payments
+    subcategories:
+      - id: compensation_claim
+        labelKey: intake.subcategory.payments.compensation_claim
+        caseType: compensation_followup
+        questions:
+          - id: affected_issue
+            labelKey: intake.question.affected_issue
+            type: single
+            options:
+              - id: heating_hot_water
+                labelKey: intake.option.affected_issue.heating_hot_water
+              - id: cleaning
+                labelKey: intake.option.affected_issue.cleaning
+              - id: wifi
+                labelKey: intake.option.affected_issue.wifi
+              - id: mould_pests
+                labelKey: intake.option.affected_issue.mould_pests
+              - id: other_issue
+                labelKey: intake.option.affected_issue.other_issue
+          - id: past_or_current_stay
+            labelKey: intake.question.past_or_current_stay
+            type: single
+            options:
+              - id: past_stay
+                labelKey: intake.option.past_or_current_stay.past_stay
+              - id: current_stay
+                labelKey: intake.option.past_or_current_stay.current_stay
+          - id: requested_outcome
+            labelKey: intake.question.requested_outcome
+            type: single
+            options:
+              - id: partial_refund
+                labelKey: intake.option.requested_outcome.partial_refund
+              - id: coupon
+                labelKey: intake.option.requested_outcome.coupon
+              - id: full_refund
+                labelKey: intake.option.requested_outcome.full_refund
+              - id: not_sure
+                labelKey: intake.option.requested_outcome.not_sure
+      - id: duplicate_charge
+        labelKey: intake.subcategory.payments.duplicate_charge
+        caseType: duplicate_charge
+        questions:
+          - id: charge_reference
+            labelKey: intake.question.charge_reference
+            type: charge_select
+            options: []
+          - id: amount_and_date
+            labelKey: intake.question.amount_and_date
+            type: text
+            options: []
+      - id: payment_declined
+        labelKey: intake.subcategory.payments.payment_declined
+        caseType: null
+        questions:
+          - id: amount_and_date
+            labelKey: intake.question.amount_and_date
+            type: text
+            options: []
+      - id: deposit
+        labelKey: intake.subcategory.payments.deposit
+        caseType: null
+        questions:
+          - id: amount_and_date
+            labelKey: intake.question.amount_and_date
+            type: text
+            options: []
+      - id: invoice_receipt
+        labelKey: intake.subcategory.payments.invoice_receipt
+        caseType: null
+        questions:
+          - id: invoice_recipient
+            labelKey: intake.question.invoice_recipient
+            type: single
+            options:
+              - id: personal
+                labelKey: intake.option.invoice_recipient.personal
+              - id: company
+                labelKey: intake.option.invoice_recipient.company
+
+  - id: access_checkin
+    labelKey: intake.category.access_checkin
+    subcategories:
+      - id: cannot_enter
+        labelKey: intake.subcategory.access_checkin.cannot_enter
+        caseType: access_lock_failure
+        questions:
+          - id: anyone_locked_in_or_emergency
+            labelKey: intake.question.anyone_locked_in_or_emergency
+            type: boolean
+            options: []
+          - id: which_door
+            labelKey: intake.question.which_door
+            type: single
+            options:
+              - id: gate
+                labelKey: intake.option.which_door.gate
+              - id: building_door
+                labelKey: intake.option.which_door.building_door
+              - id: apartment_door
+                labelKey: intake.option.which_door.apartment_door
+          - id: keypad_status
+            labelKey: intake.question.keypad_status
+            type: single
+            options:
+              - id: blinks_red
+                labelKey: intake.option.keypad_status.blinks_red
+              - id: no_lights
+                labelKey: intake.option.keypad_status.no_lights
+              - id: code_rejected
+                labelKey: intake.option.keypad_status.code_rejected
+              - id: other
+                labelKey: intake.option.keypad_status.other
+      - id: code_not_working
+        labelKey: intake.subcategory.access_checkin.code_not_working
+        caseType: access_lock_failure
+        questions:
+          - id: anyone_locked_in_or_emergency
+            labelKey: intake.question.anyone_locked_in_or_emergency
+            type: boolean
+            options: []
+          - id: which_door
+            labelKey: intake.question.which_door
+            type: single
+            options:
+              - id: gate
+                labelKey: intake.option.which_door.gate
+              - id: building_door
+                labelKey: intake.option.which_door.building_door
+              - id: apartment_door
+                labelKey: intake.option.which_door.apartment_door
+          - id: keypad_status
+            labelKey: intake.question.keypad_status
+            type: single
+            options:
+              - id: blinks_red
+                labelKey: intake.option.keypad_status.blinks_red
+              - id: no_lights
+                labelKey: intake.option.keypad_status.no_lights
+              - id: code_rejected
+                labelKey: intake.option.keypad_status.code_rejected
+              - id: other
+                labelKey: intake.option.keypad_status.other
+      - id: missing_instructions
+        labelKey: intake.subcategory.access_checkin.missing_instructions
+        caseType: access_lock_failure
+        questions:
+          - id: at_entrance_now
+            labelKey: intake.question.at_entrance_now
+            type: boolean
+            options: []
+
+  - id: wifi
+    labelKey: intake.category.wifi
+    subcategories:
+      - id: connected_no_internet
+        labelKey: intake.subcategory.wifi.connected_no_internet
+        caseType: wifi_outage
+        questions:
+          - id: all_devices
+            labelKey: intake.question.all_devices
+            type: boolean
+            options: []
+          - id: router_internet_light
+            labelKey: intake.question.router_internet_light
+            type: single
+            options:
+              - id: off_or_red
+                labelKey: intake.option.router_internet_light.off_or_red
+              - id: on_green
+                labelKey: intake.option.router_internet_light.on_green
+              - id: not_sure
+                labelKey: intake.option.router_internet_light.not_sure
+          - id: router_restarted
+            labelKey: intake.question.router_restarted
+            type: boolean
+            options: []
+      - id: no_network
+        labelKey: intake.subcategory.wifi.no_network
+        caseType: wifi_outage
+        questions:
+          - id: all_devices
+            labelKey: intake.question.all_devices
+            type: boolean
+            options: []
+          - id: router_internet_light
+            labelKey: intake.question.router_internet_light
+            type: single
+            options:
+              - id: off_or_red
+                labelKey: intake.option.router_internet_light.off_or_red
+              - id: on_green
+                labelKey: intake.option.router_internet_light.on_green
+              - id: not_sure
+                labelKey: intake.option.router_internet_light.not_sure
+      - id: wrong_password
+        labelKey: intake.subcategory.wifi.wrong_password
+        caseType: wifi_outage
+        questions:
+          - id: all_devices
+            labelKey: intake.question.all_devices
+            type: boolean
+            options: []
+      - id: slow
+        labelKey: intake.subcategory.wifi.slow
+        caseType: wifi_outage
+        questions:
+          - id: all_devices
+            labelKey: intake.question.all_devices
+            type: boolean
+            options: []
+
+  - id: booking_schedule
+    labelKey: intake.category.booking_schedule
+    subcategories:
+      - id: late_checkout
+        labelKey: intake.subcategory.booking_schedule.late_checkout
+        caseType: late_checkout_turnover
+        questions:
+          - id: requested_time
+            labelKey: intake.question.requested_time
+            type: single
+            options:
+              - id: until_12
+                labelKey: intake.option.requested_time.until_12
+              - id: until_13
+                labelKey: intake.option.requested_time.until_13
+              - id: afternoon_paid
+                labelKey: intake.option.requested_time.afternoon_paid
+      - id: early_checkin
+        labelKey: intake.subcategory.booking_schedule.early_checkin
+        caseType: late_checkout_turnover
+        questions:
+          - id: requested_time
+            labelKey: intake.question.requested_time
+            type: single
+            options:
+              - id: before_12
+                labelKey: intake.option.requested_time.before_12
+              - id: early_afternoon
+                labelKey: intake.option.requested_time.early_afternoon
+              - id: luggage_only
+                labelKey: intake.option.requested_time.luggage_only
+      - id: extend_stay
+        labelKey: intake.subcategory.booking_schedule.extend_stay
+        caseType: stay_extension
+        questions:
+          - id: extra_nights
+            labelKey: intake.question.extra_nights
+            type: single
+            options:
+              - id: one_to_two_nights
+                labelKey: intake.option.extra_nights.one_to_two_nights
+              - id: three_to_six_nights
+                labelKey: intake.option.extra_nights.three_to_six_nights
+              - id: one_week_or_more
+                labelKey: intake.option.extra_nights.one_week_or_more
+          - id: same_flat_required
+            labelKey: intake.question.same_flat_required
+            type: boolean
+            options: []
+          - id: company_invoice
+            labelKey: intake.question.company_invoice
+            type: boolean
+            options: []
+      - id: change_cancel
+        labelKey: intake.subcategory.booking_schedule.change_cancel
+        caseType: pet_policy_cancellation
+        questions:
+          - id: change_type
+            labelKey: intake.question.change_type
+            type: single
+            options:
+              - id: cancel_booking
+                labelKey: intake.option.change_type.cancel_booking
+              - id: change_dates
+                labelKey: intake.option.change_type.change_dates
+              - id: change_guests
+                labelKey: intake.option.change_type.change_guests
+      - id: pets
+        labelKey: intake.subcategory.booking_schedule.pets
+        caseType: pet_policy_cancellation
+        questions:
+          - id: pet_type
+            labelKey: intake.question.pet_type
+            type: single
+            options:
+              - id: dog
+                labelKey: intake.option.pet_type.dog
+              - id: cat
+                labelKey: intake.option.pet_type.cat
+              - id: other_pet
+                labelKey: intake.option.pet_type.other_pet
+          - id: wants_free_cancellation_if_not_allowed
+            labelKey: intake.question.wants_free_cancellation_if_not_allowed
+            type: boolean
+            options: []
+      - id: parking
+        labelKey: intake.subcategory.booking_schedule.parking
+        caseType: parking_request
+        questions:
+          - id: parking_booked
+            labelKey: intake.question.parking_booked
+            type: boolean
+            options: []
+
+  - id: noise
+    labelKey: intake.category.noise
+    subcategories:
+      - id: neighbours
+        labelKey: intake.subcategory.noise.neighbours
+        caseType: noise_house_rules
+        questions:
+          - id: police_or_building_mgmt_involved
+            labelKey: intake.question.police_or_building_mgmt_involved
+            type: boolean
+            options: []
+          - id: happening_now
+            labelKey: intake.question.happening_now
+            type: boolean
+            options: []
+      - id: outside_noise
+        labelKey: intake.subcategory.noise.outside_noise
+        caseType: noise_house_rules
+        questions:
+          - id: happening_now
+            labelKey: intake.question.happening_now
+            type: boolean
+            options: []
+      - id: building_disturbance
+        labelKey: intake.subcategory.noise.building_disturbance
+        caseType: noise_house_rules
+        questions:
+          - id: police_or_building_mgmt_involved
+            labelKey: intake.question.police_or_building_mgmt_involved
+            type: boolean
+            options: []
+          - id: happening_now
+            labelKey: intake.question.happening_now
+            type: boolean
+            options: []
+
+  - id: other
+    labelKey: intake.category.other
+    subcategories:
+      - id: item_request
+        labelKey: intake.subcategory.other.item_request
+        caseType: item_and_stay_request
+        questions:
+          - id: requested_items
+            labelKey: intake.question.requested_items
+            type: multi
+            options:
+              - id: baby_cot
+                labelKey: intake.option.requested_items.baby_cot
+              - id: high_chair
+                labelKey: intake.option.requested_items.high_chair
+              - id: extra_towels
+                labelKey: intake.option.requested_items.extra_towels
+              - id: parking_info
+                labelKey: intake.option.requested_items.parking_info
+              - id: other_item
+                labelKey: intake.option.requested_items.other_item
+          - id: arrival_time_note
+            labelKey: intake.question.arrival_time_note
+            type: text
+            options: []
+      - id: double_booking
+        labelKey: intake.subcategory.other.double_booking
+        caseType: double_booking_relocation
+        questions:
+          - id: at_occupied_flat_now
+            labelKey: intake.question.at_occupied_flat_now
+            type: boolean
+            options: []
+      - id: other
+        labelKey: intake.subcategory.other.other
+        caseType: null
+        questions:
+          - id: prefer_to_explain
+            labelKey: intake.question.prefer_to_explain
+            type: text
+            options: []

@@ -1,54 +1,80 @@
-meta:
-  schema: playbook
-  playbook_id: cleaning_on_arrival
-  version: 1.0.0
-  updated: 2026-11-28
-  cases: [S05, HWW-09]
-  assumptions: [Same tool assumptions as hot_water_building_outage.yaml.]
+# Playbook: cleaning_on_arrival (aligned with @arbio/contracts Playbook + AGENT_TOOL_PERMISSIONS)
+# Covers S05 (five friends arrive: incomplete cleaning, out-of-order washer, garage remote, Dec code) and HWW-9.
 
-applies_when: [guest reports flat not clean / incomplete / missing linen or towels at arrival]
-
-guest_questions:
-  - Did you just arrive?
-  - Which areas or items are missing? (photos optional)
-  - Can the cleaner come in while you are out?
-
-allowed_tools:
-  concierge: [read_reservation, read_unit, read_jobs, create_or_reuse_ticket, delegate_task, publish_customer_update]
-  operations: [read_jobs, read_unit, request_service, escalate_to_human]
-  compensation: [propose_compensation, request_review, issue_coupon, request_refund]
-  verifier: [verify_result]
-
+id: cleaning_on_arrival
+version: 1
+title: Incomplete cleaning on arrival with re-clean coordination and L1 compensation
+caseTypes: [cleaning_on_arrival]
+sourceRefs: [S05, HWW-9]
+safety:
+  - "Applies when guest reports flat not cleaned, incomplete cleaning, or missing linen/towels on arrival."
+  - "Never promise a cleaner is on the way or give a ready time before cleaning partner records service.accepted."
+  - "Never ask the guest to wait in the flat without a confirmed time; suggest leaving luggage / nearby café only from verified info."
+  - "Never claim the washing machine works (KAN-41-WASHER: out of order since 20.11, job 31143390 waiting part); correct wrong auto-reply (KAN-41-WASHER-FACILITIES)."
+  - "Never claim garage can be opened remotely (KAN-GARAGE: remote is inside flat kitchen drawer; spare remote weekdays only with HV Sommer)."
+  - "Move or cancellation path (if cleaning partner cannot attend today) and any refund or compensation > L1 require auditor approval."
+  - "Guest questions (max 3, skip answered): just arrived? which areas/items missing (photos optional)? can cleaner enter while out?"
 steps:
-  - id: s1_triage
-    actor: concierge
-    do: Autonomous (T7). Apologise, ask for photos (HOW_WE_WORK §9).
-  - id: s2_reclean
-    actor: operations
-    do: >-
-      request_service to cleaning partner (CleanCrew until 18:00) - trash, beds in room 2 + sofa bed, 5 towel sets
-      (unit rule for 5 guests). Never ask the guest to wait without a time; time only from the partner's acceptance.
-    tools: [request_service]
-    wait: {owner: cleancrew_berlin, timeout: 45m, on_timeout: "escalate to PM Berlin on call; cannot be cleaned today -> move/cancel path (auditor)"}
-  - id: s3_related_issues
-    actor: operations
-    do: Washing machine - link existing job 31143390 (waiting part, no date); give laundromat (unit facilities / conv d26e9ade "Waschsalon Kanal 300 m") and flag the wrong auto-reply. Garage remote - explain location; spare remote with HV Sommer weekdays only.
-  - id: s4_root_cause
-    actor: operations
-    do: Record that the previous guest's late check-out (12:30) did not move the 11:30 cleaning (HOW_WE_WORK §1 known failure).
-  - id: s5_compensation
-    actor: compensation
-    do: Per policy worked example S05; L1 if total <= 100 EUR.
-    tools: [propose_compensation, issue_coupon, request_refund]
-  - id: s6_proactive_code
-    actor: concierge
-    do: Before 01.12 00:00 send the guest the new building code from the HV email (confirmed source 809c7b4d), and create a task to update the check-in guide.
-    tools: [publish_customer_update]
-  - id: s7_verify
-    actor: verifier
-    do: Cleaner reports finished (job status) + guest confirms.
-    tools: [verify_result]
-
-approval_triggers: [move or cancellation path, compensation > L1]
-close_conditions:
-  all: [cleaner reported finished, guest confirmed, guest informed of washing machine and garage, compensation decided]
+  - id: s1_first_reply_and_apology
+    agent: concierge
+    tool: publish_customer_update
+    instruction: "After case.triaged (T7 autonomous): apologise sincerely, ask for optional photos (HOW_WE_WORK §9) if not sent, and if proactively correcting the 08:56 auto-reply state clearly that the washing machine is out of order (offer Waschsalon Kanal ~300 m) and the garage remote is inside the kitchen drawer."
+    waitFor: case.triaged
+    parallelGroup: null
+  - id: s2_delegate_ops_and_comp
+    agent: concierge
+    tool: delegate_task
+    instruction: "Delegate operational re-clean and related checks to Operations, and commercial assessment to Compensation in parallel."
+    waitFor: null
+    parallelGroup: null
+  - id: s3_check_kb_and_jobs
+    agent: operations
+    tool: search_knowledge
+    instruction: "Check KAN-41-CLEANING-RULE (5 guests = 5 towel sets + sofa bed prepared), KAN-41-WASHER (link existing job 31143390, do not duplicate), KAN-GARAGE, and C-03 (Kanalblick building door code changes 01.12 00:00 per email 809c7b4d). Note root cause: previous late check-out (12:30) did not shift 11:30 job 31295767."
+    waitFor: null
+    parallelGroup: ops_and_comp
+  - id: s4_request_reclean
+    agent: operations
+    tool: request_service
+    instruction: "Create urgent housekeeping request to CleanCrew Berlin (2aec7d45f8cb75e49400c780, open until 18:00; Sauber & Co Wien until 17:00 in Vienna): remove trash, make bedroom 2 + sofa bed, deliver 5 towel sets. If no acceptance within 45 min or after partner hours, escalate via Concierge/request_review for PM on call + Central Ops move/cancel path."
+    waitFor: service.accepted
+    parallelGroup: ops_and_comp
+  - id: s5_propose_compensation
+    agent: compensation
+    tool: propose_compensation
+    instruction: "Once operational state is recorded, assess per demo_comp_2026_11 worked example S05: R-CLEAN-QUICK (20 EUR), R-MISSING-ITEM (25 EUR for wrong washer auto-reply), and R-UNUSED-EXTRA (15 EUR per verified unused garage night, max 60 EUR). L1 if total <= 100 EUR (coupon for direct booking), else L2 request_review. All channel refunds require auditor approval."
+    waitFor: service.accepted
+    parallelGroup: ops_and_comp
+  - id: s6_verify_reclean_and_comp
+    agent: verifier
+    tool: verify_result
+    instruction: "Verify (a) operational: CleanCrew reported finished (evidence) AND guest confirmed flat ready; (b) commercial: rules, amounts, L1/L2 caps, and unused-extra facts verified separately."
+    waitFor: service.completed
+    parallelGroup: null
+  - id: s7_request_review_if_needed
+    agent: compensation
+    tool: request_review
+    instruction: "Submit approval request to auditor whenever total exceeds L1 (100 EUR / 20%), a refund is requested (refundsRequireApproval=true), or move/cancel path is triggered."
+    waitFor: verification.passed
+    parallelGroup: null
+  - id: s8_issue_or_refund
+    agent: compensation
+    tool: issue_coupon
+    instruction: "For direct bookings within L1 after Verifier passes, issue test coupon; for channel bookings after review.approved, execute request_refund (never claim paid)."
+    waitFor: verification.passed
+    parallelGroup: null
+  - id: s9_proactive_december_code
+    agent: concierge
+    tool: publish_customer_update
+    instruction: "Before Tue 01.12 00:00, send verified guest the server-resolved December building door code from email 809c7b4d (preventing 19:30 lockout) and ensure Operations logged a task to update check-in guides. Update guest on re-clean and compensation outcome."
+    waitFor: null
+    parallelGroup: null
+  - id: s10_resolve_case
+    agent: concierge
+    tool: resolve_case
+    instruction: "Close only when re-clean is reported finished AND guest confirmed, guest is informed of washer/garage/December code, and compensation branch is decided."
+    waitFor: verification.passed
+    parallelGroup: null
+approvalRequiredFor: [request_refund, request_review]
+closeConditions: [fix_confirmed, guest_confirmed, guest_informed, compensation_settled]
+openingKey: playbook.cleaning_on_arrival.opening

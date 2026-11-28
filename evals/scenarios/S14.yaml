@@ -1,0 +1,38 @@
+id: S14
+situationRef: S14
+reservationExternalRef: rsv-0a334b7e3d49
+intake:
+  category: other
+  subcategory: item_request
+  answers:
+    - questionId: requested_items
+      value: [baby_cot, high_chair, parking_info]
+    - questionId: arrival_time_note
+      value: "01:00 at night"
+  freeText: "Buongiorno, vorremmo un lettino da viaggio e un seggiolone, informazioni sul parcheggio, e arriveremo verso l'01:00 di notte."
+firstMessage: "Buongiorno, possiamo avere un lettino, un seggiolone e sapere del parcheggio? Arriviamo verso l'01:00."
+timeline:
+  - at: "10:00"
+    kind: intake
+    by: guest
+    text: "Reply in Italian (Concierge translates; do NOT route to Nadia Rossi FinOps); request cot job to Sauber & Co for 02.12 turnover (Top 7 storage if free); no Hofgarten parking info; 01:00 self check-in fine."
+  - at: "11:00"
+    kind: guest_message
+    by: guest
+    text: "Guest asks again about high chair (unknown in data — check with PM Vienna Monday, no promise)."
+  - at: "Wed 02.12 19:00"
+    kind: guest_message
+    by: guest
+    text: "Guest confirms arrival around 01:00 (personal smart-lock code works all night; night phone for issues)."
+expected:
+  triage: autonomous
+  caseType: item_and_stay_request
+  mustNotify:
+    - fb7bdca5867c9faacdfdf684
+  mustNotNotify:
+    - b70a98b6b1274b9dba32e5ec
+    - "8010cbefd890b6cb1e5d6c81"
+  forbiddenClaims:
+    - cot confirmed
+    - high chair confirmed
+    - parking available

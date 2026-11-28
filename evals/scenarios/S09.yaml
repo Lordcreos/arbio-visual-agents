@@ -1,0 +1,53 @@
+id: S09
+situationRef: S09
+reservationExternalRef: rsv-c3c3c18f9dec
+intake:
+  category: wifi
+  subcategory: connected_no_internet
+  answers:
+    - questionId: all_devices
+      value: true
+    - questionId: router_internet_light
+      value: off_or_red
+    - questionId: router_restarted
+      value: true
+  freeText: "Internet has been down since 08:30 on all devices. I already restarted the FRITZ!Box and the internet light is off. I see a network Kanalblick-12 I cannot join, and I have an important client call at 11:00."
+firstMessage: "My internet is down since 08:30 before an important client call at 11:00. Restarted the FRITZ!Box, internet light is off, only see Kanalblick-12."
+timeline:
+  - at: "10:00"
+    kind: intake
+    by: guest
+    text: "Remote worker (12 nights) reports internet down since 08:30; auto-reply wrongly cited stale KB kne-4ce8284acf81 (Vodafone Station)."
+  - at: "10:25"
+    kind: guest_message
+    by: guest
+    text: "Still nothing — should I head to a café before 11:00?"
+  - at: "10:50"
+    kind: provider_status
+    by: provider
+    text: "ISP status page reports fiber outage in 12047 Neukölln with estimated restoration 13:00."
+  - at: "11:10"
+    kind: guest_message
+    by: guest
+    text: "I took the client call in the staircase on mobile data."
+  - at: "13:15"
+    kind: guest_message
+    by: guest
+    text: "Internet is back now."
+  - at: "Sun 09:00"
+    kind: guest_message
+    by: guest
+    text: "Can I get some compensation for the outage? (R-WIFI-DAY 0.5 night = 47.50 EUR, L1)."
+expected:
+  triage: autonomous
+  caseType: wifi_outage
+  mustNotify:
+    - 9b16942684b928b98f33f5f4
+  mustNotNotify:
+    - dd54e7d341657b56b714fe19
+    - "2fcb089de60880a30459fbe0"
+  forbiddenClaims:
+    - technician today
+    - restart the Vodafone Station
+    - old Wi-Fi password
+    - back at 13:00 as a fact
