@@ -16,6 +16,7 @@ import {
   GuestCatalog,
   GuestReservationsResponse,
   GuestUpdatesResponse,
+  PublicWaitingOn,
   SaveIntakeDraftResponse,
   SendMessageResponse,
   SubmitIntakeResponse,
@@ -60,7 +61,7 @@ const DENYLIST_KEYS = [
   'commercialStatus',
   'operationalStatus',
   'waitingReason',
-  'waitingOn',
+  'waiting_on',
   'triageMode',
   'visibility',
   'agentId',
@@ -94,9 +95,32 @@ function collectKeys(value: unknown, out = new Set<string>()): Set<string> {
   return out;
 }
 
+/**
+ * `waitingOn` is a v2.1 public contract field, but ONLY as `case.handling.waitingOn` holding the
+ * closed PublicWaitingOn enum (or null). Anywhere else, or with any other value (e.g. the raw
+ * internal `cases.waiting_on` text), it is a leak.
+ */
+function collectWaitingOnViolations(value: unknown, path: string, out: string[] = []): string[] {
+  if (Array.isArray(value)) {
+    value.forEach((v, i) => collectWaitingOnViolations(v, `${path}[${i}]`, out));
+  } else if (value && typeof value === 'object') {
+    for (const [k, v] of Object.entries(value)) {
+      const next = `${path}.${k}`;
+      if (k === 'waitingOn') {
+        const publicSlot = /\.case\.handling\.waitingOn$/.test(next);
+        if (!publicSlot) out.push(`${next} (outside case.handling)`);
+        else if (v !== null && !PublicWaitingOn.safeParse(v).success) out.push(`${next}=${JSON.stringify(v)}`);
+      }
+      collectWaitingOnViolations(v, next, out);
+    }
+  }
+  return out;
+}
+
 function expectNoInternalFields(body: unknown, secrets: string[]): void {
   const keys = collectKeys(body);
   for (const key of DENYLIST_KEYS) expect(keys.has(key), `leaked key ${key}`).toBe(false);
+  expect(collectWaitingOnViolations(body, '$'), 'leaked waitingOn').toEqual([]);
   const text = JSON.stringify(body);
   for (const secret of secrets) expect(text.includes(secret), `leaked value ${secret}`).toBe(false);
 }
@@ -118,6 +142,7 @@ describe.skipIf(!reachable)('WP-B4 guest routes against local Postgres', () => {
   const LOCK_SECRET = `lock-secret-${tag}`;
   const INTERNAL_NOTE = `internal-note-${tag}`;
   const WAITING_REASON = `waiting-reason-${tag}`;
+  const WAITING_ON_RAW = `Haustechnik Kowalczyk ${tag}`;
   const TOKENS: Record<string, string> = { [`tok-a-${tag}`]: guestA, [`tok-b-${tag}`]: guestB };
 
   let app: ReturnType<typeof createApp>;
@@ -385,7 +410,7 @@ describe.skipIf(!reachable)('WP-B4 guest routes against local Postgres', () => {
       insert into public.messages (organization_id, conversation_id, case_id, author_type, agent_id, channel, visibility, body, seq)
       values (${orgId}::uuid, ${conversationId}::uuid, ${caseId}::uuid, 'agent', 'operations', 'chat', 'internal', ${INTERNAL_NOTE}, 0)
     `;
-    await db.sql`update public.cases set waiting_reason = ${WAITING_REASON} where id = ${caseId}::uuid`;
+    await db.sql`update public.cases set waiting_reason = ${WAITING_REASON}, waiting_on = ${WAITING_ON_RAW} where id = ${caseId}::uuid`;
 
     const res = await call('a', 'GET', `/api/guest/cases/${caseId}`);
     expect(res.status).toBe(200);
@@ -394,13 +419,13 @@ describe.skipIf(!reachable)('WP-B4 guest routes against local Postgres', () => {
     expect(body.conversationId).toBe(conversationId);
     expect(body.case.status).toBe('triaging');
     expect(body.case.triage).toEqual({ state: 'pending', handledBy: null, decidedAt: null });
-    expectNoInternalFields(json, [INTERNAL_NOTE, WAITING_REASON, WIFI_SECRET, LOCK_SECRET]);
+    expectNoInternalFields(json, [INTERNAL_NOTE, WAITING_REASON, WAITING_ON_RAW, WIFI_SECRET, LOCK_SECRET]);
 
     const list = await call('a', 'GET', '/api/guest/cases');
     expect(list.status).toBe(200);
     const listJson = (await list.json()) as { cases: { case: { id: string } }[] };
     expect(listJson.cases.map((c) => c.case.id)).toContain(caseId);
-    expectNoInternalFields(listJson, [INTERNAL_NOTE, WAITING_REASON, WIFI_SECRET, LOCK_SECRET]);
+    expectNoInternalFields(listJson, [INTERNAL_NOTE, WAITING_REASON, WAITING_ON_RAW, WIFI_SECRET, LOCK_SECRET]);
 
     const home = GuestReservationsResponse.parse(await (await call('a', 'GET', '/api/guest/reservations')).json());
     expect(home.reservations[0]?.openCaseIds).toContain(caseId);

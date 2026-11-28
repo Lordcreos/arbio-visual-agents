@@ -44,6 +44,7 @@ const resolutionWorker = createResolutionWorker({
   toolExecutor,
   modelAdapter,
   logger,
+  databaseUrl: env.DATABASE_URL,
 });
 resolutionWorker.start();
 
@@ -63,7 +64,7 @@ const server = serve({ fetch: app.fetch, port: env.API_PORT }, (info) => {
 
 async function shutdown(signal: string): Promise<void> {
   logger.info('server.shutdown', { signal });
-  resolutionWorker.stop();
+  await resolutionWorker.stop();
   server.close();
   await db.close();
 }

@@ -28,13 +28,19 @@ interface RawProfileRow {
   locale: string;
 }
 
-export function createDatabase(databaseUrl: string): Database {
+export function createDatabase(
+  databaseUrl: string,
+  options?: { poolMax?: number },
+): Database {
   if (!databaseUrl || databaseUrl.trim().length === 0) {
     throw new Error('DATABASE_URL is required to initialize the database client.');
   }
 
+  const rawPoolMax = options?.poolMax ?? Number.parseInt(process.env['DB_POOL_MAX'] ?? '25', 10);
+  const poolMax = Number.isFinite(rawPoolMax) && rawPoolMax >= 5 ? Math.min(rawPoolMax, 100) : 25;
+
   const sql = postgres(databaseUrl, {
-    max: 10,
+    max: poolMax,
     idle_timeout: 20,
     connect_timeout: 10,
     onnotice: false,

@@ -1,14 +1,25 @@
 /**
- * Domain seed (WP-B2). Loads into the local Supabase database:
- *   - the Arbio importer output (`ArbioFixtures`): property hierarchy, units, reservations,
- *     people and cleaning/repair jobs;
- *   - knowledge/*.yaml (schemas of @arbio/contracts) and knowledge/agents/*.md as
- *     `knowledge_documents`;
+ * Domain seed (WP-B2 / Contracts v2.1). Loads into the local Supabase database:
+ *   - the Arbio importer output (`ArbioFixtures`): property hierarchy (with IANA timezone & country),
+ *     units (with inherited timezone & country), reservations, people, and cleaning/repair jobs;
+ *   - ALL knowledge documents under `knowledge/` validated strictly against `@arbio/contracts` v2.1:
+ *       * guest_catalog.yaml           -> GuestCatalog
+ *       * cases.yaml                   -> CaseCatalog
+ *       * triage.yaml                  -> TriageRules
+ *       * routing.yaml                 -> Routing (with defaultQueueRef + timezones)
+ *       * compensation_policy.yaml     -> CompensationPolicy (with tiers)
+ *       * first_reply_templates.yaml   -> FirstReplyTemplates (with emergencyNumbersByCountry)
+ *       * service_standards.yaml       -> ServiceStandards
+ *       * service_rubric.yaml          -> ServiceRubric
+ *       * playbooks/*.yaml             -> Playbook
+ *       * kb/*.yaml                    -> KbEntry[]
+ *       * agents/<agentId>.md          -> agent_instructions (ALL 7 AGENT_IDS required)
+ *       * agents/<agentId>.yaml (opt.) -> AgentDefinition
  *   - the link between the seeded guest account and the demo reservations.
  *
  * Everything is validated with the contract schemas BEFORE the first write and written in one
  * transaction. It is idempotent: rows are upserted by (organization, external ref).
- * It fails loudly when configuration or an input file is missing; there is no fallback data.
+ * It fails loudly when configuration, an input file, or schema validation fails; there is no fallback data.
  *
  * Run it after `supabase db reset` (which creates the organization and the accounts):
  *   DATABASE_URL=postgresql://postgres:postgres@127.0.0.1:56322/postgres node seed.ts
@@ -21,15 +32,22 @@ import postgres from 'postgres';
 import { parse as parseYaml } from 'yaml';
 import {
   AGENT_IDS,
+  AgentDefinition,
   AgentId,
   ArbioFixtures,
   CaseCatalog,
   CompensationPolicy,
+  FirstReplyTemplates,
   GuestCatalog,
+  IanaTimezone,
   KbEntry,
   Playbook,
   Routing,
+  ServiceRubric,
+  ServiceStandards,
   TriageRules,
+  type KnowledgeDocumentKind,
+  type PropertyNode,
 } from '@arbio/contracts';
 
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
@@ -117,56 +135,121 @@ function loadFixtures(config: SeedConfig): ArbioFixtures {
   return parseWith(ArbioFixtures, JSON.parse(raw) as unknown, config.fixturesPath);
 }
 
-type KnowledgeKind =
-  | 'guest_catalog'
-  | 'cases'
-  | 'triage'
-  | 'routing'
-  | 'playbook'
-  | 'compensation_policy'
-  | 'kb_entry'
-  | 'agent_instructions';
-
 interface KnowledgeDocument {
-  kind: KnowledgeKind;
+  kind: KnowledgeDocumentKind;
   docId: string;
   version: number;
   body: unknown;
   sourcePath: string;
 }
 
-function listFiles(dir: string, extensions: readonly string[]): string[] {
+interface RoutingTimezoneMeta {
+  defaultTimezone: string | null;
+  cityTimezones: Readonly<Record<string, string>>;
+  propertyTimezones: Readonly<Record<string, string>>;
+}
+
+interface LoadedKnowledge {
+  documents: KnowledgeDocument[];
+  routing: Routing;
+  routingTimezones: RoutingTimezoneMeta;
+}
+
+function parseRoutingTimezoneMeta(rawRouting: unknown, filePath: string): RoutingTimezoneMeta {
+  if (!rawRouting || typeof rawRouting !== 'object') {
+    return { defaultTimezone: null, cityTimezones: {}, propertyTimezones: {} };
+  }
+  const obj = rawRouting as Record<string, unknown>;
+  const defaultTimezone =
+    typeof obj['defaultTimezone'] === 'string' && obj['defaultTimezone'].trim().length > 0
+      ? parseWith(IanaTimezone, obj['defaultTimezone'].trim(), `${filePath}#defaultTimezone`)
+      : null;
+
+  const parseTzMap = (raw: unknown, label: string): Record<string, string> => {
+    const out: Record<string, string> = {};
+    if (raw === undefined || raw === null) return out;
+    if (typeof raw !== 'object' || Array.isArray(raw)) {
+      throw new Error(`${filePath}#${label} must be a map of key -> IANA timezone.`);
+    }
+    for (const [k, v] of Object.entries(raw as Record<string, unknown>)) {
+      out[k] = parseWith(IanaTimezone, v, `${filePath}#${label}.${k}`);
+    }
+    return out;
+  };
+
+  return {
+    defaultTimezone,
+    cityTimezones: parseTzMap(obj['cityTimezones'], 'cityTimezones'),
+    propertyTimezones: parseTzMap(obj['propertyTimezones'], 'propertyTimezones'),
+  };
+}
+
+function listFiles(dir: string, extensions: readonly string[], options?: { required?: boolean }): string[] {
+  const required = options?.required ?? true;
   if (!existsSync(dir)) {
+    if (!required) return [];
     throw new Error(`Required knowledge directory not found: ${dir}`);
   }
   const files = readdirSync(dir)
     .filter((entry) => extensions.some((ext) => entry.endsWith(ext)))
     .sort();
-  if (files.length === 0) {
+  if (required && files.length === 0) {
     throw new Error(`Knowledge directory ${dir} has no ${extensions.join(' / ')} files.`);
   }
   return files.map((entry) => path.join(dir, entry));
 }
 
-function loadKnowledge(config: SeedConfig): KnowledgeDocument[] {
+function loadKnowledge(config: SeedConfig): LoadedKnowledge {
   const dir = config.knowledgeDir;
   const hint = 'Set ARBIO_KNOWLEDGE_DIR to the knowledge/ directory (owned by track/ops-logic).';
   const relative = (filePath: string) => path.relative(dir, filePath);
   const yaml = (filePath: string): unknown => parseYaml(readRequiredFile(filePath, hint));
   const documents: KnowledgeDocument[] = [];
 
-  const single = <T extends { version: number }>(file: string, kind: KnowledgeKind, schema: Schema<T>) => {
+  const single = <T extends { version: number }>(file: string, kind: KnowledgeDocumentKind, schema: Schema<T>): T => {
     const filePath = path.join(dir, file);
     const body = parseWith(schema, yaml(filePath), filePath);
     documents.push({ kind, docId: kind, version: body.version, body, sourcePath: relative(filePath) });
+    return body;
   };
+
   single('guest_catalog.yaml', 'guest_catalog', GuestCatalog);
   single('cases.yaml', 'cases', CaseCatalog);
   single('triage.yaml', 'triage', TriageRules);
-  single('routing.yaml', 'routing', Routing);
+
+  const routingPath = path.join(dir, 'routing.yaml');
+  const rawRouting = yaml(routingPath);
+  const routing = parseWith(Routing, rawRouting, routingPath);
+  const routingTimezones = parseRoutingTimezoneMeta(rawRouting, routingPath);
+  documents.push({
+    kind: 'routing',
+    docId: 'routing',
+    version: routing.version,
+    body: routing,
+    sourcePath: relative(routingPath),
+  });
+
+  single('first_reply_templates.yaml', 'first_reply_templates', FirstReplyTemplates);
+  single('service_standards.yaml', 'service_standards', ServiceStandards);
+  single('service_rubric.yaml', 'service_rubric', ServiceRubric);
+
+  // Enforce v2.1 routing invariants loudly so incomplete routing configs never seed silently.
+  if (!routing.defaultQueueRef || routing.defaultQueueRef.trim().length === 0) {
+    throw new Error(
+      `${routingPath} must declare a non-empty defaultQueueRef (contracts v2.1).`,
+    );
+  }
+  if (!routingTimezones.defaultTimezone) {
+    throw new Error(
+      `${routingPath} must declare a valid IANA defaultTimezone (contracts v2.1).`,
+    );
+  }
 
   const policyPath = path.join(dir, 'compensation_policy.yaml');
   const policy = parseWith(CompensationPolicy, yaml(policyPath), policyPath);
+  if (!policy.tiers || policy.tiers.length === 0) {
+    throw new Error(`${policyPath} must declare compensation tiers (contracts v2.1).`);
+  }
   documents.push({
     kind: 'compensation_policy',
     docId: policy.id,
@@ -200,7 +283,7 @@ function loadKnowledge(config: SeedConfig): KnowledgeDocument[] {
     }
   }
 
-  // agents/<agentId>.md: role instructions for each agent present in knowledge/agents/.
+  // agents/<agentId>.md: role instructions — ALL 7 AGENT_IDS must be present and non-empty.
   const loadedAgents = new Set<string>();
   for (const filePath of listFiles(path.join(dir, 'agents'), ['.md'])) {
     const stem = path.basename(filePath, '.md');
@@ -218,9 +301,21 @@ function loadKnowledge(config: SeedConfig): KnowledgeDocument[] {
   }
   const missingAgents = AGENT_IDS.filter((id) => !loadedAgents.has(id));
   if (missingAgents.length > 0) {
-    console.warn(
-      `Warning: knowledge/agents/ is missing instruction files for contracts v2 agents: ${missingAgents.join(', ')}`,
+    throw new Error(
+      `knowledge/agents/ is missing required instruction files for agents: ${missingAgents.join(', ')}`,
     );
+  }
+
+  // Optional agents/<agentId>.yaml: data-driven AgentDefinition overrides (v2.1).
+  for (const filePath of listFiles(path.join(dir, 'agents'), ['.yaml', '.yml'], { required: false })) {
+    const def = parseWith(AgentDefinition, yaml(filePath), filePath);
+    documents.push({
+      kind: 'agent_definition',
+      docId: def.id,
+      version: 1,
+      body: def,
+      sourcePath: relative(filePath),
+    });
   }
 
   const seen = new Set<string>();
@@ -229,7 +324,58 @@ function loadKnowledge(config: SeedConfig): KnowledgeDocument[] {
     if (seen.has(key)) throw new Error(`Duplicate knowledge document ${key} (${doc.sourcePath}).`);
     seen.add(key);
   }
-  return documents;
+  return { documents, routing, routingTimezones };
+}
+
+/**
+ * Resolves IANA timezone for every PropertyNode from fixtures + routing.yaml
+ * (explicit node.timezone -> routing.propertyTimezones -> routing.cityTimezones ->
+ *  parent node timezone -> child propertyTimezones for city nodes -> fixtures/routing defaultTimezone).
+ * Fails loudly if a resolved timezone is not a valid IANA identifier.
+ */
+function resolvePropertyNodeGeo(
+  orderedNodes: readonly PropertyNode[],
+  routingTimezones: RoutingTimezoneMeta,
+  defaultTimezone: string | null,
+): Map<string, { timezone: string | null; country: string | null }> {
+  const byPmsId = new Map<string, PropertyNode>(orderedNodes.map((n) => [n.pmsId, n]));
+  const cityTimezones = routingTimezones.cityTimezones;
+  const propertyTimezones = routingTimezones.propertyTimezones;
+
+  // Build reverse map from city node pmsId -> timezone inferred from its child properties in routing.yaml
+  // (handles localized city names such as "Wien" vs "Vienna" purely from data without hardcoding).
+  const childInferredTz = new Map<string, string>();
+  for (const node of orderedNodes) {
+    const directPropTz = node.timezone ?? propertyTimezones[node.externalRef];
+    if (!directPropTz) continue;
+    let parentId = node.parentPmsId;
+    while (parentId) {
+      if (!childInferredTz.has(parentId)) {
+        childInferredTz.set(parentId, directPropTz);
+      }
+      parentId = byPmsId.get(parentId)?.parentPmsId ?? null;
+    }
+  }
+
+  const resolved = new Map<string, { timezone: string | null; country: string | null }>();
+  for (const node of orderedNodes) {
+    const parentGeo = node.parentPmsId ? resolved.get(node.parentPmsId) : undefined;
+    const rawTz =
+      node.timezone ??
+      propertyTimezones[node.externalRef] ??
+      (node.city ? cityTimezones[node.city] : undefined) ??
+      parentGeo?.timezone ??
+      childInferredTz.get(node.pmsId) ??
+      defaultTimezone ??
+      null;
+
+    const timezone = rawTz ? parseWith(IanaTimezone, rawTz, `property_node:${node.externalRef}.timezone`) : null;
+    const rawCountry = node.country ?? parentGeo?.country ?? null;
+    const country = rawCountry ? rawCountry.trim().toUpperCase() : null;
+
+    resolved.set(node.pmsId, { timezone, country });
+  }
+  return resolved;
 }
 
 /** Parents before children, so self-referencing foreign keys hold whatever the insert batching. */
@@ -281,7 +427,17 @@ async function main(): Promise<void> {
   assertLocalDatabase(config);
 
   const fixtures = loadFixtures(config);
-  const knowledge = loadKnowledge(config);
+  const { documents: knowledge, routingTimezones } = loadKnowledge(config);
+
+  const orderedProperties = parentsFirst(
+    fixtures.properties,
+    (node) => node.pmsId,
+    (node) => node.parentPmsId,
+  );
+  const orgDefaultTimezone = fixtures.source.defaultTimezone ?? routingTimezones.defaultTimezone ?? null;
+  const orgDefaultCountry = fixtures.source.defaultCountry ?? null;
+  const orgCasePrefix = fixtures.source.caseReferencePrefix ?? null;
+  const propertyGeo = resolvePropertyNodeGeo(orderedProperties, routingTimezones, orgDefaultTimezone);
 
   // One connection: the whole seed is a single transaction.
   const sql = postgres(config.databaseUrl, { max: 1, onnotice: () => undefined });
@@ -326,53 +482,62 @@ async function main(): Promise<void> {
 
     await sql`
       update public.organizations
-         set external_ref = ${fixtures.source.organisationId}
+         set external_ref = ${fixtures.source.organisationId},
+             default_timezone = coalesce(${orgDefaultTimezone}, default_timezone),
+             default_country = coalesce(${orgDefaultCountry}, default_country),
+             case_reference_prefix = coalesce(${orgCasePrefix}, case_reference_prefix)
        where id = ${organizationId}
-         and external_ref is distinct from ${fixtures.source.organisationId}
     `;
 
-    // Property hierarchy (city → property → building).
+    // Property hierarchy (city → property → building) with resolved IANA timezone & country.
     await upsert(
       'property_nodes',
-      parentsFirst(
-        fixtures.properties,
-        (node) => node.pmsId,
-        (node) => node.parentPmsId,
-      ).map((node) => ({
-        organization_id: organizationId,
-        external_ref: node.externalRef,
-        layer: node.layer,
-        pms_id: node.pmsId,
-        parent_pms_id: node.parentPmsId,
-        name: node.name,
-        city: node.city,
-        country: node.country,
-        full_address: node.fullAddress,
-        operational_notes: node.operationalNotes,
-      })),
+      orderedProperties.map((node) => {
+        const geo = propertyGeo.get(node.pmsId);
+        return {
+          organization_id: organizationId,
+          external_ref: node.externalRef,
+          layer: node.layer,
+          pms_id: node.pmsId,
+          parent_pms_id: node.parentPmsId,
+          name: node.name,
+          city: node.city,
+          country: geo?.country ?? node.country,
+          timezone: geo?.timezone ?? null,
+          full_address: node.fullAddress,
+          operational_notes: node.operationalNotes,
+        };
+      }),
       ['organization_id', 'external_ref'],
     );
 
     await upsert(
       'units',
-      fixtures.units.map((unit) => ({
-        organization_id: organizationId,
-        external_ref: unit.externalRef,
-        pms_id: unit.pmsId,
-        parent_pms_id: unit.parentPmsId,
-        listing_ref: unit.listingRef,
-        sku: unit.sku,
-        name: unit.name,
-        unit_type: unit.unitType,
-        floor: unit.floor,
-        location_in_building: unit.locationInBuilding,
-        max_occupancy: unit.maxOccupancy,
-        max_pets_allowed: unit.maxPetsAllowed,
-        technical: json(unit.technical),
-        wifi: unit.wifi === null ? null : json(unit.wifi),
-        operational_notes: unit.operationalNotes,
-        check_in_steps: json(unit.checkInSteps),
-      })),
+      fixtures.units.map((unit) => {
+        const parentGeo = unit.parentPmsId ? propertyGeo.get(unit.parentPmsId) : undefined;
+        const unitTz = unit.timezone ?? parentGeo?.timezone ?? orgDefaultTimezone;
+        const unitCountry = unit.country ?? parentGeo?.country ?? orgDefaultCountry;
+        return {
+          organization_id: organizationId,
+          external_ref: unit.externalRef,
+          pms_id: unit.pmsId,
+          parent_pms_id: unit.parentPmsId,
+          listing_ref: unit.listingRef,
+          sku: unit.sku,
+          name: unit.name,
+          unit_type: unit.unitType,
+          floor: unit.floor,
+          location_in_building: unit.locationInBuilding,
+          max_occupancy: unit.maxOccupancy,
+          max_pets_allowed: unit.maxPetsAllowed,
+          technical: json(unit.technical),
+          wifi: unit.wifi === null ? null : json(unit.wifi),
+          operational_notes: unit.operationalNotes,
+          check_in_steps: json(unit.checkInSteps),
+          timezone: unitTz,
+          country: unitCountry,
+        };
+      }),
       ['organization_id', 'external_ref'],
     );
 
@@ -510,6 +675,12 @@ async function main(): Promise<void> {
     const byKind = await sql<{ kind: string; n: number }[]>`
       select kind, count(*)::int as n from public.knowledge_documents group by kind order by kind
     `;
+    const propZones = await sql<{ layer: string; name: string; country: string | null; timezone: string | null }[]>`
+      select layer, name, country, timezone
+        from public.property_nodes
+       where organization_id = ${organizationId}
+       order by layer, name
+    `;
     const linked = await sql<{ external_ref: string; lifecycle_state: string; listing_name: string }[]>`
       select external_ref, lifecycle_state, listing_name
         from public.reservations
@@ -522,6 +693,10 @@ async function main(): Promise<void> {
     console.log(`  knowledge: ${config.knowledgeDir}`);
     console.table(counts);
     console.table(Object.fromEntries(byKind.map((row) => [`knowledge_documents.${row.kind}`, row.n])));
+    console.log('Property nodes (country / timezone):');
+    for (const row of propZones) {
+      console.log(`  ${row.layer.padEnd(9)} ${row.name.padEnd(28)} ${(row.country ?? '--').padEnd(4)} ${row.timezone ?? 'null'}`);
+    }
     console.log(`Guest ${config.guestEmail} is linked to:`);
     for (const row of linked) {
       console.log(`  ${row.external_ref}  ${row.lifecycle_state.padEnd(12)} ${row.listing_name}`);

@@ -9,17 +9,25 @@
     "start": "node --env-file-if-exists=../../.env dist/index.js",
     "build": "tsc -p tsconfig.build.json",
     "typecheck": "tsc -p tsconfig.json --noEmit",
-    "test": "vitest run"
+    "test": "vitest run",
+    "demo:run": "node --env-file-if-exists=../../.env --import tsx scripts/run-demo.ts"
   },
   "dependencies": {
+    "@ai-sdk/google": "^4.0.128",
     "@arbio/contracts": "workspace:*",
     "@hono/node-server": "^2.1.11",
+    "@langchain/langgraph": "^1.7.5",
+    "@langchain/langgraph-checkpoint-postgres": "^1.1.4",
     "@supabase/supabase-js": "^2.119.2",
+    "ai": "^7.0.184",
     "hono": "^4.13.23",
+    "pg": "^8.23.1",
     "postgres": "^4.1.1",
+    "yaml": "^2.7.0",
     "zod": "^4.6.7"
   },
   "devDependencies": {
+    "@types/pg": "^8.23.1",
     "tsx": "^4.23.15"
   }
 }
