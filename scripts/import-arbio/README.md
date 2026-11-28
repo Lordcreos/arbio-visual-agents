@@ -16,7 +16,7 @@ From the repository root:
 
 ```bash
 nvm use
-pnpm --filter @arbio/import-arbio import
+pnpm --filter @arbio/import-arbio run import
 pnpm --filter @arbio/import-arbio build
 pnpm --filter @arbio/import-arbio typecheck
 pnpm --filter @arbio/import-arbio test
