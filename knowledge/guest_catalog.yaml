@@ -13,6 +13,12 @@ categories:
       - id: hot_water
         labelKey: intake.subcategory.apartment_equipment.hot_water
         caseType: building_outage
+        summaryPhrases:
+          en: "the hot water issue"
+          de: "das Warmwasserproblem"
+          es: "el problema con el agua caliente"
+          it: "il problema con l'acqua calda"
+          fr: "le problème d'eau chaude"
         questions:
           - id: radiators_also_cold
             labelKey: intake.question.radiators_also_cold
@@ -35,6 +41,12 @@ categories:
       - id: heating_ac
         labelKey: intake.subcategory.apartment_equipment.heating_ac
         caseType: unit_heating_failure
+        summaryPhrases:
+          en: "the heating or air conditioning issue"
+          de: "das Heizungs- oder Klimaproblem"
+          es: "el problema con la calefacción o el aire acondicionado"
+          it: "il problema con il riscaldamento o la climatizzazione"
+          fr: "le problème de chauffage ou de climatisation"
         questions:
           - id: anyone_in_danger
             labelKey: intake.question.anyone_in_danger
@@ -57,6 +69,12 @@ categories:
       - id: power_water
         labelKey: intake.subcategory.apartment_equipment.power_water
         caseType: building_outage
+        summaryPhrases:
+          en: "the power or water outage"
+          de: "den Strom- oder Wasserausfall"
+          es: "el corte de luz o agua"
+          it: "l'interruzione di corrente o acqua"
+          fr: "la coupure d'électricité ou d'eau"
         questions:
           - id: anyone_in_danger
             labelKey: intake.question.anyone_in_danger
@@ -79,6 +97,12 @@ categories:
       - id: appliance
         labelKey: intake.subcategory.apartment_equipment.appliance
         caseType: appliance_broken
+        summaryPhrases:
+          en: "the broken apartment appliance"
+          de: "das defekte Haushaltsgerät"
+          es: "el electrodoméstico averiado"
+          it: "l'elettrodomestico guasto"
+          fr: "l'appareil électroménager en panne"
         questions:
           - id: which_appliance
             labelKey: intake.question.which_appliance
@@ -111,6 +135,12 @@ categories:
       - id: mould_damp
         labelKey: intake.subcategory.apartment_equipment.mould_damp
         caseType: health_mould
+        summaryPhrases:
+          en: "the mould or dampness report"
+          de: "die Meldung zu Schimmel oder Feuchtigkeit"
+          es: "el reporte de moho o humedad"
+          it: "la segnalazione di muffa o umidità"
+          fr: "le signalement de moisissure ou d'humidité"
         questions:
           - id: health_affected
             labelKey: intake.question.health_affected
@@ -133,6 +163,12 @@ categories:
       - id: pests
         labelKey: intake.subcategory.apartment_equipment.pests
         caseType: pests_infestation
+        summaryPhrases:
+          en: "the pest report"
+          de: "die Schädlingsmeldung"
+          es: "el reporte de plagas"
+          it: "la segnalazione di parassiti"
+          fr: "le signalement de nuisibles"
         questions:
           - id: bites_or_bugs_seen
             labelKey: intake.question.bites_or_bugs_seen
@@ -155,6 +191,12 @@ categories:
       - id: safety_device
         labelKey: intake.subcategory.apartment_equipment.safety_device
         caseType: safety_device_chirp
+        summaryPhrases:
+          en: "the smoke or safety alarm issue"
+          de: "das Problem mit dem Rauch- oder Sicherheitsmelder"
+          es: "la incidencia con el detector de humo o seguridad"
+          it: "il problema con il rilevatore di fumo o sicurezza"
+          fr: "le problème avec le détecteur de fumée ou de sécurité"
         questions:
           - id: anyone_in_danger
             labelKey: intake.question.anyone_in_danger
@@ -175,6 +217,12 @@ categories:
       - id: not_cleaned
         labelKey: intake.subcategory.cleaning.not_cleaned
         caseType: cleaning_on_arrival
+        summaryPhrases:
+          en: "the apartment cleaning on arrival"
+          de: "die fehlende Reinigung bei Ankunft"
+          es: "la limpieza del apartamento a la llegada"
+          it: "la pulizia dell'appartamento all'arrivo"
+          fr: "le ménage de l'appartement à l'arrivée"
         questions:
           - id: just_arrived
             labelKey: intake.question.just_arrived
@@ -201,6 +249,12 @@ categories:
       - id: incomplete_cleaning
         labelKey: intake.subcategory.cleaning.incomplete_cleaning
         caseType: cleaning_on_arrival
+        summaryPhrases:
+          en: "the incomplete cleaning on arrival"
+          de: "die unvollständige Reinigung bei Ankunft"
+          es: "la limpieza incompleta a la llegada"
+          it: "la pulizia incompleta all'arrivo"
+          fr: "le ménage incomplet à l'arrivée"
         questions:
           - id: just_arrived
             labelKey: intake.question.just_arrived
@@ -227,6 +281,12 @@ categories:
       - id: missing_linen
         labelKey: intake.subcategory.cleaning.missing_linen
         caseType: cleaning_on_arrival
+        summaryPhrases:
+          en: "the missing towels or bed linen"
+          de: "die fehlenden Handtücher oder Bettwäsche"
+          es: "las toallas o ropa de cama faltantes"
+          it: "gli asciugamani o la biancheria mancanti"
+          fr: "les serviettes ou le linge de lit manquants"
         questions:
           - id: just_arrived
             labelKey: intake.question.just_arrived
@@ -253,6 +313,12 @@ categories:
       - id: compensation_claim
         labelKey: intake.subcategory.payments.compensation_claim
         caseType: compensation_followup
+        summaryPhrases:
+          en: "your compensation or refund request"
+          de: "Ihre Entschädigungs- oder Erstattungsanfrage"
+          es: "tu solicitud de compensación o reembolso"
+          it: "la sua richiesta di compensazione o rimborso"
+          fr: "votre demande de dédommagement ou de remboursement"
         questions:
           - id: affected_issue
             labelKey: intake.question.affected_issue
@@ -291,6 +357,12 @@ categories:
       - id: duplicate_charge
         labelKey: intake.subcategory.payments.duplicate_charge
         caseType: duplicate_charge
+        summaryPhrases:
+          en: "the possible duplicate charge"
+          de: "die mögliche doppelte Abbuchung"
+          es: "el posible cobro duplicado"
+          it: "il possibile doppio addebito"
+          fr: "le possible double prélèvement"
         questions:
           - id: charge_reference
             labelKey: intake.question.charge_reference
@@ -303,6 +375,12 @@ categories:
       - id: payment_declined
         labelKey: intake.subcategory.payments.payment_declined
         caseType: null
+        summaryPhrases:
+          en: "the payment issue"
+          de: "das Zahlungsproblem"
+          es: "el problema con el pago"
+          it: "il problema con il pagamento"
+          fr: "le problème de paiement"
         questions:
           - id: amount_and_date
             labelKey: intake.question.amount_and_date
@@ -311,6 +389,12 @@ categories:
       - id: deposit
         labelKey: intake.subcategory.payments.deposit
         caseType: null
+        summaryPhrases:
+          en: "your security deposit inquiry"
+          de: "Ihre Frage zur Kaution"
+          es: "tu consulta sobre el depósito de seguridad"
+          it: "la sua richiesta sul deposito cauzionale"
+          fr: "votre question sur le dépôt de garantie"
         questions:
           - id: amount_and_date
             labelKey: intake.question.amount_and_date
@@ -319,6 +403,12 @@ categories:
       - id: invoice_receipt
         labelKey: intake.subcategory.payments.invoice_receipt
         caseType: null
+        summaryPhrases:
+          en: "your invoice or receipt request"
+          de: "Ihre Rechnungs- oder Beleganfrage"
+          es: "tu solicitud de factura o recibo"
+          it: "la sua richiesta di fattura o ricevuta"
+          fr: "votre demande de facture ou de reçu"
         questions:
           - id: invoice_recipient
             labelKey: intake.question.invoice_recipient
@@ -335,6 +425,12 @@ categories:
       - id: cannot_enter
         labelKey: intake.subcategory.access_checkin.cannot_enter
         caseType: access_lock_failure
+        summaryPhrases:
+          en: "the apartment access issue"
+          de: "das Zugangsproblem zur Wohnung"
+          es: "el problema de acceso al apartamento"
+          it: "il problema di accesso all'appartamento"
+          fr: "le problème d'accès à l'appartement"
         questions:
           - id: anyone_locked_in_or_emergency
             labelKey: intake.question.anyone_locked_in_or_emergency
@@ -365,6 +461,12 @@ categories:
       - id: code_not_working
         labelKey: intake.subcategory.access_checkin.code_not_working
         caseType: access_lock_failure
+        summaryPhrases:
+          en: "the door code or smart lock issue"
+          de: "das Problem mit dem Türcode oder Schloss"
+          es: "el problema con el código o cerradura de la puerta"
+          it: "il problema con il codice o la serratura della porta"
+          fr: "le problème avec le code ou la serrure de la porte"
         questions:
           - id: anyone_locked_in_or_emergency
             labelKey: intake.question.anyone_locked_in_or_emergency
@@ -395,6 +497,12 @@ categories:
       - id: missing_instructions
         labelKey: intake.subcategory.access_checkin.missing_instructions
         caseType: access_lock_failure
+        summaryPhrases:
+          en: "your check-in instructions request"
+          de: "Ihre Frage zu den Check-in-Anweisungen"
+          es: "tu consulta sobre las instrucciones de check-in"
+          it: "la sua richiesta sulle istruzioni di check-in"
+          fr: "votre demande d'instructions d'arrivée"
         questions:
           - id: at_entrance_now
             labelKey: intake.question.at_entrance_now
@@ -407,6 +515,12 @@ categories:
       - id: connected_no_internet
         labelKey: intake.subcategory.wifi.connected_no_internet
         caseType: wifi_outage
+        summaryPhrases:
+          en: "the Wi-Fi connection without internet"
+          de: "das WLAN ohne Internetverbindung"
+          es: "el Wi-Fi conectado sin internet"
+          it: "il Wi-Fi connesso senza internet"
+          fr: "le Wi-Fi connecté sans accès internet"
         questions:
           - id: all_devices
             labelKey: intake.question.all_devices
@@ -429,6 +543,12 @@ categories:
       - id: no_network
         labelKey: intake.subcategory.wifi.no_network
         caseType: wifi_outage
+        summaryPhrases:
+          en: "the unavailable Wi-Fi network"
+          de: "das nicht verfügbare WLAN-Netzwerk"
+          es: "la red Wi-Fi no disponible"
+          it: "la rete Wi-Fi non disponibile"
+          fr: "le réseau Wi-Fi indisponible"
         questions:
           - id: all_devices
             labelKey: intake.question.all_devices
@@ -447,6 +567,12 @@ categories:
       - id: wrong_password
         labelKey: intake.subcategory.wifi.wrong_password
         caseType: wifi_outage
+        summaryPhrases:
+          en: "the Wi-Fi password issue"
+          de: "das Problem mit dem WLAN-Passwort"
+          es: "el problema con la contraseña del Wi-Fi"
+          it: "il problema con la password del Wi-Fi"
+          fr: "le problème de mot de passe Wi-Fi"
         questions:
           - id: all_devices
             labelKey: intake.question.all_devices
@@ -455,6 +581,12 @@ categories:
       - id: slow
         labelKey: intake.subcategory.wifi.slow
         caseType: wifi_outage
+        summaryPhrases:
+          en: "the slow Wi-Fi connection"
+          de: "die langsame WLAN-Verbindung"
+          es: "la conexión Wi-Fi lenta"
+          it: "la connessione Wi-Fi lenta"
+          fr: "la connexion Wi-Fi lente"
         questions:
           - id: all_devices
             labelKey: intake.question.all_devices
@@ -467,6 +599,12 @@ categories:
       - id: late_checkout
         labelKey: intake.subcategory.booking_schedule.late_checkout
         caseType: late_checkout_turnover
+        summaryPhrases:
+          en: "your late check-out request"
+          de: "Ihre Anfrage für einen späten Check-out"
+          es: "tu solicitud de salida tardía"
+          it: "la sua richiesta di check-out tardivo"
+          fr: "votre demande de départ tardif"
         questions:
           - id: requested_time
             labelKey: intake.question.requested_time
@@ -481,6 +619,12 @@ categories:
       - id: early_checkin
         labelKey: intake.subcategory.booking_schedule.early_checkin
         caseType: late_checkout_turnover
+        summaryPhrases:
+          en: "your early check-in request"
+          de: "Ihre Anfrage für einen frühen Check-in"
+          es: "tu solicitud de entrada temprana"
+          it: "la sua richiesta di check-in anticipato"
+          fr: "votre demande d'arrivée anticipée"
         questions:
           - id: requested_time
             labelKey: intake.question.requested_time
@@ -495,6 +639,12 @@ categories:
       - id: extend_stay
         labelKey: intake.subcategory.booking_schedule.extend_stay
         caseType: stay_extension
+        summaryPhrases:
+          en: "your stay extension request"
+          de: "Ihre Anfrage zur Aufenthaltsverlängerung"
+          es: "tu solicitud para ampliar la estancia"
+          it: "la sua richiesta di prolungamento del soggiorno"
+          fr: "votre demande de prolongation de séjour"
         questions:
           - id: extra_nights
             labelKey: intake.question.extra_nights
@@ -517,6 +667,12 @@ categories:
       - id: change_cancel
         labelKey: intake.subcategory.booking_schedule.change_cancel
         caseType: pet_policy_cancellation
+        summaryPhrases:
+          en: "your booking change or cancellation request"
+          de: "Ihre Umbuchungs- oder Stornierungsanfrage"
+          es: "tu solicitud de cambio o cancelación de reserva"
+          it: "la sua richiesta di modifica o cancellazione"
+          fr: "votre demande de modification ou annulation de réservation"
         questions:
           - id: change_type
             labelKey: intake.question.change_type
@@ -531,6 +687,12 @@ categories:
       - id: pets
         labelKey: intake.subcategory.booking_schedule.pets
         caseType: pet_policy_cancellation
+        summaryPhrases:
+          en: "your pet policy inquiry"
+          de: "Ihre Anfrage zur Haustierregelung"
+          es: "tu consulta sobre mascotas"
+          it: "la sua richiesta sugli animali domestici"
+          fr: "votre question sur les animaux de compagnie"
         questions:
           - id: pet_type
             labelKey: intake.question.pet_type
@@ -549,6 +711,12 @@ categories:
       - id: parking
         labelKey: intake.subcategory.booking_schedule.parking
         caseType: parking_request
+        summaryPhrases:
+          en: "your parking inquiry"
+          de: "Ihre Parkplatzanfrage"
+          es: "tu consulta sobre aparcamiento"
+          it: "la sua richiesta sul parcheggio"
+          fr: "votre demande de stationnement"
         questions:
           - id: parking_booked
             labelKey: intake.question.parking_booked
@@ -561,6 +729,12 @@ categories:
       - id: neighbours
         labelKey: intake.subcategory.noise.neighbours
         caseType: noise_house_rules
+        summaryPhrases:
+          en: "the noise report involving neighbours"
+          de: "die Lärmmeldung zu Nachbarn"
+          es: "el aviso de ruido con vecinos"
+          it: "la segnalazione di rumore dai vicini"
+          fr: "le signalement de bruit de voisinage"
         questions:
           - id: police_or_building_mgmt_involved
             labelKey: intake.question.police_or_building_mgmt_involved
@@ -573,6 +747,12 @@ categories:
       - id: outside_noise
         labelKey: intake.subcategory.noise.outside_noise
         caseType: noise_house_rules
+        summaryPhrases:
+          en: "the outside noise report"
+          de: "die Meldung zu Außenlärm"
+          es: "el aviso por ruido exterior"
+          it: "la segnalazione di rumore esterno"
+          fr: "le signalement de bruit extérieur"
         questions:
           - id: happening_now
             labelKey: intake.question.happening_now
@@ -581,6 +761,12 @@ categories:
       - id: building_disturbance
         labelKey: intake.subcategory.noise.building_disturbance
         caseType: noise_house_rules
+        summaryPhrases:
+          en: "the building disturbance report"
+          de: "die Meldung einer Störung im Gebäude"
+          es: "el aviso de incidente o ruido en el edificio"
+          it: "la segnalazione di disturbo nell'edificio"
+          fr: "le signalement de nuisance dans l'immeuble"
         questions:
           - id: police_or_building_mgmt_involved
             labelKey: intake.question.police_or_building_mgmt_involved
@@ -597,6 +783,12 @@ categories:
       - id: info_request
         labelKey: intake.subcategory.other.info_request
         caseType: info_request
+        summaryPhrases:
+          en: "your stay information question"
+          de: "Ihre Informationsanfrage zum Aufenthalt"
+          es: "tu consulta sobre la estancia"
+          it: "la sua richiesta di informazioni sul soggiorno"
+          fr: "votre demande de renseignements sur le séjour"
         questions:
           - id: info_topic
             labelKey: intake.question.info_topic
@@ -615,6 +807,12 @@ categories:
       - id: item_request
         labelKey: intake.subcategory.other.item_request
         caseType: item_and_stay_request
+        summaryPhrases:
+          en: "your apartment item request"
+          de: "Ihre Anfrage zu Ausstattungsgegenständen"
+          es: "tu solicitud de equipamiento adicional"
+          it: "la sua richiesta di dotazioni aggiuntive"
+          fr: "votre demande d'équipement supplémentaire"
         questions:
           - id: requested_items
             labelKey: intake.question.requested_items
@@ -637,6 +835,12 @@ categories:
       - id: double_booking
         labelKey: intake.subcategory.other.double_booking
         caseType: double_booking_relocation
+        summaryPhrases:
+          en: "the reservation overlap issue"
+          de: "die Buchungsüberschneidung"
+          es: "el problema de reserva duplicada"
+          it: "il problema di sovrapposizione prenotazioni"
+          fr: "le problème de double réservation"
         questions:
           - id: at_occupied_flat_now
             labelKey: intake.question.at_occupied_flat_now
@@ -645,6 +849,12 @@ categories:
       - id: other
         labelKey: intake.subcategory.other.other
         caseType: null
+        summaryPhrases:
+          en: "your message"
+          de: "Ihr Anliegen"
+          es: "tu consulta"
+          it: "la sua richiesta"
+          fr: "votre demande"
         questions:
           - id: prefer_to_explain
             labelKey: intake.question.prefer_to_explain

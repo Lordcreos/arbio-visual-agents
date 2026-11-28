@@ -1,0 +1,118 @@
+# Stratified group-based split of the 62 gold cases (24 reservation groups)
+# Target: ~50% train / ~25% dev / ~25% test
+# Guarantees:
+#   - Every case in a group (same reservation / conversation / situation seed) stays in ONE split.
+#   - Stratified by expectedDecision (autonomous / auditor_approval / human_escalation) and language.
+#   - Test split is held out for final measurement only (do NOT tune prompts/rules on test).
+
+version: 1
+createdAt: "2026-11-28"
+policy:
+  groupUnit: reservationResourceId
+  targetRatios:
+    train: 0.50
+    dev: 0.25
+    test: 0.25
+  notes: >-
+    Both Italian cases (conv-47 and sit-S14) belong to a single reservation group (rsv-0a334b7e3d49),
+    so they cannot be split across train/dev/test without leakage; they are placed in test to give
+    an honest held-out multilingual check alongside German (stratified across all three splits).
+
+splits:
+  train:
+    groups:
+      - rsv-4008fed7aa7f  # Owen Garrity + S12 (8: 4A, 3U, 1H | 8 en)
+      - rsv-3eeb36b503f1  # Anna Zielińska + S01 (5: 1A, 0U, 4H | 5 en)
+      - rsv-20f03ee86992  # Markus Hoffmann + S06 (4: 3A, 0U, 1H | 4 de)
+      - rsv-7cb7747f20b4  # Rhys Pendlebury + S10 (2: 1A, 0U, 1H | 2 en)
+      - rsv-03585cf0370c  # Sarah Whitfield + S04 (4: 4A | 4 en)
+      - rsv-7d4f21c4d58c  # Carlos Medina + S05 (3: 3A | 3 en)
+      - rsv-614d8e71fba3  # Reto Brunner (2: 2A | 1 en, 1 de)
+      - rsv-35ac6d10e753  # Lucas Martin (2: 2A | 2 en)
+      - rsv-844fbcc19919  # Tobias Keller (1: 1A | 1 de)
+    caseIds:
+      - conv-02
+      - conv-03
+      - conv-06
+      - conv-07
+      - conv-08
+      - conv-09
+      - conv-10
+      - conv-11
+      - conv-12
+      - conv-22
+      - conv-23
+      - conv-24
+      - conv-25
+      - conv-26
+      - conv-27
+      - conv-28
+      - conv-29
+      - conv-30
+      - conv-33
+      - conv-37
+      - conv-38
+      - conv-39
+      - conv-40
+      - conv-44
+      - conv-45
+      - sit-S01
+      - sit-S04
+      - sit-S05
+      - sit-S06
+      - sit-S10
+      - sit-S12
+
+  dev:
+    groups:
+      - rsv-42e3c5922f83  # Arjun Mehta + S07 (3: 3U | 3 en)
+      - rsv-3a2725a885d0  # Chloé Laurent + S11 (3: 1A, 2H | 3 en)
+      - rsv-85d630daec9b  # Lisa Bergström (1: 1H | 1 en)
+      - rsv-b2b840e2179a  # Felipe Andrade (1: 1H | 1 en)
+      - rsv-a461f8854adb  # Emma Berger (3: 3A | 3 de)
+      - rsv-b4009559be7f  # Nina Petrova (2: 2A | 2 en)
+      - rsv-198d6c3f0eda  # Daniel Okafor + S02 (2: 2A | 2 en)
+      - rsv-a0f1ca9fe5a7  # Oliver Grant (1: 1A | 1 en)
+    caseIds:
+      - conv-01
+      - conv-04
+      - conv-05
+      - conv-13
+      - conv-14
+      - conv-19
+      - conv-20
+      - conv-31
+      - conv-32
+      - conv-41
+      - conv-42
+      - conv-43
+      - conv-46
+      - sit-S02
+      - sit-S07
+      - sit-S11
+
+  test:
+    groups:
+      - rsv-02979f46a940  # Camille Moreau + S03 (4: 1A, 3H | 4 en)
+      - rsv-972e641d2606  # Julia Brenner + S13 (2: 1A, 1U | 2 de)
+      - rsv-e4c67947410e  # Robert Kline S08 (1: 1U | 1 en)
+      - rsv-c3c3c18f9dec  # Henrik Lund + S09 (4: 4A | 4 en)
+      - rsv-0a334b7e3d49  # Laura Bianchi + S14 (2: 2A | 2 it)
+      - rsv-71e91eba2d26  # Sofia Rinaldi (1: 1A | 1 en)
+      - rsv-0fdc2de14e77  # Marie Lange (1: 1A | 1 en)
+    caseIds:
+      - conv-15
+      - conv-16
+      - conv-17
+      - conv-18
+      - conv-21
+      - conv-34
+      - conv-35
+      - conv-36
+      - conv-47
+      - conv-48
+      - sit-S03
+      - sit-S08
+      - sit-S09
+      - sit-S13
+      - sit-S14
