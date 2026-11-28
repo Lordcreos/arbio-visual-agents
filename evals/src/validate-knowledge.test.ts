@@ -148,4 +148,28 @@ describe('validateKnowledge (v2.1)', () => {
       expect(report.issues.some((i) => i.message.includes('v2.1 compensation_policy extension'))).toBe(true);
     });
   });
+
+  it('accepts both single-brace ({guestIssueSummary}, {ownerTeam}) and double-brace ({{guest_issue_summary}}) placeholders while rejecting disallowed ones', () => {
+    withTempKnowledge((tmpKnowledge, tmpScenarios) => {
+      const tplPath = path.join(tmpKnowledge, 'first_reply_templates.yaml');
+      const withBothFormats = fs
+        .readFileSync(tplPath, 'utf8')
+        .replace('message about\n      {{guest_issue_summary}}', 'message about\n      {guestIssueSummary}');
+      fs.writeFileSync(tplPath, withBothFormats, 'utf8');
+
+      const okReport = validateKnowledge({ knowledgeDir: tmpKnowledge, scenariosDir: tmpScenarios });
+      expect(okReport.issues).toEqual([]);
+      expect(okReport.ok).toBe(true);
+
+      const withDisallowed = withBothFormats
+        .replace('message about\n      {guestIssueSummary}', 'message about\n      {{secret_door_code}}')
+        .replace('{ownerTeam} is checking', '{unverifiedEta} is checking');
+      fs.writeFileSync(tplPath, withDisallowed, 'utf8');
+
+      const badReport = validateKnowledge({ knowledgeDir: tmpKnowledge, scenariosDir: tmpScenarios });
+      expect(badReport.ok).toBe(false);
+      expect(badReport.issues.some((i) => i.message.includes('disallowed placeholder {{secret_door_code}}'))).toBe(true);
+      expect(badReport.issues.some((i) => i.message.includes('disallowed placeholder {unverifiedEta}'))).toBe(true);
+    });
+  });
 });

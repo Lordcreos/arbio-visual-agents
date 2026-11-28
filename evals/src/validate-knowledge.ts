@@ -79,6 +79,9 @@ const ALLOWED_TEMPLATE_PLACEHOLDERS = new Set([
   'caseReference',
   'nextUpdateBy',
   'emergencyNumber',
+  'guest_issue_summary',
+  'guestIssueSummary',
+  'ownerTeam',
 ]);
 const GENERIC_HANDOFF_PLAYBOOK_ID = 'human_handoff_generic';
 const HARDCODED_EMERGENCY_NUMBER_PATTERN = /\b(112|122|144|911|999)\b/;
@@ -538,9 +541,10 @@ export function validateKnowledge(options: ValidateKnowledgeOptions = {}): Valid
 
       // Placeholder hygiene, no hardcoded country emergency numbers, and forbidden-claim guard
       for (const tpl of firstReplyTemplates.templates) {
-        const placeholders = tpl.body.match(/\{([a-zA-Z0-9_]+)\}/g) ?? [];
-        for (const rawPlaceholder of placeholders) {
-          const key = rawPlaceholder.slice(1, -1);
+        const placeholderMatches = tpl.body.matchAll(/\{\{([a-zA-Z0-9_]+)\}\}|\{([a-zA-Z0-9_]+)\}/g);
+        for (const match of placeholderMatches) {
+          const rawPlaceholder = match[0];
+          const key = match[1] ?? match[2] ?? '';
           if (!ALLOWED_TEMPLATE_PLACEHOLDERS.has(key)) {
             issues.push({
               file: templatesPath,
