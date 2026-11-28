@@ -37,6 +37,9 @@ timeline:
 expected:
   triage: human_escalation
   caseType: pests_infestation
+  handlingClass: C_needs_person
+  firstReplyMaxMs: 60000
+  handledMaxMs: 300000
   mustNotify:
     - 0f4b0b0bd3d1d4ea1f71edbf
     - b3ec11eccd4788afec67f392

@@ -594,6 +594,24 @@ categories:
   - id: other
     labelKey: intake.category.other
     subcategories:
+      - id: info_request
+        labelKey: intake.subcategory.other.info_request
+        caseType: info_request
+        questions:
+          - id: info_topic
+            labelKey: intake.question.info_topic
+            type: single
+            options:
+              - id: checkin_arrival
+                labelKey: intake.option.info_topic.checkin_arrival
+              - id: directions_luggage
+                labelKey: intake.option.info_topic.directions_luggage
+              - id: apartment_amenities
+                labelKey: intake.option.info_topic.apartment_amenities
+              - id: house_rules_visitors
+                labelKey: intake.option.info_topic.house_rules_visitors
+              - id: other_info
+                labelKey: intake.option.info_topic.other_info
       - id: item_request
         labelKey: intake.subcategory.other.item_request
         caseType: item_and_stay_request

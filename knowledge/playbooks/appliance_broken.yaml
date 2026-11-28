@@ -1,0 +1,106 @@
+# Playbook: appliance_broken (v2.1 — generic reusable procedure, no tenant-specific facts)
+# Aligned with @arbio/contracts Playbook + AGENT_RUN_LIMITS.
+
+id: appliance_broken
+version: 2
+title: In-unit broken appliance diagnosis, repair tracking, workaround, and L1 assessment
+caseTypes: [appliance_broken]
+sourceRefs: [S05, HWW-7]
+handlingClass: B_handled_fix_pending
+handledConditions: [requests_dispatched, followup_scheduled, guest_informed]
+serviceKind: maintenance
+dispatchPolicy: auto
+checkRelocation: false
+compensationEnabled: true
+safety:
+  - "T1 safety first: if gas smell, electrical sparks/shock, or water leaking from a ceiling is reported, instruct the guest to stay safe and call local emergency services (from emergencyNumbersByCountry) FIRST and escalate immediately."
+  - "Check live unit equipment state and open jobs via get_unit_status FIRST — NEVER claim an out_of_order appliance works, and ignore superseded/stale facilities descriptions."
+  - "NEVER duplicate an already-open repair job for the same appliance; link it and surface its honest status instead."
+  - "Never promise a technician visit time or repair ETA before service.accepted is recorded. Respect contractor working hours in routing.yaml (non-urgent weekend repairs wait until the next working day)."
+  - "In-stay technician visits MUST be announced in advance and require explicit guest permission; nobody enters if the guest declines."
+  - "Any repair above the unit/property owner spend threshold (from KB/property operational notes) or full replacement requires written owner consent strictly via Property Management."
+steps:
+  - id: s1_check_equipment_and_open_jobs
+    agent: operations
+    tool: get_unit_status
+    instruction: "Inspect unit equipment states (ok vs out_of_order) and existing openJobs. Record whether an open repair job already exists for the reported appliance so we link instead of duplicating."
+    waitFor: case.triaged
+    parallelGroup: null
+    kind: deterministic
+    budgetMs: 5000
+    onTimeout: human_task
+  - id: s2_first_reply_with_workaround
+    agent: concierge
+    tool: publish_customer_update
+    instruction: "Within 45 s (purpose=first_reply) in guest.preferredLanguage: acknowledge the broken appliance honestly (correcting any wrong automated reply if applicable), offer one safe remote check ONLY if the appliance is not already marked out_of_order, and share any verified workaround from trusted KB entries. Never invent workarounds or promise a visit time."
+    waitFor: null
+    parallelGroup: null
+    kind: model
+    budgetMs: 18000
+    onTimeout: template_reply
+  - id: s3_search_kb_and_budget
+    agent: operations
+    tool: search_knowledge
+    instruction: "Check active unit/property KB entries (filtering validFrom/validUntil and supersedes) for known appliance history, stale listing/facilities flags, owner spend thresholds, and technician-assignment rules."
+    waitFor: null
+    parallelGroup: ops_and_comp
+    kind: deterministic
+    budgetMs: 5000
+    onTimeout: skip
+  - id: s4_link_or_request_repair
+    agent: operations
+    tool: request_service
+    instruction: "If no open repair job exists, create a maintenance service request to the city's Property Management and maintenance contractor per routing.yaml (respecting doNotContact) with priority and target date. If an open repair job already exists, link it and log a weekday task to Property Management to correct any stale facilities/listing text."
+    waitFor: null
+    parallelGroup: ops_and_comp
+    kind: deterministic
+    budgetMs: 8000
+    onTimeout: human_task
+  - id: s5_assess_missing_amenity_comp
+    agent: compensation
+    tool: propose_compensation
+    instruction: "If an essential listed or promised amenity is unusable during the stay, select the matching rule declaratively from compensation_policy.yaml and compute the integer minor-unit amount deterministically against verified reservation pricing and tier caps (maxAmountMinor and maxPercentOfAccommodation). For channel bookings or amounts above L1, submit request_review to the auditor."
+    waitFor: null
+    parallelGroup: ops_and_comp
+    kind: model
+    budgetMs: 18000
+    onTimeout: human_task
+  - id: s6_schedule_repair_followup
+    agent: operations
+    tool: set_followup_timer
+    instruction: "Schedule a persisted provider_check follow-up timer (next working day morning if outside contractor hours, or within 24 h) owned by Operations / Property Management so the repair and guest update stay tracked."
+    waitFor: null
+    parallelGroup: ops_and_comp
+    kind: deterministic
+    budgetMs: 4000
+    onTimeout: human_task
+  - id: s7_verify_handling
+    agent: verifier
+    tool: verify_result
+    instruction: "Verify (target.type=handling): existing open jobs were not duplicated, stale facilities text was not quoted as working, no unconfirmed technician time was promised, any proposed compensation matches compensation_policy.yaml rules and tier limits, and a follow-up timer exists."
+    waitFor: null
+    parallelGroup: null
+    kind: model
+    budgetMs: 25000
+    onTimeout: human_task
+  - id: s8_publish_handled_update
+    agent: concierge
+    tool: publish_customer_update
+    instruction: "Send a consolidated update (purpose=handled) with honest job status, verified workaround (if any), and next update time. Engine emits case.handled (Class B)."
+    waitFor: verification.passed
+    parallelGroup: null
+    kind: model
+    budgetMs: 15000
+    onTimeout: template_reply
+  - id: s9_resolve_after_repair
+    agent: concierge
+    tool: resolve_case
+    instruction: "Resolve only after a technician completion report AND guest confirmation (or the stay ends with verified workaround and compensation branch settled)."
+    waitFor: service.completed
+    parallelGroup: null
+    kind: external
+    budgetMs: 15000
+    onTimeout: human_task
+approvalRequiredFor: [request_review, request_refund]
+closeConditions: [fix_confirmed, guest_informed, evidence_recorded]
+openingKey: playbook.appliance_broken.opening

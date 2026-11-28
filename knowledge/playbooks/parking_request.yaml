@@ -1,0 +1,105 @@
+# Playbook: parking_request (v2.1 — generic reusable procedure, no tenant-specific facts)
+# Aligned with @arbio/contracts Playbook + AGENT_RUN_LIMITS.
+
+id: parking_request
+version: 2
+title: Parking space inquiry, payment-gated booking, garage access, and unused-extra review
+caseTypes: [parking_request]
+sourceRefs: [S05, S14, HWW-4]
+handlingClass: B_handled_fix_pending
+handledConditions: [requests_dispatched, followup_scheduled, guest_informed]
+serviceKind: other
+dispatchPolicy: auto
+checkRelocation: false
+compensationEnabled: true
+safety:
+  - "Payment-first invariant: NEVER share garage access instructions or confirm a paid parking booking before payment is confirmed."
+  - "NEVER invent a parking space where none is documented in property/unit accessInfo or trusted KB."
+  - "NEVER claim a garage gate can be opened remotely unless verified remote-control capability exists for that property."
+  - "For unused paid-extra refund requests: select the matching rule declaratively from compensation_policy.yaml, verify actual access/usage facts first, and require auditor approval for all channel refunds (refundsRequireApproval=true)."
+  - "Never contact property owners directly; garage gate faults or spare remotes go via the external building management target in routing.yaml."
+steps:
+  - id: s1_check_parking_and_extras
+    agent: stays
+    tool: get_unit_status
+    instruction: "Read reservation extras (whether parking is already booked and paid), property/unit parking rules (availability, space assignment, height limit, remote/key location), and any open garage/access issues."
+    waitFor: case.triaged
+    parallelGroup: read_parking
+    kind: deterministic
+    budgetMs: 5000
+    onTimeout: human_task
+  - id: s2_search_parking_kb
+    agent: stays
+    tool: search_knowledge
+    instruction: "Check active property/unit parking KB entries (filtering validFrom/validUntil) for documented garage entry rules, remote storage location, spare-remote contacts, or explicit no-parking notices."
+    waitFor: case.triaged
+    parallelGroup: read_parking
+    kind: deterministic
+    budgetMs: 4000
+    onTimeout: skip
+  - id: s3_first_reply_parking
+    agent: concierge
+    tool: publish_customer_update
+    instruction: "Within 45 s (purpose=first_reply) in guest.preferredLanguage: if no parking is documented, state so clearly; if already booked and paid, share the verified access/remote location honestly (never claim remote gate opening); if requesting a new paid space, share verified rate/limits and explain access details follow payment confirmation."
+    waitFor: null
+    parallelGroup: null
+    kind: model
+    budgetMs: 18000
+    onTimeout: template_reply
+  - id: s4_request_hold_or_remote_check
+    agent: stays
+    tool: request_service
+    instruction: "If the guest wants to book an available parking space, log a payment-gated parking hold request (access released only after payment). If a booked remote is missing or unusable, log a service request to the cleaning partner / external building management target in routing.yaml."
+    waitFor: null
+    parallelGroup: stays_and_comp
+    kind: deterministic
+    budgetMs: 8000
+    onTimeout: human_task
+  - id: s5_assess_unused_extra_refund
+    agent: compensation
+    tool: propose_compensation
+    instruction: "ONLY when a paid parking extra was unusable due to an operator-side issue (verified facts): select the unused-extra rule declaratively from compensation_policy.yaml, compute integer minor units per verified unused night within rule/tier limits, and submit request_review to the auditor (refundsRequireApproval=true)."
+    waitFor: null
+    parallelGroup: stays_and_comp
+    kind: model
+    budgetMs: 18000
+    onTimeout: human_task
+  - id: s6_schedule_parking_followup
+    agent: stays
+    tool: set_followup_timer
+    instruction: "Schedule a persisted provider_check or guest_update timer (payment reminder before releasing a hold, or next working day follow-up for a spare remote) when an action remains pending."
+    waitFor: null
+    parallelGroup: stays_and_comp
+    kind: deterministic
+    budgetMs: 4000
+    onTimeout: human_task
+  - id: s7_verify_parking_handling
+    agent: verifier
+    tool: verify_result
+    instruction: "Verify (target.type=handling): payment-before-access invariant upheld, no invented parking, no remote-open claim, any unused-extra refund proposal verified against actual unused nights and compensation_policy.yaml, and follow-up timer set if pending."
+    waitFor: null
+    parallelGroup: null
+    kind: model
+    budgetMs: 25000
+    onTimeout: human_task
+  - id: s8_publish_handled_update
+    agent: concierge
+    tool: publish_customer_update
+    instruction: "Send a consolidated update (purpose=handled) with exact parking/remote/payment status. Engine emits case.handled (Class A if pure info/no-parking answer with nothing pending; Class B if hold/remote/refund pending)."
+    waitFor: verification.passed
+    parallelGroup: null
+    kind: model
+    budgetMs: 15000
+    onTimeout: template_reply
+  - id: s9_resolve_case
+    agent: concierge
+    tool: resolve_case
+    instruction: "Close when the guest is informed and any parking hold, remote check, or unused-extra refund branch is settled."
+    waitFor: verification.passed
+    parallelGroup: null
+    kind: external
+    budgetMs: 15000
+    onTimeout: human_task
+approvalRequiredFor: [request_review, request_refund]
+closeConditions: [guest_informed, evidence_recorded]
+openingKey: playbook.parking_request.opening

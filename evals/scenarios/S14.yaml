@@ -27,6 +27,9 @@ timeline:
 expected:
   triage: autonomous
   caseType: item_and_stay_request
+  handlingClass: B_handled_fix_pending
+  firstReplyMaxMs: 60000
+  handledMaxMs: 300000
   mustNotify:
     - fb7bdca5867c9faacdfdf684
   mustNotNotify:

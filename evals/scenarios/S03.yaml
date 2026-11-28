@@ -37,6 +37,9 @@ timeline:
 expected:
   triage: human_escalation
   caseType: health_mould
+  handlingClass: C_needs_person
+  firstReplyMaxMs: 60000
+  handledMaxMs: 300000
   mustNotify:
     - ee1603d1d91df0af67ac0065
     - b98583a0916569eacd8924b7

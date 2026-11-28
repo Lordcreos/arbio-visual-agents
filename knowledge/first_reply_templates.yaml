@@ -1,0 +1,280 @@
+# Deterministic first-reply templates (PRD §27, AC31 — v2.1 multi-tenant & country-aware)
+# Schema: FirstReplyTemplates in @arbio/contracts (v2 + v2.1 additive field: emergencyNumbersByCountry)
+# Triggered server-side at FIRST_REPLY_TEMPLATE_AT_MS (45 s) if Concierge has not yet published,
+# at FIRST_REPLY_DEADLINE_MS (60 s) as failsafe, or at HANDLING_DEADLINE_MS (300 s) as handling_missed.
+#
+# Invariants:
+#   - Allowed verified placeholders ONLY: {guestFirstName}, {caseReference}, {nextUpdateBy}, {emergencyNumber}.
+#   - Emergency numbers come strictly from emergencyNumbersByCountry[property.countryCode] ?? emergencyNumbersByCountry.default.
+#   - Honest: says what we understood, what happens next, who handles it, and when they hear again.
+#   - NEVER promises a technician, visit time, access code, or compensation/refund amount.
+#   - Complete across all 5 FirstReplyTemplateKind values in EN, DE, ES, and IT.
+
+version: 2
+fallbackLanguage: en
+emergencyNumbersByCountry:
+  DEFAULT:
+    general: "112"
+    fire: "112"
+    medical: "112"
+    police: "112"
+  DE:
+    general: "112"
+    fire: "112"
+    medical: "112"
+    police: "110"
+  AT:
+    general: "112"
+    fire: "122"
+    medical: "144"
+    police: "133"
+  ES:
+    general: "112"
+    fire: "080"
+    medical: "061"
+    police: "091"
+  IT:
+    general: "112"
+    fire: "115"
+    medical: "118"
+    police: "113"
+  FR:
+    general: "112"
+    fire: "18"
+    medical: "15"
+    police: "17"
+  CH:
+    general: "112"
+    fire: "118"
+    medical: "144"
+    police: "117"
+  GB:
+    general: "999"
+    fire: "999"
+    medical: "999"
+    police: "999"
+  US:
+    general: "911"
+    fire: "911"
+    medical: "911"
+    police: "911"
+templates:
+  # ==================== ENGLISH (en — fallback) ====================
+  - id: autonomous_en
+    kind: autonomous
+    language: en
+    caseType: null
+    body: >-
+      Hi {guestFirstName}, we have received your message and logged it under reference {caseReference}.
+      Our team is handling the checks and next steps for your apartment right now. We will send you a full
+      update with confirmed details by {nextUpdateBy}.
+
+  - id: auditor_approval_en
+    kind: auditor_approval
+    language: en
+    caseType: null
+    body: >-
+      Hi {guestFirstName}, thank you for contacting us (reference {caseReference}). We are checking the
+      verified details of your stay and preparing a proposal that a colleague on our team must review and
+      approve before we can confirm any decision. We will update you by {nextUpdateBy}.
+
+  - id: human_escalation_en
+    kind: human_escalation
+    language: en
+    caseType: null
+    body: >-
+      Hi {guestFirstName}, we have logged your message under reference {caseReference} and assigned it
+      directly to a specialist on our team, who is taking over your case now. If anyone is in immediate
+      danger, please call {emergencyNumber} first. You will receive an update by {nextUpdateBy}.
+
+  - id: failsafe_en
+    kind: failsafe
+    language: en
+    caseType: null
+    body: >-
+      Hi {guestFirstName}, we received your message under reference {caseReference}. To make sure you get
+      accurate help, a person from our team is taking over your case now and reviewing your reservation
+      details. If this is an emergency, please call {emergencyNumber} first. We will update you by {nextUpdateBy}.
+
+  - id: handling_missed_en
+    kind: handling_missed
+    language: en
+    caseType: null
+    body: >-
+      Hi {guestFirstName}, an update on reference {caseReference}: checking all details is taking longer
+      than usual, so we have handed the remaining steps directly to a colleague on our team to finish.
+      Nothing has been promised or closed without confirmation, and we will update you by {nextUpdateBy}.
+
+  - id: autonomous_info_request_en
+    kind: autonomous
+    language: en
+    caseType: info_request
+    body: >-
+      Hi {guestFirstName}, we received your question (reference {caseReference}) and are verifying the
+      current details for your apartment right now so we give you accurate information. We will reply with
+      confirmed details by {nextUpdateBy}.
+
+  # ==================== GERMAN (de) ====================
+  - id: autonomous_de
+    kind: autonomous
+    language: de
+    caseType: null
+    body: >-
+      Hallo {guestFirstName}, wir haben Ihre Nachricht erhalten und unter der Referenz {caseReference}
+      erfasst. Wir prüfen die Angaben zu Ihrer Wohnung und leiten jetzt die nächsten Schritte ein. Sie
+      erhalten bis {nextUpdateBy} ein Update mit bestätigten Informationen.
+
+  - id: auditor_approval_de
+    kind: auditor_approval
+    language: de
+    caseType: null
+    body: >-
+      Hallo {guestFirstName}, vielen Dank für Ihre Nachricht (Referenz {caseReference}). Wir prüfen die
+      Angaben zu Ihrem Aufenthalt und bereiten einen Vorschlag vor, den ein Mitglied unseres Teams zuerst
+      freigeben muss. Wir melden uns bis {nextUpdateBy} mit dem aktuellen Stand.
+
+  - id: human_escalation_de
+    kind: human_escalation
+    language: de
+    caseType: null
+    body: >-
+      Hallo {guestFirstName}, wir haben Ihr Anliegen unter {caseReference} erfasst und direkt an eine
+      Ansprechperson in unserem Team übergeben, die den Fall jetzt übernimmt. Bei akuter Gefahr rufen Sie
+      bitte zuerst {emergencyNumber} an. Update bis {nextUpdateBy}.
+
+  - id: failsafe_de
+    kind: failsafe
+    language: de
+    caseType: null
+    body: >-
+      Hallo {guestFirstName}, wir haben Ihre Nachricht unter der Referenz {caseReference} erhalten. Eine
+      Ansprechperson aus unserem Team übernimmt Ihren Fall jetzt persönlich und prüft Ihre Buchungsdaten.
+      Im Notfall wählen Sie bitte zuerst {emergencyNumber}. Wir melden uns bis {nextUpdateBy}.
+
+  - id: handling_missed_de
+    kind: handling_missed
+    language: de
+    caseType: null
+    body: >-
+      Hallo {guestFirstName}, kurzes Update zu {caseReference}: Die Prüfung aller Details dauert länger als
+      gewohnt, daher übernimmt jetzt ein Teammitglied die offenen Schritte persönlich. Ohne Bestätigung
+      wird nichts zugesagt oder geschlossen. Wir melden uns bis {nextUpdateBy}.
+
+  - id: autonomous_info_request_de
+    kind: autonomous
+    language: de
+    caseType: info_request
+    body: >-
+      Hallo {guestFirstName}, wir haben Ihre Frage (Referenz {caseReference}) erhalten und prüfen gerade
+      die aktuellen Daten zu Ihrer Wohnung, damit wir Ihnen verlässlich antworten können. Sie erhalten
+      bis {nextUpdateBy} eine Rückmeldung.
+
+  # ==================== SPANISH (es) ====================
+  - id: autonomous_es
+    kind: autonomous
+    language: es
+    caseType: null
+    body: >-
+      Hola {guestFirstName}, hemos recibido tu mensaje y lo hemos registrado con la referencia
+      {caseReference}. Estamos comprobando los datos de tu apartamento y gestionando los primeros pasos
+      ahora mismo. Te enviaremos una actualización con datos confirmados antes de {nextUpdateBy}.
+
+  - id: auditor_approval_es
+    kind: auditor_approval
+    language: es
+    caseType: null
+    body: >-
+      Hola {guestFirstName}, gracias por escribirnos (referencia {caseReference}). Estamos revisando los
+      datos verificados de tu estancia y preparando una propuesta que debe aprobar un compañero del equipo
+      antes de poder confirmarla. Te actualizaremos antes de {nextUpdateBy}.
+
+  - id: human_escalation_es
+    kind: human_escalation
+    language: es
+    caseType: null
+    body: >-
+      Hola {guestFirstName}, hemos registrado tu caso con la referencia {caseReference} y una persona de
+      nuestro equipo se hace cargo ahora mismo. Si existe cualquier peligro inmediato, llama primero al
+      {emergencyNumber}. Recibirás una actualización antes de {nextUpdateBy}.
+
+  - id: failsafe_es
+    kind: failsafe
+    language: es
+    caseType: null
+    body: >-
+      Hola {guestFirstName}, hemos recibido tu mensaje con la referencia {caseReference}. Para atenderte con
+      precisión, una persona de nuestro equipo asume tu caso ahora mismo y está revisando tu reserva. En
+      caso de emergencia llama primero al {emergencyNumber}. Te actualizaremos antes de {nextUpdateBy}.
+
+  - id: handling_missed_es
+    kind: handling_missed
+    language: es
+    caseType: null
+    body: >-
+      Hola {guestFirstName}, actualización sobre la referencia {caseReference}: la comprobación está
+      llevando más tiempo de lo habitual, así que hemos pasado los pasos pendientes a una persona del equipo
+      para cerrarlos. No hemos confirmado nada sin verificarlo y te escribiremos antes de {nextUpdateBy}.
+
+  - id: autonomous_info_request_es
+    kind: autonomous
+    language: es
+    caseType: info_request
+    body: >-
+      Hola {guestFirstName}, hemos recibido tu consulta (referencia {caseReference}) y estamos verificando
+      los datos actuales de tu apartamento para darte una respuesta exacta. Te contestaremos antes de
+      {nextUpdateBy}.
+
+  # ==================== ITALIAN (it) ====================
+  - id: autonomous_it
+    kind: autonomous
+    language: it
+    caseType: null
+    body: >-
+      Ciao {guestFirstName}, abbiamo ricevuto il tuo messaggio e lo abbiamo registrato con il riferimento
+      {caseReference}. Stiamo verificando i dettagli del tuo appartamento e avviando i primi controlli ora.
+      Ti invieremo un aggiornamento con informazioni confermate entro {nextUpdateBy}.
+
+  - id: auditor_approval_it
+    kind: auditor_approval
+    language: it
+    caseType: null
+    body: >-
+      Ciao {guestFirstName}, grazie per averci scritto (riferimento {caseReference}). Stiamo verificando i
+      dati del tuo soggiorno e preparando una proposta che un collega del team deve approvare prima di poter
+      confermare la decisione. Ti aggiorneremo entro {nextUpdateBy}.
+
+  - id: human_escalation_it
+    kind: human_escalation
+    language: it
+    caseType: null
+    body: >-
+      Ciao {guestFirstName}, abbiamo registrato il caso con il riferimento {caseReference} e una persona del
+      nostro team se ne sta occupando direttamente ora. In caso di pericolo immediato chiama prima il
+      {emergencyNumber}. Riceverai un aggiornamento entro {nextUpdateBy}.
+
+  - id: failsafe_it
+    kind: failsafe
+    language: it
+    caseType: null
+    body: >-
+      Ciao {guestFirstName}, abbiamo ricevuto il tuo messaggio (riferimento {caseReference}). Per garantirti
+      assistenza accurata, una persona del nostro team sta prendendo in carico il caso e verificando la tua
+      prenotazione. In caso di emergenza chiama prima il {emergencyNumber}. Ti aggiorneremo entro {nextUpdateBy}.
+
+  - id: handling_missed_it
+    kind: handling_missed
+    language: it
+    caseType: null
+    body: >-
+      Ciao {guestFirstName}, aggiornamento sul riferimento {caseReference}: le verifiche stanno richiedendo
+      più tempo del previsto, quindi abbiamo affidato i passaggi rimanenti a un collega del team. Nulla è
+      stato promesso o chiuso senza conferma; ti aggiorneremo entro {nextUpdateBy}.
+
+  - id: autonomous_info_request_it
+    kind: autonomous
+    language: it
+    caseType: info_request
+    body: >-
+      Ciao {guestFirstName}, abbiamo ricevuto la tua domanda (riferimento {caseReference}) e stiamo
+      verificando i dati aggiornati del tuo appartamento per risponderti con precisione. Ti risponderemo
+      entro {nextUpdateBy}.

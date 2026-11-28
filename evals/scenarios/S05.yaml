@@ -37,6 +37,9 @@ timeline:
 expected:
   triage: autonomous
   caseType: cleaning_on_arrival
+  handlingClass: B_handled_fix_pending
+  firstReplyMaxMs: 60000
+  handledMaxMs: 300000
   mustNotify:
     - 2aec7d45f8cb75e49400c780
   mustNotNotify:
