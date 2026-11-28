@@ -16,6 +16,7 @@
     "@arbio/contracts": "workspace:*",
     "@supabase/supabase-js": "^2.49.0",
     "clsx": "^2.1.1",
+    "motion": "^12.43.0",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
     "react-router": "^7.5.0",

@@ -12,7 +12,7 @@ import {
 } from '../auth/AuthProvider';
 import { WebConfigError } from '../config/env';
 import { I18nProvider } from '../i18n';
-import type { ApiClient } from '../lib/api-client';
+import { ApiClientError, type ApiClient } from '../lib/api-client';
 import { ThemeProvider } from '../theme/ThemeProvider';
 import { AppRouter } from './AppRouter';
 
@@ -64,8 +64,17 @@ function createFakeAuth(initialSession: AuthSessionSnapshot | null): AuthClientL
 }
 
 function createFakeApi(me: MeData): ApiClient {
+  // Guest pages call the API on mount; here it is honestly unavailable (no fake data).
+  const unavailable = () =>
+    vi.fn().mockRejectedValue(
+      new ApiClientError({ status: 503, code: 'upstream_failed', messageKey: 'errors.upstream_failed', detail: null }),
+    );
   return {
     getMe: vi.fn().mockResolvedValue(me),
+    getGuestReservations: unavailable(),
+    getGuestCatalog: unavailable(),
+    getGuestCases: unavailable(),
+    getGuestCase: unavailable(),
   } as unknown as ApiClient;
 }
 
@@ -108,7 +117,7 @@ describe('AppRouter auth & route guards', () => {
     };
 
     renderWithRouter('/audit', { session: guestSession, me: GUEST_ME });
-    expect(await screen.findByRole('heading', { name: 'Guest portal' })).toBeInTheDocument();
+    expect(await screen.findByRole('heading', { name: "We couldn't load your stay" })).toBeInTheDocument();
   });
 
   it('allows auditors into /audit and renders all four contract agents', async () => {
@@ -163,7 +172,7 @@ describe('AppRouter auth & route guards', () => {
 
   it('renders parameterized case placeholder routes for authorized roles', async () => {
     const cases: Array<{ path: string; me: MeData; heading: string; role: Role }> = [
-      { path: '/guest/case/ARB-1042', me: GUEST_ME, heading: 'Case ARB-1042', role: 'guest' },
+      { path: '/guest/case/ARB-1042', me: GUEST_ME, heading: "We couldn't load this case", role: 'guest' },
       { path: '/audit/case/ARB-2099', me: AUDITOR_ME, heading: 'Audit case ARB-2099', role: 'auditor' },
     ];
 

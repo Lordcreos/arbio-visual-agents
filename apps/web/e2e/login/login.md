@@ -19,7 +19,7 @@
 1. Navigate to `/login`.
 2. Enter the seeded guest email and click "Send code".
 3. Read the 6-digit OTP from Mailpit via `waitForMailpitOtp`, fill "6-digit code", and click "Verify and sign in".
-4. Verify redirect to `/guest` and Guest portal heading.
+4. Verify redirect to `/guest` and the intake heading "How can we help?".
 5. Navigate to `/audit` and verify UX guard redirects back to `/guest`.
 6. Click "Sign out" and verify redirect to `/login`.
 

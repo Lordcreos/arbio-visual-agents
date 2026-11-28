@@ -27,7 +27,7 @@ test.describe('Email OTP authentication & ROLE_HOME redirects (AC01)', () => {
       await loginPage.submitCode(otp);
 
       await expect(page).toHaveURL(/\/guest$/);
-      await expect(page.getByRole('heading', { name: 'Guest portal' })).toBeVisible();
+      await expect(page.getByRole('heading', { level: 1, name: 'How can we help?' })).toBeVisible();
 
       await page.goto('/audit');
       await expect(page).toHaveURL(/\/guest$/);

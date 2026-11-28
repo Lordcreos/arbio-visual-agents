@@ -1,0 +1,25 @@
+/* Feature-local motion for the auditor console. Tokens only (DESIGN.md › Motion). */
+
+@keyframes audit-feed-wash {
+  from {
+    background-color: var(--color-changed-tint);
+  }
+  to {
+    background-color: transparent;
+  }
+}
+
+.audit-feed-enter {
+  animation: audit-feed-wash var(--dur-flash) var(--ease-standard) both;
+}
+
+/* The activity list is a log: it clips with a bottom fade instead of growing forever. */
+.audit-feed-mask {
+  mask-image: linear-gradient(to bottom, black calc(100% - 3rem), transparent);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .audit-feed-enter {
+    animation: none;
+  }
+}

@@ -1,4 +1,11 @@
+import { auditEn } from './en/audit';
+import { guestEn } from './en/guest';
+import { guestCatalogEn } from './en/guest-catalog';
+
 export const en = {
+  ...auditEn,
+  ...guestEn,
+  ...guestCatalogEn,
   // App & shell
   'app.name': 'Arbio Visual Agents',
   'app.skip_to_content': 'Skip to main content',

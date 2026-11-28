@@ -1,6 +1,12 @@
 import type { TranslationDictionary } from './en';
+import { auditEs } from './es/audit';
+import { guestEs } from './es/guest';
+import { guestCatalogEs } from './es/guest-catalog';
 
 export const es: TranslationDictionary = {
+  ...auditEs,
+  ...guestEs,
+  ...guestCatalogEs,
   // App & shell
   'app.name': 'Arbio Visual Agents',
   'app.skip_to_content': 'Saltar al contenido principal',
