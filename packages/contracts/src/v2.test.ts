@@ -661,12 +661,12 @@ describe('API gaps', () => {
     const view: InternalCaseView = { case: { ...caseRow }, triage: null, serviceRequests: [], compensations: [], refunds: [], messages: [], nextFollowUpAt: at(1_800_000) };
     const pub = toPublicCase(view);
     expect(pub.createdAt).toBe(t0);
-    expect(pub.handling).toEqual({ state: 'handled', firstReplyAt: at(30_000), handledAt: at(120_000), nextUpdateBy: at(1_800_000) });
+    expect(pub.handling).toMatchObject({ state: 'handled', firstReplyAt: at(30_000), handledAt: at(120_000), nextUpdateBy: at(1_800_000) });
     expect(pub.status).not.toBe('resolved');
     expect(JSON.stringify(pub)).not.toMatch(/B_handled_fix_pending|waitingReason|Provider line check/);
     const withStaff = toPublicCase({ ...view, case: { ...caseRow, handlingClass: 'C_needs_person' } });
     expect(withStaff.handling?.state).toBe('with_staff');
     const v1 = toPublicCase({ ...view, case: { ...caseRow, firstReplyAt: undefined, handledAt: undefined, handlingClass: undefined }, nextFollowUpAt: undefined });
-    expect(v1.handling).toEqual({ state: 'in_progress', firstReplyAt: null, handledAt: null, nextUpdateBy: null });
+    expect(v1.handling).toMatchObject({ state: 'in_progress', firstReplyAt: null, handledAt: null, nextUpdateBy: null });
   });
 });

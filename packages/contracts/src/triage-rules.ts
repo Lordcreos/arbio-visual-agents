@@ -129,8 +129,15 @@ export function decideTriage(rules: TriageRules, input: TriageInput, label: Tria
   if (onLabel) return fromRule(onLabel.rule, labelled, labelSource);
 
   const lowConfidence = label.decision === 'autonomous' && label.confidence < TRIAGE_MIN_AUTONOMOUS_CONFIDENCE;
+  // v2.1 (audit B2): an unrecognised incident with no caseType / playbook must never run autonomously.
+  const noPlaybookAutonomous = label.decision === 'autonomous' && label.caseType === null;
+  const finalDecision: ResolutionMode = noPlaybookAutonomous
+    ? 'human_escalation'
+    : lowConfidence
+      ? 'auditor_approval'
+      : label.decision;
   return {
-    decision: lowConfidence ? 'auditor_approval' : label.decision,
+    decision: finalDecision,
     caseType: label.caseType,
     matchedRuleIds: [],
     confidence: label.confidence,

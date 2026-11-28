@@ -4,7 +4,8 @@
  */
 import { z } from 'zod';
 import { AgentId } from './agents.js';
-import { CurrencyCode, IsoDate, Priority, SimulatedMarker } from './common.js';
+import { ServiceKind } from './case.js';
+import { CurrencyCode, IsoDate, LanguageCode, Priority, SimulatedMarker } from './common.js';
 import { IntakeCategory, Slug } from './intake.js';
 import { SignalSource } from './signals.js';
 import { HandlingClass } from './sla.js';
@@ -12,8 +13,13 @@ import { ResolutionMode } from './triage.js';
 import { ToolName } from './tools.js';
 
 const Version = z.number().int().positive();
-/** Dataset situation ids S01..S14 or HOW_WE_WORK section ids HWW-1..HWW-11. */
-export const SourceRef = z.string().regex(/^(S\d{2}|HWW-\d{1,2}|PRD-[\w.-]+)$/);
+/**
+ * Traceability reference to a source document, SOP, or scenario (e.g. "S04", "HWW-7", "SOP-42").
+ * v2.1: relaxed from Arbio-only regex so any organisation can author cases and playbooks.
+ */
+export const SourceRef = z.string().trim().min(1).max(120);
+/** Strict Arbio hackathon dataset reference pattern (S01..S14, HWW-1..11, PRD-*), for Arbio evals. */
+export const ArbioSourceRef = z.string().regex(/^(S\d{2}|HWW-\d{1,2}|PRD-[\w.-]+)$/);
 
 // ---------- guest_catalog.yaml (Guest entry cards, PRD §23) ----------
 
@@ -129,7 +135,8 @@ export const RoutingRule = z.object({
   when: z.object({
     caseTypes: z.array(Slug).optional(),
     categories: z.array(IntakeCategory).optional(),
-    city: z.enum(['Berlin', 'Vienna']).optional(),
+    /** v2.1: free city name (any organisation / geography, not restricted to Berlin|Vienna). */
+    city: z.string().min(1).optional(),
     localTime: TriageCondition.shape.localTime,
     language: z.string().optional(),
     /** v2: destination per non-guest signal source. */
@@ -142,13 +149,38 @@ export const RoutingRule = z.object({
 });
 export type RoutingRule = z.infer<typeof RoutingRule>;
 
-export const Routing = z.object({ version: Version, rules: z.array(RoutingRule).min(1) });
+export const Routing = z.object({
+  version: Version,
+  /**
+   * v2.1 (audit B4): organisation-level fallback queue/team externalRef used when no rule matches.
+   * Replaces hardcoded staff ids in the backend. Optional so v1 routing.yaml still parses.
+   */
+  defaultQueueRef: z.string().min(1).optional(),
+  rules: z.array(RoutingRule).min(1),
+});
 export type Routing = z.infer<typeof Routing>;
+
+/**
+ * Pure helper: resolves the fallback queue ref for an organisation without hardcoding any staff ID.
+ * Uses `routing.defaultQueueRef` first, else the first `owner_of_case` target of an unconditional rule.
+ */
+export function resolveDefaultQueueRef(routing: Routing): string | null {
+  if (routing.defaultQueueRef) return routing.defaultQueueRef;
+  const fallbackRule = routing.rules.find((r) => {
+    const w = r.when;
+    return !w.caseTypes?.length && !w.categories?.length && !w.city && !w.localTime && !w.language && !w.sources?.length;
+  });
+  const ownerTarget = fallbackRule?.targets.find((t) => t.role === 'owner_of_case') ?? fallbackRule?.targets[0];
+  return ownerTarget?.ref ?? null;
+}
 
 // ---------- playbooks/*.yaml ----------
 
 export const PLAYBOOK_STEP_KINDS = ['deterministic', 'model', 'external', 'human'] as const;
 export const PLAYBOOK_STEP_TIMEOUT_ACTIONS = ['human_task', 'template_reply', 'skip', 'escalate'] as const;
+export const DISPATCH_POLICIES = ['auto', 'require_approval', 'none'] as const;
+export const DispatchPolicy = z.enum(DISPATCH_POLICIES);
+export type DispatchPolicy = z.infer<typeof DispatchPolicy>;
 
 export const PlaybookStep = z.object({
   id: Slug,
@@ -198,6 +230,15 @@ export const Playbook = z.object({
   handlingClass: HandlingClass.optional(),
   /** v2: conditions that must hold to emit `case.handled` (subset of CloseCondition). */
   handledConditions: z.array(CloseCondition).optional(),
+  // --- v2.1 (additive, audit B4): declarative engine metadata replacing hardcoded caseType switches ---
+  /** Default service kind dispatched by Operations when this playbook requests a service. */
+  serviceKind: ServiceKind.nullable().optional(),
+  /** Whether Operations dispatches automatically, requests approval first, or never dispatches. */
+  dispatchPolicy: DispatchPolicy.optional(),
+  /** Whether Stays should check availability / relocation options in parallel. */
+  checkRelocation: z.boolean().optional(),
+  /** Whether Compensation branch evaluates commercial policy for this playbook. */
+  compensationEnabled: z.boolean().optional(),
 });
 export type Playbook = z.infer<typeof Playbook>;
 
@@ -208,15 +249,32 @@ export const FIRST_REPLY_TEMPLATE_KINDS = ['autonomous', 'auditor_approval', 'hu
 export const FirstReplyTemplateKind = z.enum(FIRST_REPLY_TEMPLATE_KINDS);
 export type FirstReplyTemplateKind = z.infer<typeof FirstReplyTemplateKind>;
 
+/** v2.1: emergency phone numbers per ISO-3166-1 alpha-2 country (replaces hardcoded DE/AT numbers). */
+export const EmergencyNumbers = z.object({
+  /** General emergency number (e.g. "112", "911", "999"). */
+  general: z.string().min(1).max(32),
+  /** Medical / ambulance number when distinct (e.g. "144"). */
+  medical: z.string().min(1).max(32).optional(),
+  /** Fire brigade number when distinct (e.g. "122"). */
+  fire: z.string().min(1).max(32).optional(),
+  /** Police number when distinct (e.g. "110", "133"). */
+  police: z.string().min(1).max(32).optional(),
+  /** Gas / utility emergency number when configured. */
+  gas: z.string().min(1).max(32).optional(),
+});
+export type EmergencyNumbers = z.infer<typeof EmergencyNumbers>;
+
+const CountryOrDefaultKey = z.string().regex(/^(?:[A-Z]{2}|DEFAULT)$/, 'expected ISO-3166-1 alpha-2 country or DEFAULT');
+
 /**
  * Deterministic guest text. Placeholders are limited to verified data: {guestFirstName},
- * {caseReference}, {nextUpdateBy}. No amounts, times of technicians or codes.
+ * {caseReference}, {nextUpdateBy}, {emergencyNumber}. No amounts, times of technicians or codes.
  */
 export const FirstReplyTemplate = z.object({
   id: Slug,
   kind: FirstReplyTemplateKind,
-  /** ISO-639-1. The reservation's language; falls back to `fallbackLanguage`. */
-  language: z.string().regex(/^[a-z]{2}$/),
+  /** ISO-639 / BCP-47 language code (not limited to 5 languages); falls back to `fallbackLanguage`. */
+  language: LanguageCode,
   /** Optional narrowing; null = any case type. */
   caseType: Slug.nullable().default(null),
   body: z.string().min(1).max(600),
@@ -226,7 +284,9 @@ export type FirstReplyTemplate = z.infer<typeof FirstReplyTemplate>;
 export const FirstReplyTemplates = z
   .object({
     version: Version,
-    fallbackLanguage: z.string().regex(/^[a-z]{2}$/),
+    fallbackLanguage: LanguageCode,
+    /** v2.1: emergency numbers by country code (e.g. DE, AT, ES, PT, DEFAULT). */
+    emergencyNumbersByCountry: z.record(CountryOrDefaultKey, EmergencyNumbers).optional(),
     templates: z.array(FirstReplyTemplate).min(1),
   })
   .superRefine((f, ctx) => {
@@ -239,7 +299,7 @@ export const FirstReplyTemplates = z
   });
 export type FirstReplyTemplates = z.infer<typeof FirstReplyTemplates>;
 
-/** Pure lookup: case-type + language → generic + language → generic + fallback language. */
+/** Pure lookup: case-type + language → case-type + base lang → generic + language → generic + base lang → fallback. */
 export function pickFirstReplyTemplate(
   file: FirstReplyTemplates,
   want: { kind: FirstReplyTemplateKind; language: string | null; caseType: string | null },
@@ -247,17 +307,65 @@ export function pickFirstReplyTemplate(
   const ofKind = file.templates.filter((t) => t.kind === want.kind);
   const pick = (language: string, caseType: string | null) =>
     ofKind.find((t) => t.language === language && t.caseType === caseType);
+  const baseLang = want.language && want.language.includes('-') ? want.language.split('-')[0] ?? null : null;
   const found =
     (want.language && want.caseType ? pick(want.language, want.caseType) : undefined) ??
+    (baseLang && want.caseType ? pick(baseLang, want.caseType) : undefined) ??
     (want.language ? pick(want.language, null) : undefined) ??
+    (baseLang ? pick(baseLang, null) : undefined) ??
     pick(file.fallbackLanguage, null);
   if (!found) throw new Error(`no first-reply template for kind ${want.kind}`);
   return found;
 }
 
+/** Pure lookup for country emergency numbers from FirstReplyTemplates (falls back to DEFAULT, then null). */
+export function pickEmergencyNumbers(
+  file: FirstReplyTemplates,
+  country: string | null | undefined,
+): EmergencyNumbers | null {
+  const map = file.emergencyNumbersByCountry;
+  if (!map) return null;
+  const code = country?.trim().toUpperCase();
+  if (code && map[code]) return map[code];
+  return map['DEFAULT'] ?? null;
+}
+
 // ---------- compensation_policy.yaml (labelled demo policy) ----------
 
 export const ApproverLevel = z.enum(['auto', 'auditor', 'guest_experience', 'senior_finance']);
+export type ApproverLevel = z.infer<typeof ApproverLevel>;
+
+export const CompensationTier = z.object({
+  level: ApproverLevel,
+  maxAmountMinor: z.number().int().nonnegative(),
+  /** v2.1 (audit I4): optional cap as % of accommodation total (0–100). Lower of absolute & % cap wins. */
+  maxPercentOfAccommodation: z.number().min(0).max(100).optional(),
+});
+export type CompensationTier = z.infer<typeof CompensationTier>;
+
+/**
+ * v2.1 (audit I4): declarative rule selector replacing hardcoded rule IDs / caseType switches
+ * in the backend compensation calculator.
+ */
+export const CompensationRuleCondition = z.object({
+  /** Restrict to specific case types (falls back to rule.caseTypes when omitted). */
+  caseTypes: z.array(Slug).min(1).optional(),
+  /** Restrict to specific subcategories. */
+  subcategories: z.array(Slug).min(1).optional(),
+  /** True = overnight stay affected (e.g. heating out overnight); false = daytime/partial only. */
+  overnightAffected: z.boolean().optional(),
+  /** Minimum outage / disruption duration in hours (inclusive). */
+  minDurationHours: z.number().nonnegative().optional(),
+  /** Maximum outage / disruption duration in hours (inclusive). */
+  maxDurationHours: z.number().positive().optional(),
+  /** Allowed booking channels (e.g. ['direct']). Omitted = any channel. */
+  channels: z.array(z.string().min(1)).optional(),
+  /** Applicable calendar months (1 = Jan .. 12 = Dec), e.g. [11, 12, 1, 2, 3]. */
+  months: z.array(z.number().int().min(1).max(12)).optional(),
+  /** Named deterministic flags that must all be present in the match context. */
+  flags: z.array(z.string().min(1)).optional(),
+});
+export type CompensationRuleCondition = z.infer<typeof CompensationRuleCondition>;
 
 export const CompensationRule = z.object({
   id: z.string().min(1),
@@ -270,6 +378,12 @@ export const CompensationRule = z.object({
   conditions: z.array(z.string()),
   validityDays: z.number().int().positive(),
   approver: ApproverLevel,
+  // --- v2.1 (additive, audit I4): declarative selection ---
+  when: CompensationRuleCondition.optional(),
+  /** Lower number = higher priority when multiple rules match (default: YAML order). */
+  priority: z.number().int().optional(),
+  /** True when the rule may never auto-issue and always requires human review. */
+  manualOnly: z.boolean().optional(),
 });
 export type CompensationRule = z.infer<typeof CompensationRule>;
 
@@ -282,7 +396,7 @@ export const CompensationPolicy = z.object({
   effectiveFrom: IsoDate,
   /** Above this, any rule needs the auditor regardless of `approver`. */
   autoIssueMaxAmountMinor: z.number().int().nonnegative(),
-  tiers: z.array(z.object({ level: ApproverLevel, maxAmountMinor: z.number().int().nonnegative() })).min(1),
+  tiers: z.array(CompensationTier).min(1),
   /** Factors that must NOT change the amount (e.g. review threats). */
   ignoredFactors: z.array(z.string()),
   /** Refunds always need human approval in the demo. */
@@ -290,6 +404,64 @@ export const CompensationPolicy = z.object({
   rules: z.array(CompensationRule).min(1),
 });
 export type CompensationPolicy = z.infer<typeof CompensationPolicy>;
+
+/** Pure helper: computes the effective tier cap in minor units (lower of absolute and % cap). */
+export function tierCapMinor(tier: CompensationTier, accommodationMinor: number): number {
+  if (tier.maxPercentOfAccommodation === undefined) return tier.maxAmountMinor;
+  const pctCap = Math.floor((accommodationMinor * tier.maxPercentOfAccommodation) / 100);
+  return Math.min(tier.maxAmountMinor, pctCap);
+}
+
+export interface CompensationMatchContext {
+  caseType: string;
+  subcategory?: string | null;
+  overnightAffected?: boolean;
+  durationHours?: number | null;
+  channel?: string | null;
+  /** 1..12 calendar month. */
+  month?: number | null;
+  flags?: readonly string[];
+}
+
+function compensationRuleMatches(rule: CompensationRule, ctx: CompensationMatchContext): boolean {
+  const allowedCaseTypes = rule.when?.caseTypes ?? rule.caseTypes;
+  if (!allowedCaseTypes.includes(ctx.caseType)) return false;
+  const w = rule.when;
+  if (!w) return true;
+  if (w.subcategories && (!ctx.subcategory || !w.subcategories.includes(ctx.subcategory))) return false;
+  if (w.overnightAffected !== undefined && ctx.overnightAffected !== w.overnightAffected) return false;
+  if (w.minDurationHours !== undefined && (ctx.durationHours == null || ctx.durationHours < w.minDurationHours)) return false;
+  if (w.maxDurationHours !== undefined && (ctx.durationHours == null || ctx.durationHours > w.maxDurationHours)) return false;
+  if (w.channels && (!ctx.channel || !w.channels.includes(ctx.channel))) return false;
+  if (w.months && (ctx.month == null || !w.months.includes(ctx.month))) return false;
+  if (w.flags && w.flags.length > 0) {
+    const present = new Set(ctx.flags ?? []);
+    if (!w.flags.every((f) => present.has(f))) return false;
+  }
+  return true;
+}
+
+/**
+ * Pure declarative selector for `CompensationPolicy.rules`.
+ * Prefers rules with lower `priority` (rules with explicit `when` beat generic rules at equal priority),
+ * preserving YAML order as final tie-breaker.
+ */
+export function selectCompensationRule(
+  policy: CompensationPolicy,
+  ctx: CompensationMatchContext,
+): CompensationRule | null {
+  const candidates = policy.rules
+    .map((rule, index) => ({ rule, index }))
+    .filter(({ rule }) => compensationRuleMatches(rule, ctx));
+  if (candidates.length === 0) return null;
+  candidates.sort((a, b) => {
+    const pa = a.rule.priority ?? (a.rule.when ? 50 : 100);
+    const pb = b.rule.priority ?? (b.rule.when ? 50 : 100);
+    if (pa !== pb) return pa - pb;
+    return a.index - b.index;
+  });
+  return candidates[0]!.rule;
+}
 
 // ---------- kb/*.yaml (curated knowledge for agents) ----------
 
@@ -310,6 +482,66 @@ export const KbEntry = z.object({
   supersedes: z.array(z.string()).optional(),
 });
 export type KbEntry = z.infer<typeof KbEntry>;
+
+export const KbCatalogFile = z.object({
+  version: Version,
+  entries: z.array(KbEntry).min(1),
+});
+export type KbCatalogFile = z.infer<typeof KbCatalogFile>;
+
+function parseValidityBoundary(raw: string, bound: 'start' | 'end'): number | null {
+  const trimmed = raw.trim();
+  if (trimmed.length === 0) return null;
+  // Date-only YYYY-MM-DD spans the full UTC day so validUntil="2026-12-31" includes 2026-12-31.
+  if (/^\d{4}-\d{2}-\d{2}$/.test(trimmed)) {
+    const iso = bound === 'start' ? `${trimmed}T00:00:00.000Z` : `${trimmed}T23:59:59.999Z`;
+    const ms = Date.parse(iso);
+    return Number.isNaN(ms) ? null : ms;
+  }
+  const ms = Date.parse(trimmed);
+  return Number.isNaN(ms) ? null : ms;
+}
+
+/**
+ * Pure helper for the KB loader: returns true when `entry` is within its `[validFrom, validUntil]`
+ * validity window at timestamp `at`. Unparseable or omitted bounds are treated as open-ended.
+ */
+export function isKbEntryActiveAt(entry: Pick<KbEntry, 'validFrom' | 'validUntil'>, at: Date | string): boolean {
+  const atMs = at instanceof Date ? at.getTime() : Date.parse(at);
+  if (Number.isNaN(atMs)) return true;
+  if (entry.validFrom) {
+    const fromMs = parseValidityBoundary(entry.validFrom, 'start');
+    if (fromMs !== null && atMs < fromMs) return false;
+  }
+  if (entry.validUntil) {
+    const untilMs = parseValidityBoundary(entry.validUntil, 'end');
+    if (untilMs !== null && atMs > untilMs) return false;
+  }
+  return true;
+}
+
+/**
+ * Pure helper for the KB loader (audit I6): filters KB entries by validity window (`validFrom` /
+ * `validUntil`) and excludes entries superseded by another currently active entry (`supersedes`).
+ * Note: an expired or future entry never supersedes a currently active entry.
+ */
+export function filterActiveKbEntries<T extends Pick<KbEntry, 'id' | 'validFrom' | 'validUntil' | 'supersedes'>>(
+  entries: readonly T[],
+  options: { at: Date | string; includeExpired?: boolean; includeSuperseded?: boolean },
+): T[] {
+  const activeByWindow = options.includeExpired
+    ? [...entries]
+    : entries.filter((e) => isKbEntryActiveAt(e, options.at));
+  if (options.includeSuperseded) return activeByWindow;
+
+  const supersededIds = new Set<string>();
+  for (const entry of activeByWindow) {
+    for (const targetId of entry.supersedes ?? []) {
+      supersededIds.add(targetId);
+    }
+  }
+  return activeByWindow.filter((e) => !supersededIds.has(e.id));
+}
 
 // ---------- evals/ ----------
 
