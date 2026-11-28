@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import { AgentId } from './agents.js';
-import { CaseVersion, IsoDateTime, Priority, SimulatedMarker, Uuid } from './common.js';
+import { CaseReference, CaseVersion, IsoDateTime, Priority, SimulatedMarker, Uuid } from './common.js';
 import { IntakeCategory, Slug } from './intake.js';
 import { CaseOrigin } from './signals.js';
 import { HandlingClass } from './sla.js';
@@ -84,8 +84,8 @@ export const ControlMode = z.enum(CONTROL_MODES);
 export const Case = z.object({
   id: Uuid,
   organizationId: Uuid,
-  /** Human reference shown to guest + auditor, e.g. "ARB-1042". */
-  reference: z.string().regex(/^ARB-\d{4,}$/),
+  /** Human reference shown to guest + auditor, e.g. "ARB-1042" or org prefix "SOL-0001". */
+  reference: CaseReference,
   conversationId: Uuid,
   reservationId: Uuid,
   intakeId: Uuid.nullable(),

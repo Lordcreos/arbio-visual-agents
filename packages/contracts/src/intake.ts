@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { Channel, IdempotencyKey, IsoDateTime, LanguageCode, Uuid } from './common.js';
+import { Channel, CountryCode, IanaTimezone, IdempotencyKey, IsoDateTime, LanguageCode, Uuid } from './common.js';
 
 /** Guest entry cards (PRD §23). Order = display order. */
 export const INTAKE_CATEGORIES = [
@@ -81,6 +81,9 @@ export const ConciergeHandoffContext = z.object({
     guestFirstName: z.string(),
     unitName: z.string(),
     city: z.string().nullable(),
+    /** v2.1: ISO-3166-1 alpha-2 country and IANA timezone of the unit. */
+    country: CountryCode.nullable().optional(),
+    timezone: IanaTimezone.nullable().optional(),
     arrivalDate: z.string(),
     departureDate: z.string(),
     lifecycleState: z.string(),

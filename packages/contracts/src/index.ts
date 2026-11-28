@@ -14,6 +14,7 @@ export * from './events.js';
 export * from './projection.js';
 export * from './stays.js';
 export * from './tools.js';
+export * from './agent-definitions.js';
 export * from './knowledge.js';
 export * from './api.js';
 export * from './triage-rules.js';
