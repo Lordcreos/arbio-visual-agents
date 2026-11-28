@@ -79,6 +79,9 @@ export const EVENT_TYPES = [
   'unit.hold_requested',
   'fact.updated',
   'kb.conflict_flagged',
+  // --- v2.1: guest status actions (GUEST_STATUS_UX §5.2–§5.5) ---
+  'guest.human_requested',
+  'guest.resolution_feedback',
 ] as const;
 export const EventType = z.enum(EVENT_TYPES);
 export type EventType = z.infer<typeof EventType>;
@@ -174,6 +177,8 @@ export const ReviewDecidedPayload = z.object({
   decisionId: Uuid,
   auditorUserId: Uuid,
   proposalVersion: z.number().int(),
+  /** v2.1 (audit B3): sha256 proposalHash bound by this review decision. */
+  proposalHash: z.string().min(16).optional(),
   reason: z.string().nullable(),
 });
 
@@ -188,6 +193,11 @@ export const RefundPayload = z.object({
   amount: Money,
   providerRefundRef: z.string().nullable(),
   simulated: z.literal(true),
+  /** v2.1 (audit B3): exact approved payment record & binding proof. */
+  paymentRecordId: Uuid.optional(),
+  approvalRequestId: Uuid.nullable().optional(),
+  proposalHash: z.string().min(16).optional(),
+  proposalVersion: z.number().int().min(1).optional(),
 });
 
 export const MessageSentPayload = z.object({
@@ -335,6 +345,22 @@ export const StayChangePayload = z.object({
   approvalRequestId: Uuid.nullable(),
 });
 
+// ---------- v2.1 payloads (GUEST_STATUS_UX §5.2–§5.5) ----------
+
+export const GuestHumanRequestedPayload = z.object({
+  humanTaskId: Uuid,
+  queue: z.string().min(1),
+  noteProvided: z.boolean(),
+});
+export type GuestHumanRequestedPayload = z.infer<typeof GuestHumanRequestedPayload>;
+
+export const GuestResolutionFeedbackPayload = z.object({
+  outcome: z.enum(['confirmed', 'still_broken']),
+  evidenceId: Uuid.nullable(),
+  reopened: z.boolean(),
+});
+export type GuestResolutionFeedbackPayload = z.infer<typeof GuestResolutionFeedbackPayload>;
+
 export const EVENT_PAYLOADS = {
   'case.triaged': CaseTriagedPayload,
   'task.delegated': TaskDelegatedPayload,
@@ -361,6 +387,8 @@ export const EVENT_PAYLOADS = {
   'followup.cancelled': FollowUpPayload,
   'stay_change.proposed': StayChangePayload,
   'stay_change.applied': StayChangePayload,
+  'guest.human_requested': GuestHumanRequestedPayload,
+  'guest.resolution_feedback': GuestResolutionFeedbackPayload,
 } as const satisfies Partial<Record<EventType, z.ZodType>>;
 
 /** Validates payload for typed events; passes through untyped ones. */

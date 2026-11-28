@@ -8,7 +8,7 @@ import { AgentId } from './agents.js';
 import { CaseStatusSnapshot } from './projection.js';
 import { Channel, CurrencyCode, IdempotencyKey, IsoDateTime, LanguageCode, Priority, Uuid } from './common.js';
 import { ConfirmedSummary, IntakeCategory, ReportedUrgency, Slug } from './intake.js';
-import { ReviewDecisionInput, ReviewableAction } from './review.js';
+import { ApprovalBinding, ReviewDecisionInput, ReviewableAction } from './review.js';
 import { DecisionCard, FollowUpKind, FollowUpOwner, ServiceKind } from './case.js';
 import { CaseHandledPayload, PendingItem } from './events.js';
 import { ExternalChannel, FollowUpEffect, SentinelDetector, SignalSource } from './signals.js';
@@ -281,13 +281,23 @@ export const RequestReviewInput = CaseRef.extend({
   summary: z.string().min(1).max(500),
   evidenceIds: z.array(Uuid),
 });
-export const RequestReviewOutput = z.object({ approvalRequestId: Uuid, proposalVersion: z.number().int().min(1) });
+export const RequestReviewOutput = z.object({
+  approvalRequestId: Uuid,
+  proposalVersion: z.number().int().min(1),
+  /** v2.1 (audit B3): canonical sha256 hash of `params` bound by this approval request. */
+  proposalHash: z.string().min(16).optional(),
+});
 
 export const RecordReviewDecisionInput = ReviewDecisionInput;
 export const RecordReviewDecisionOutput = z.object({
   requestStatus: z.string(),
   /** Whether the protected effect was executed as a consequence of an approval. */
   executed: z.boolean(),
+  /** v2.1 (audit B3): version & hash that were decided on and bound into any execution. */
+  proposalVersion: z.number().int().min(1).optional(),
+  proposalHash: z.string().min(16).optional(),
+  executedAction: ReviewableAction.nullable().optional(),
+  executionRefId: Uuid.nullable().optional(),
 });
 
 export const EscalateToHumanInput = CaseRef.extend({
@@ -309,18 +319,31 @@ export const ConversationControlOutput = z.object({
   ownerUserId: Uuid.nullable(),
 });
 
-export const IssueCouponInput = z.object({ compensationId: Uuid });
+export const IssueCouponInput = z.object({
+  compensationId: Uuid,
+  /** v2.1 (audit B3): required when coupon exceeded L1 auto-issue limit and went through auditor approval. */
+  approvalBinding: ApprovalBinding.optional(),
+});
 export const IssueCouponOutput = z.object({ compensationId: Uuid, code: z.string(), expiresAt: IsoDateTime });
 
 export const RequestRefundInput = CaseRef.extend({
   paymentRecordId: Uuid,
   amountMinor: z.number().int().positive(),
   currency: CurrencyCode,
+  /**
+   * v2.1 (audit B3): binds execution to a specific approved ApprovalRequest (`approvalRequestId`,
+   * `proposalVersion`, `proposalHash`). Server MUST reject execution if missing/mismatched once approved.
+   */
+  approvalBinding: ApprovalBinding.optional(),
 });
 export const RequestRefundOutput = z.object({
   refundRequestId: Uuid,
   status: z.enum(['pending_approval', 'requested', 'provider_accepted', 'failed']),
   providerRefundRef: z.string().nullable(),
+  /** v2.1 (audit B3): approval record & version/hash that authorised execution, when executed. */
+  approvalRequestId: Uuid.nullable().optional(),
+  proposalVersion: z.number().int().min(1).nullable().optional(),
+  proposalHash: z.string().min(16).nullable().optional(),
 });
 
 /**

@@ -14,7 +14,7 @@ import { ActionEvent } from './events.js';
 import { Role } from './identity.js';
 import { ConfirmedSummary, ReportedUrgency } from './intake.js';
 import { PublicCase, PublicMessage, PublicUpdate } from './projection.js';
-import { ExternalChannel, Signal, SignalSource } from './signals.js';
+import { ExternalChannel, SentinelDetector, Signal, SignalSource } from './signals.js';
 import { CaseSla } from './sla.js';
 import { StayChangeProposal } from './stays.js';
 import { TriageDecision } from './triage.js';
@@ -64,6 +64,10 @@ export const API_ROUTES = {
   sendGuestMessage: 'POST /api/guest/conversations/:conversationId/messages',
   /** v2: returns GuestUpdatesResponse (PublicUpdate[]), never ActionEvent (AC17). */
   guestUpdates: 'GET /api/guest/cases/:caseId/updates?afterSeq=',
+  /** v2.1: guest asks to speak with a person on an open case (idempotent; GUEST_STATUS_UX §5.5). */
+  guestRequestHuman: 'POST /api/guest/cases/:caseId/request-human',
+  /** v2.1: guest confirms resolution or reopens the same case (idempotent; GUEST_STATUS_UX §5.4). */
+  guestResolutionFeedback: 'POST /api/guest/cases/:caseId/resolution-feedback',
   /** v2: free text without the guided form. Creates / reuses conversation + case and starts triage. */
   startGuestConversation: 'POST /api/guest/reservations/:reservationId/messages',
   /** v2: options for `charge_select` questions (own reservation only). */
@@ -170,13 +174,20 @@ export const SubmitIntakeResponse = z.object({
   replayed: z.boolean(),
 });
 
-export const GuestCaseResponse = z.object({ case: PublicCase, conversationId: Uuid });
+export const GuestCaseResponse = z.object({
+  case: PublicCase,
+  conversationId: Uuid,
+  /** v2.1 (GUEST_STATUS_UX §4.1): server clock for clock-skew-safe nextUpdateBy countdowns. */
+  serverTime: IsoDateTime.optional(),
+});
+export type GuestCaseResponse = z.infer<typeof GuestCaseResponse>;
 
 export const SendMessageRequest = z.object({
   body: z.string().trim().min(1).max(4000),
   channel: Channel,
   clientMessageId: IdempotencyKey,
 });
+export type SendMessageRequest = z.infer<typeof SendMessageRequest>;
 export const SendMessageResponse = z.object({
   message: PublicMessage,
   replayed: z.boolean(),
@@ -185,21 +196,71 @@ export const SendMessageResponse = z.object({
   /** v2: true when the message changed the case enough to queue a new triage decision. */
   retriageQueued: z.boolean().optional(),
 });
+export type SendMessageResponse = z.infer<typeof SendMessageResponse>;
 
-/** v2: free text without the guided form (category is NOT required; triage labels it). */
+/** v2 / v2.1 (audit I1): free text without the guided form (category is NOT required; triage labels it). */
 export const StartGuestConversationRequest = z.object({
   body: z.string().trim().min(1).max(4000),
   channel: Channel,
-  preferredLanguage: LanguageCode.nullable(),
+  preferredLanguage: LanguageCode.nullable().optional(),
   clientMessageId: IdempotencyKey,
+  /** v2.1: optional guest urgency hint on free-text entry (claim only, never verified priority). */
+  reportedUrgency: ReportedUrgency.optional(),
 });
+export type StartGuestConversationRequest = z.infer<typeof StartGuestConversationRequest>;
 export const StartGuestConversationResponse = z.object({
   conversationId: Uuid,
   caseId: Uuid,
   caseReference: z.string(),
   message: PublicMessage,
   replayed: z.boolean(),
+  /** v2.1 (audit I1): persisted signal id (T0) and follow-up linking flags. */
+  signalId: Uuid.optional(),
+  linkedExistingCase: z.boolean().optional(),
+  retriageQueued: z.boolean().optional(),
 });
+export type StartGuestConversationResponse = z.infer<typeof StartGuestConversationResponse>;
+
+// ---------- v2.1: Guest status actions (GUEST_STATUS_UX §3.6, §5.4–§5.5) ----------
+
+/** Idempotent request from the guest on /guest/case/:id to escalate to a person without repeating context. */
+export const GuestRequestHumanRequest = z.object({
+  note: z.string().trim().max(500).nullable().optional(),
+  idempotencyKey: IdempotencyKey,
+});
+export type GuestRequestHumanRequest = z.infer<typeof GuestRequestHumanRequest>;
+
+export const GuestRequestHumanResponse = z.object({
+  case: PublicCase,
+  humanTaskId: Uuid,
+  replayed: z.boolean(),
+  serverTime: IsoDateTime,
+});
+export type GuestRequestHumanResponse = z.infer<typeof GuestRequestHumanResponse>;
+
+export const RESOLUTION_FEEDBACK_OUTCOMES = ['confirmed', 'still_broken'] as const;
+export const ResolutionFeedbackOutcome = z.enum(RESOLUTION_FEEDBACK_OUTCOMES);
+export type ResolutionFeedbackOutcome = z.infer<typeof ResolutionFeedbackOutcome>;
+
+/** Idempotent resolution confirmation (`guest_confirmation` evidence) or reopen (`still_broken`). */
+export const GuestResolutionFeedbackRequest = z.object({
+  outcome: ResolutionFeedbackOutcome,
+  note: z.string().trim().max(500).nullable().optional(),
+  idempotencyKey: IdempotencyKey,
+});
+export type GuestResolutionFeedbackRequest = z.infer<typeof GuestResolutionFeedbackRequest>;
+
+export const GuestResolutionFeedbackResponse = z.object({
+  case: PublicCase,
+  outcome: ResolutionFeedbackOutcome,
+  /** Recorded `guest_confirmation` evidence id when outcome === 'confirmed'. */
+  evidenceId: Uuid.nullable(),
+  /** True when outcome === 'still_broken' reopened the same case and queued re-triage. */
+  reopened: z.boolean(),
+  replayed: z.boolean(),
+  serverTime: IsoDateTime,
+});
+export type GuestResolutionFeedbackResponse = z.infer<typeof GuestResolutionFeedbackResponse>;
 
 /** v2: guest updates feed — public projection only. */
 export const GuestUpdatesResponse = z.strictObject({
@@ -303,26 +364,34 @@ export const EscalationQueuesResponse = z.object({ queues: z.array(EscalationQue
 
 export const AuditSignalsResponse = z.object({ signals: z.array(Signal) });
 
-/** v2: body of POST /api/signals (tool `ingest_signal`). organizationId comes from the session. */
+/** v2 / v2.1 (audit I1): body of POST /api/signals (tool `ingest_signal`). organizationId comes from the session. */
 export const IngestSignalRequest = z.object({
   source: SignalSource,
-  channel: ExternalChannel.nullable(),
+  channel: ExternalChannel.nullable().optional(),
   dedupeKey: IdempotencyKey,
-  externalRef: z.string().nullable(),
-  text: z.string().max(8000).nullable(),
-  payload: z.record(z.string(), z.unknown()),
-  /** Dataset refs; the server resolves them and never trusts ids of another organization. */
-  reservationExternalRef: z.string().nullable(),
-  unitExternalRef: z.string().nullable(),
-  buildingExternalRef: z.string().nullable(),
-  occurredAt: IsoDateTime.nullable(),
+  externalRef: z.string().nullable().optional(),
+  text: z.string().max(8000).nullable().optional(),
+  /** v2.1: optional language hint for non-form channel messages / emails. */
+  language: LanguageCode.nullable().optional(),
+  payload: z.record(z.string(), z.unknown()).default({}),
+  /** Dataset / PMS refs; the server resolves them and never trusts ids of another organization. */
+  reservationExternalRef: z.string().nullable().optional(),
+  unitExternalRef: z.string().nullable().optional(),
+  buildingExternalRef: z.string().nullable().optional(),
+  /** v2.1: optional Sentinel detector id when submitted by a detector or adapter. */
+  detector: SentinelDetector.nullable().optional(),
+  occurredAt: IsoDateTime.nullable().optional(),
 });
+export type IngestSignalRequest = z.infer<typeof IngestSignalRequest>;
 export const IngestSignalResponse = z.object({
   signalId: Uuid,
   status: z.enum(['received', 'case_opened', 'case_linked', 'needs_person', 'ignored']),
   caseId: Uuid.nullable(),
   replayed: z.boolean(),
+  /** v2.1 (audit I1): true when a linked follow-up signal queued a re-triage (sequence + 1). */
+  retriageQueued: z.boolean().optional(),
 });
+export type IngestSignalResponse = z.infer<typeof IngestSignalResponse>;
 
 /** Audit feed only. The guest feed is GuestUpdatesResponse. */
 export const EventsPageResponse = z.object({
