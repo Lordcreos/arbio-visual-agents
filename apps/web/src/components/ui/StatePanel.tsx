@@ -1,5 +1,7 @@
 import type { ReactNode } from 'react';
+import { motion, useReducedMotion } from 'motion/react';
 import { cn } from '../../lib/cn';
+import { TRANSITION_ENTER, TRANSITION_INSTANT } from './motion';
 
 export interface StatePanelProps {
   readonly kind: 'loading' | 'error' | 'empty';
@@ -10,14 +12,20 @@ export interface StatePanelProps {
 }
 
 /**
- * Honest loading / error / empty state. Errors use the inverted `blocked` rule (never the change
- * hue); loading is announced politely.
+ * Honest loading / error / empty state (AC11, DESIGN.md › Honest-state rules).
+ * Errors use the inverted `blocked` rule (never the change hue); loading uses a calm static
+ * waiting marker instead of a decorative spinner loop, and enters with a one-shot opacity fade.
  */
 export function StatePanel({ kind, title, body, action, className }: StatePanelProps) {
+  const reduceMotion = useReducedMotion();
+
   return (
-    <section
+    <motion.section
       role={kind === 'error' ? 'alert' : 'status'}
       aria-busy={kind === 'loading' ? true : undefined}
+      initial={reduceMotion ? false : { opacity: 0, y: 6 }}
+      animate={{ opacity: 1, y: 0 }}
+      transition={reduceMotion ? TRANSITION_INSTANT : TRANSITION_ENTER}
       className={cn(
         'flex flex-col gap-3 rounded-lg border bg-surface-raised p-5',
         kind === 'error' ? 'border-blocked border-l-4' : 'border-border',
@@ -28,13 +36,14 @@ export function StatePanel({ kind, title, body, action, className }: StatePanelP
         {kind === 'loading' && (
           <span
             aria-hidden="true"
-            className="size-4 shrink-0 animate-spin rounded-full border-2 border-border-strong border-t-text motion-reduce:animate-none"
+            data-waiting-marker
+            className="size-3 shrink-0 rounded-full border-2 border-waiting bg-transparent"
           />
         )}
         <h2 className="font-board text-[22px] leading-tight font-semibold tracking-[0.03em] uppercase">{title}</h2>
       </div>
       {body && <p className="max-w-[60ch] text-base text-text-muted">{body}</p>}
       {action && <div className="flex flex-wrap gap-3">{action}</div>}
-    </section>
+    </motion.section>
   );
 }

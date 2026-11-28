@@ -1,11 +1,12 @@
-import { useRef } from 'react';
+import { useRef, type CSSProperties } from 'react';
+import { motion, useReducedMotion } from 'motion/react';
 import type { ActionEvent } from '@arbio/contracts';
 import { useI18n, type TranslationKey } from '../../../i18n';
 import { cn } from '../../../lib/cn';
 import { formatTime } from '../../../lib/format';
-import type { CSSProperties } from 'react';
 import { agentTextStyle, useAgentLabels } from '../lib/agents';
 import { keys } from '../lib/labels';
+import { DURATION_FLASH_S, EASE_STANDARD, ENTER, INSTANT } from '../lib/motion';
 
 const MAX_ROWS = 30;
 
@@ -43,14 +44,19 @@ export interface ActivityFeedProps {
   readonly caseRefs: ReadonlyMap<string, string>;
 }
 
-/** Activity log from `action_events` (newest first). New rows get a one-shot changed wash. */
+/**
+ * Activity log from `action_events` (newest first). New rows print in with 2-keyframe transform +
+ * opacity and a GPU-composited one-shot `changed-tint` opacity wash (zero background-color paint
+ * animations; instant under prefers-reduced-motion).
+ */
 export function ActivityFeed({ events, caseRefs }: ActivityFeedProps) {
   const { t, locale } = useI18n();
+  const reduceMotion = useReducedMotion();
   const actorLabel = useActorLabel();
   const seenIds = useRef<Set<string> | null>(null);
   const rows = [...events].sort((a, b) => b.seq - a.seq).slice(0, MAX_ROWS);
 
-  // The first batch (snapshot back-fill) does not wash; only rows that arrive later do.
+  // The first batch (snapshot back-fill) does not animate; only rows that arrive later print in.
   const isFirstPaint = seenIds.current === null;
   const known = seenIds.current ?? new Set<string>();
   const fresh = new Set(isFirstPaint ? [] : rows.filter((r) => !known.has(r.id)).map((r) => r.id));
@@ -67,23 +73,38 @@ export function ActivityFeed({ events, caseRefs }: ActivityFeedProps) {
       {rows.length === 0 ? (
         <p className="text-sm text-text-muted">{t('audit.feed.empty')}</p>
       ) : (
-        <ol className="audit-feed-mask flex max-h-[34rem] flex-col overflow-y-auto pb-10" aria-live="polite" aria-relevant="additions">
+        <ol
+          className="audit-feed-mask flex max-h-[34rem] flex-col overflow-y-auto pb-10"
+          aria-live="polite"
+          aria-relevant="additions"
+        >
           {rows.map((event) => {
             const actor = actorLabel(event.actor);
             const ref = event.caseId ? caseRefs.get(event.caseId) : undefined;
+            const isFresh = fresh.has(event.id);
             return (
-              <li
+              <motion.li
                 key={event.id}
                 data-event-id={event.id}
-                className={cn(
-                  'grid grid-cols-[44px_1fr] gap-x-2 border-b border-border px-1 py-2 text-sm',
-                  fresh.has(event.id) && 'audit-feed-enter',
-                )}
+                data-fresh={isFresh || undefined}
+                initial={reduceMotion || !isFresh ? false : { opacity: 0, y: -8 }}
+                animate={{ opacity: 1, y: 0 }}
+                transition={reduceMotion ? INSTANT : ENTER}
+                className="relative grid grid-cols-[44px_1fr] gap-x-2 border-b border-border px-1 py-2 text-sm"
               >
-                <time dateTime={event.createdAt} className="font-code text-[12px] text-text-muted tabular-nums">
+                {isFresh && !reduceMotion && (
+                  <motion.span
+                    aria-hidden="true"
+                    initial={{ opacity: 1 }}
+                    animate={{ opacity: 0 }}
+                    transition={{ duration: DURATION_FLASH_S, ease: EASE_STANDARD }}
+                    className="pointer-events-none absolute inset-0 rounded-xs bg-changed-tint"
+                  />
+                )}
+                <time dateTime={event.createdAt} className="relative font-code text-[12px] text-text-muted tabular-nums">
                   {formatTime(event.createdAt, locale)}
                 </time>
-                <div className="min-w-0">
+                <div className="relative min-w-0">
                   <p className="flex flex-wrap items-baseline gap-x-2">
                     <span className={cn('font-bold', actor.className)} style={actor.style}>
                       {actor.label}
@@ -100,7 +121,7 @@ export function ActivityFeed({ events, caseRefs }: ActivityFeedProps) {
                     )}
                   </p>
                 </div>
-              </li>
+              </motion.li>
             );
           })}
         </ol>

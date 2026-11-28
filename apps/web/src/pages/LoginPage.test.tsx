@@ -6,11 +6,10 @@ import { ROLE_HOME } from '@arbio/contracts';
 import {
   AuthProvider,
   type AuthClientLike,
-  type AuthErrorLike,
   type MeData,
 } from '../auth/AuthProvider';
 import { I18nProvider } from '../i18n';
-import type { ApiClient } from '../lib/api-client';
+import { ApiClientError, type ApiClient } from '../lib/api-client';
 import { ThemeProvider } from '../theme/ThemeProvider';
 import {
   LoginPage,
@@ -28,33 +27,17 @@ const GUEST_ME: MeData = {
 };
 
 function renderLogin(overrides?: {
-  signInWithOtpError?: AuthErrorLike | null;
-  verifyOtpError?: AuthErrorLike | null;
+  requestOtpError?: ApiClientError | null;
+  verifyOtpError?: ApiClientError | null;
 }) {
+  const setSession = vi.fn().mockResolvedValue({ data: { user: null, session: null }, error: null });
   const authClient: AuthClientLike = {
     auth: {
       getSession: vi.fn().mockResolvedValue({
         data: { session: null },
         error: null,
       }),
-      signInWithOtp: vi.fn().mockResolvedValue({
-        data: { user: null, session: null },
-        error: overrides?.signInWithOtpError ?? null,
-      }),
-      verifyOtp: vi.fn().mockResolvedValue(
-        overrides?.verifyOtpError
-          ? { data: { user: null, session: null }, error: overrides.verifyOtpError }
-          : {
-              data: {
-                user: { id: GUEST_ME.userId },
-                session: {
-                  access_token: 'guest-otp-token',
-                  user: { id: GUEST_ME.userId },
-                },
-              },
-              error: null,
-            },
-      ),
+      setSession,
       signOut: vi.fn().mockResolvedValue({ error: null }),
       onAuthStateChange: vi.fn().mockReturnValue({
         data: { subscription: { unsubscribe: vi.fn() } },
@@ -62,8 +45,25 @@ function renderLogin(overrides?: {
     },
   };
 
+  const requestOtp = overrides?.requestOtpError
+    ? vi.fn().mockRejectedValue(overrides.requestOtpError)
+    : vi.fn().mockResolvedValue({ ok: true as const, messageKey: 'auth.otp.sent_if_registered' as const });
+
+  const verifyOtp = overrides?.verifyOtpError
+    ? vi.fn().mockRejectedValue(overrides.verifyOtpError)
+    : vi.fn().mockResolvedValue({
+        accessToken: 'guest-otp-token',
+        refreshToken: 'guest-otp-refresh',
+        expiresAt: Math.floor(Date.now() / 1000) + 3600,
+        expiresIn: 3600,
+        tokenType: 'bearer' as const,
+        user: GUEST_ME,
+      });
+
   const apiClient = {
     getMe: vi.fn().mockResolvedValue(GUEST_ME),
+    requestOtp,
+    verifyOtp,
   } as unknown as ApiClient;
 
   render(
@@ -81,10 +81,10 @@ function renderLogin(overrides?: {
     </ThemeProvider>,
   );
 
-  return { authClient, apiClient };
+  return { authClient, apiClient, setSession, requestOtp, verifyOtp };
 }
 
-describe('LoginPage (email OTP only)', () => {
+describe('LoginPage (server-side email OTP)', () => {
   afterEach(() => {
     vi.useRealTimers();
   });
@@ -95,24 +95,15 @@ describe('LoginPage (email OTP only)', () => {
     expect(normalizeOtpDigits('abc')).toBe('');
   });
 
-  it('advances to step 2 without revealing whether an unregistered email exists', async () => {
+  it('advances to step 2 without revealing whether an email is registered', async () => {
     const user = userEvent.setup();
-    const { authClient } = renderLogin({
-      signInWithOtpError: {
-        message: 'Signups not allowed for otp',
-        code: 'otp_disabled',
-        status: 422,
-      },
-    });
+    const { requestOtp } = renderLogin();
 
     await screen.findByLabelText('Email');
     await user.type(screen.getByLabelText('Email'), 'unknown@arbio.test');
     await user.click(screen.getByRole('button', { name: 'Send code' }));
 
-    expect(authClient.auth.signInWithOtp).toHaveBeenCalledWith({
-      email: 'unknown@arbio.test',
-      options: { shouldCreateUser: false },
-    });
+    expect(requestOtp).toHaveBeenCalledWith({ email: 'unknown@arbio.test' });
 
     const codeInput = await screen.findByLabelText('6-digit code');
     expect(codeInput).toHaveAttribute('inputmode', 'numeric');
@@ -123,14 +114,15 @@ describe('LoginPage (email OTP only)', () => {
     expect(screen.queryByRole('alert')).not.toBeInTheDocument();
   });
 
-  it('supports pasting formatted 6-digit codes and handles invalid/expired OTP errors honestly', async () => {
+  it('supports pasting formatted 6-digit codes and handles otp_invalid errors honestly', async () => {
     const user = userEvent.setup();
-    const { authClient } = renderLogin({
-      verifyOtpError: {
-        message: 'Token has expired or is invalid',
-        code: 'otp_expired',
-        status: 403,
-      },
+    const { verifyOtp } = renderLogin({
+      verifyOtpError: new ApiClientError({
+        status: 401,
+        code: 'otp_invalid',
+        messageKey: 'errors.otp_invalid',
+        detail: 'Invalid or expired code',
+      }),
     });
 
     await screen.findByLabelText('Email');
@@ -145,24 +137,49 @@ describe('LoginPage (email OTP only)', () => {
 
     await user.click(screen.getByRole('button', { name: 'Verify and sign in' }));
 
-    expect(authClient.auth.verifyOtp).toHaveBeenCalledWith({
+    expect(verifyOtp).toHaveBeenCalledWith({
       email: 'guest@arbio.test',
-      token: '123456',
-      type: 'email',
+      code: '123456',
     });
     expect(await screen.findByRole('alert')).toHaveTextContent(
-      'That code is invalid or has expired. Request a new code and try again.',
+      'That code is invalid or has expired. Check the 6 digits or request a new code.',
+    );
+  });
+
+  it('displays lockout duration when the server responds with otp_locked', async () => {
+    const user = userEvent.setup();
+    renderLogin({
+      verifyOtpError: new ApiClientError({
+        status: 429,
+        code: 'otp_locked',
+        messageKey: 'errors.otp_locked',
+        detail: 'Locked',
+        retryAfterSeconds: 45,
+      }),
+    });
+
+    await screen.findByLabelText('Email');
+    await user.type(screen.getByLabelText('Email'), 'guest@arbio.test');
+    await user.click(screen.getByRole('button', { name: 'Send code' }));
+
+    await user.type(await screen.findByLabelText('6-digit code'), '000000');
+    await user.click(screen.getByRole('button', { name: 'Verify and sign in' }));
+
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      'Too many wrong codes for this email. Try again in 45s.',
     );
   });
 
   it('shows rate-limit error honestly when OTP sending is throttled', async () => {
     const user = userEvent.setup();
     renderLogin({
-      signInWithOtpError: {
-        message: 'For security purposes, you can only request this after 60 seconds.',
-        code: 'over_email_send_rate_limit',
+      requestOtpError: new ApiClientError({
         status: 429,
-      },
+        code: 'rate_limited',
+        messageKey: 'errors.rate_limited',
+        detail: 'Too many requests',
+        retryAfterSeconds: 60,
+      }),
     });
 
     await screen.findByLabelText('Email');
@@ -177,7 +194,7 @@ describe('LoginPage (email OTP only)', () => {
 
   it('enforces a 60s resend countdown, allows resending after cooldown, and supports changing email', async () => {
     vi.useFakeTimers();
-    const { authClient } = renderLogin();
+    const { requestOtp } = renderLogin();
 
     await act(async () => {
       await Promise.resolve();
@@ -208,7 +225,7 @@ describe('LoginPage (email OTP only)', () => {
       await Promise.resolve();
     });
 
-    expect(authClient.auth.signInWithOtp).toHaveBeenCalledTimes(2);
+    expect(requestOtp).toHaveBeenCalledTimes(2);
     expect(
       screen.getByRole('button', {
         name: `Resend code in ${OTP_RESEND_COOLDOWN_SECONDS}s`,

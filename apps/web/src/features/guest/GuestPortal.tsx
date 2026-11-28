@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import { Link, useNavigate } from 'react-router';
+import { MotionConfig } from 'motion/react';
 import { useAuth } from '../../auth/AuthProvider';
 import { Button } from '../../components/ui/Button';
 import { OptionPill } from '../../components/ui/OptionPill';
@@ -20,26 +21,30 @@ export function GuestPortal() {
 
   if (data.reservations.status === 'loading') {
     return (
-      <div>
-        <StatePanel kind="loading" title={t('guest.portal.loading')} />
-      </div>
+      <MotionConfig reducedMotion="user">
+        <div>
+          <StatePanel kind="loading" title={t('guest.portal.loading')} />
+        </div>
+      </MotionConfig>
     );
   }
 
   if (data.reservations.status === 'error') {
     return (
-      <div>
-        <StatePanel
-          kind="error"
-          title={t('guest.portal.error_title')}
-          body={tDynamic(data.reservations.errorKey)}
-          action={
-            <Button variant="secondary" onClick={data.reload}>
-              {t('guest.portal.retry')}
-            </Button>
-          }
-        />
-      </div>
+      <MotionConfig reducedMotion="user">
+        <div>
+          <StatePanel
+            kind="error"
+            title={t('guest.portal.error_title')}
+            body={tDynamic(data.reservations.errorKey)}
+            action={
+              <Button variant="secondary" onClick={data.reload}>
+                {t('guest.portal.retry')}
+              </Button>
+            }
+          />
+        </div>
+      </MotionConfig>
     );
   }
 
@@ -48,9 +53,11 @@ export function GuestPortal() {
 
   if (!reservation) {
     return (
-      <div>
-        <StatePanel kind="empty" title={t('guest.portal.no_reservation_title')} body={t('guest.portal.no_reservation_body')} />
-      </div>
+      <MotionConfig reducedMotion="user">
+        <div>
+          <StatePanel kind="empty" title={t('guest.portal.no_reservation_title')} body={t('guest.portal.no_reservation_body')} />
+        </div>
+      </MotionConfig>
     );
   }
 
@@ -61,8 +68,9 @@ export function GuestPortal() {
   const catalog = data.catalog.status === 'ready' ? data.catalog.data : null;
 
   return (
-    <div className="flex flex-col">
-      <StayBand guestName={me?.displayName ?? null} reservation={reservation} />
+    <MotionConfig reducedMotion="user">
+      <div className="flex flex-col">
+        <StayBand guestName={me?.displayName ?? null} reservation={reservation} />
 
       {(reservations.length > 1 || openCases.length > 0) && (
         <div className="flex flex-col gap-5 pt-6">
@@ -117,6 +125,7 @@ export function GuestPortal() {
           void navigate(`/guest/case/${encodeURIComponent(response.caseId)}${channel === 'voice' ? '?channel=voice' : ''}`);
         }}
       />
-    </div>
+      </div>
+    </MotionConfig>
   );
 }

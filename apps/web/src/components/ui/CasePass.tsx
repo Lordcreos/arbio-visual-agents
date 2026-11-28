@@ -1,5 +1,7 @@
-import type { ReactNode } from 'react';
+import { useEffect, useRef, type ReactNode } from 'react';
+import { motion, useReducedMotion } from 'motion/react';
 import { cn } from '../../lib/cn';
+import { SPRING_SETTLE, TRANSITION_ENTER, TRANSITION_INSTANT } from './motion';
 
 /**
  * Case pass (DESIGN.md › Components › Case pass): a travel-document card with a board-coloured
@@ -9,22 +11,45 @@ export function CasePass({
   children,
   className,
   label,
+  reveal = false,
 }: {
   readonly children: ReactNode;
   readonly className?: string;
   /** Accessible name of the pass region. */
   readonly label: string;
+  /** Set true on issued pass mount for a calm travel-document reveal (2 keyframes, reduced-motion safe). */
+  readonly reveal?: boolean;
 }) {
+  const reduceMotion = useReducedMotion();
+
+  if (!reveal) {
+    return (
+      <article
+        aria-label={label}
+        className={cn(
+          'relative overflow-hidden rounded-lg border border-border bg-surface-raised text-text shadow-raised',
+          className,
+        )}
+      >
+        {children}
+      </article>
+    );
+  }
+
   return (
-    <article
+    <motion.article
       aria-label={label}
+      data-pass-reveal
+      initial={reduceMotion ? false : { opacity: 0, y: 12 }}
+      animate={{ opacity: 1, y: 0 }}
+      transition={reduceMotion ? TRANSITION_INSTANT : TRANSITION_ENTER}
       className={cn(
-        'relative overflow-hidden rounded-lg border border-border bg-surface-raised text-text shadow-raised',
+        'relative overflow-hidden rounded-lg border border-border bg-surface-raised text-text shadow-raised will-change-transform',
         className,
       )}
     >
       {children}
-    </article>
+    </motion.article>
   );
 }
 
@@ -49,7 +74,7 @@ export function Perforation() {
       className={cn(
         'relative mx-4 border-t-2 border-dashed border-border-strong',
         "before:absolute before:top-[-12px] before:left-[calc(-1rem-11px)] before:size-[22px] before:rounded-full before:border before:border-border before:bg-surface before:content-['']",
-        "after:absolute after:top-[-12px] after:right-[calc(-1rem-11px)] after:size-[22px] after:rounded-full after:border after:border-border after:bg-surface after:content-['']",
+        "after:absolute after:top-[-12px] after:right-[calc(-1rem-11px)] after:size-[22px] after:rounded-full before:border-border after:border after:border-border after:bg-surface after:content-['']",
       )}
     />
   );
@@ -65,12 +90,27 @@ export interface PassFieldProps {
 }
 
 export function PassField({ label, value, mono = false, className, action }: PassFieldProps) {
+  const reduceMotion = useReducedMotion();
   const empty = value === null || value === undefined || value === '';
+  const prevValueRef = useRef<ReactNode | null | undefined>(undefined);
+  const changedAfterMount =
+    prevValueRef.current !== undefined && prevValueRef.current !== value && !empty;
+
+  useEffect(() => {
+    prevValueRef.current = value;
+  }, [value]);
+
+  const valueKey = typeof value === 'string' || typeof value === 'number' ? String(value) : empty ? 'empty' : 'filled';
+
   return (
     <div className={cn('min-w-0', className)}>
       <dt className="text-xs font-bold tracking-[0.06em] text-text-muted uppercase">{label}</dt>
       <dd className="mt-1 flex flex-wrap items-baseline justify-between gap-x-3">
-        <span
+        <motion.span
+          key={valueKey}
+          initial={reduceMotion || !changedAfterMount ? false : { opacity: 0, y: 4 }}
+          animate={{ opacity: 1, y: 0 }}
+          transition={reduceMotion ? TRANSITION_INSTANT : SPRING_SETTLE}
           className={cn(
             'min-w-0 break-words',
             empty
@@ -81,7 +121,7 @@ export function PassField({ label, value, mono = false, className, action }: Pas
           )}
         >
           {empty ? '—' : value}
-        </span>
+        </motion.span>
         {action}
       </dd>
     </div>
@@ -112,9 +152,16 @@ export function CodeStrip({ value, className }: { readonly value: string; readon
 
 /** Rotated outlined stamp: "Your statement · not yet verified" (only rotated element). */
 export function Stamp({ children }: { readonly children: ReactNode }) {
+  const reduceMotion = useReducedMotion();
+
   return (
-    <span className="inline-block -rotate-[1.5deg] rounded-sm border-[1.5px] border-text-muted px-2 py-1 text-xs font-bold tracking-[0.06em] text-text-muted uppercase">
+    <motion.span
+      initial={reduceMotion ? false : { opacity: 0, scale: 1.06, rotate: -1.5 }}
+      animate={{ opacity: 1, scale: 1, rotate: -1.5 }}
+      transition={reduceMotion ? TRANSITION_INSTANT : SPRING_SETTLE}
+      className="inline-block -rotate-[1.5deg] rounded-sm border-[1.5px] border-text-muted px-2 py-1 text-xs font-bold tracking-[0.06em] text-text-muted uppercase"
+    >
       {children}
-    </span>
+    </motion.span>
   );
 }

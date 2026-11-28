@@ -70,22 +70,31 @@
   --color-on-human: oklch(0.993 0.003 90);
 
   /* ── Agents: fill = chips, dots, presence tabs, avatars (text on them: --color-on-agent).
-        -text = the agent colour used as text on paper. ── */
+        -text = the agent colour used as text on paper. Hues stay clear of change (38) and signal (80). ── */
+  --color-agent-triage: oklch(0.66 0.14 305);
   --color-agent-concierge: oklch(0.63 0.14 262);
   --color-agent-operations: oklch(0.61 0.13 155);
+  --color-agent-stays: oklch(0.67 0.11 118);
   --color-agent-compensation: oklch(0.64 0.15 345);
   --color-agent-verifier: oklch(0.62 0.11 205);
+  --color-agent-sentinel: oklch(0.68 0.08 232);
+  --color-agent-triage-text: oklch(0.47 0.16 305);
   --color-agent-concierge-text: oklch(0.5 0.16 262);
   --color-agent-operations-text: oklch(0.48 0.12 155);
+  --color-agent-stays-text: oklch(0.45 0.11 118);
   --color-agent-compensation-text: oklch(0.5 0.17 345);
   --color-agent-verifier-text: oklch(0.48 0.1 210);
+  --color-agent-sentinel-text: oklch(0.47 0.09 232);
   --color-on-agent: oklch(0.205 0.026 262);
 
-  /* Contract aliases matching AGENTS[id].colorToken ("agent-concierge", etc.) */
+  /* Contract aliases matching AGENTS[id].colorToken ("agent-triage", "agent-concierge", etc.) */
+  --agent-triage: var(--color-agent-triage);
   --agent-concierge: var(--color-agent-concierge);
   --agent-operations: var(--color-agent-operations);
+  --agent-stays: var(--color-agent-stays);
   --agent-compensation: var(--color-agent-compensation);
   --agent-verifier: var(--color-agent-verifier);
+  --agent-sentinel: var(--color-agent-sentinel);
 
   /* ── Elevation ── */
   --shadow-raised: 0 1px 2px oklch(0.2 0.02 260 / 0.06), 0 8px 24px -8px oklch(0.2 0.02 260 / 0.14);
@@ -129,14 +138,20 @@
   --color-blocked-hatch: repeating-linear-gradient(135deg, oklch(0.88 0.02 85 / 0.12) 0 6px, transparent 6px 12px);
   --color-human: oklch(0.95 0.012 85);
   --color-on-human: oklch(0.155 0.02 262);
+  --color-agent-triage: oklch(0.76 0.13 305);
   --color-agent-concierge: oklch(0.72 0.13 262);
   --color-agent-operations: oklch(0.74 0.13 155);
+  --color-agent-stays: oklch(0.77 0.11 118);
   --color-agent-compensation: oklch(0.74 0.14 345);
   --color-agent-verifier: oklch(0.78 0.1 205);
+  --color-agent-sentinel: oklch(0.78 0.08 232);
+  --color-agent-triage-text: oklch(0.76 0.13 305);
   --color-agent-concierge-text: oklch(0.72 0.13 262);
   --color-agent-operations-text: oklch(0.74 0.13 155);
+  --color-agent-stays-text: oklch(0.77 0.11 118);
   --color-agent-compensation-text: oklch(0.74 0.14 345);
   --color-agent-verifier-text: oklch(0.78 0.1 205);
+  --color-agent-sentinel-text: oklch(0.78 0.08 232);
   --color-on-agent: oklch(0.155 0.02 262);
   --shadow-raised: 0 1px 2px oklch(0 0 0 / 0.3), 0 10px 28px -10px oklch(0 0 0 / 0.6);
   --shadow-lift: 0 2px 6px oklch(0 0 0 / 0.4), 0 20px 44px -12px oklch(0 0 0 / 0.75);
@@ -180,14 +195,20 @@
     --color-blocked-hatch: repeating-linear-gradient(135deg, oklch(0.88 0.02 85 / 0.12) 0 6px, transparent 6px 12px);
     --color-human: oklch(0.95 0.012 85);
     --color-on-human: oklch(0.155 0.02 262);
+    --color-agent-triage: oklch(0.76 0.13 305);
     --color-agent-concierge: oklch(0.72 0.13 262);
     --color-agent-operations: oklch(0.74 0.13 155);
+    --color-agent-stays: oklch(0.77 0.11 118);
     --color-agent-compensation: oklch(0.74 0.14 345);
     --color-agent-verifier: oklch(0.78 0.1 205);
+    --color-agent-sentinel: oklch(0.78 0.08 232);
+    --color-agent-triage-text: oklch(0.76 0.13 305);
     --color-agent-concierge-text: oklch(0.72 0.13 262);
     --color-agent-operations-text: oklch(0.74 0.13 155);
+    --color-agent-stays-text: oklch(0.77 0.11 118);
     --color-agent-compensation-text: oklch(0.74 0.14 345);
     --color-agent-verifier-text: oklch(0.78 0.1 205);
+    --color-agent-sentinel-text: oklch(0.78 0.08 232);
     --color-on-agent: oklch(0.155 0.02 262);
     --shadow-raised: 0 1px 2px oklch(0 0 0 / 0.3), 0 10px 28px -10px oklch(0 0 0 / 0.6);
     --shadow-lift: 0 2px 6px oklch(0 0 0 / 0.4), 0 20px 44px -12px oklch(0 0 0 / 0.75);
@@ -267,6 +288,7 @@
 
   /* Layers */
   --z-card-lift: 5;
+  --z-focus-ring: 10;
   --z-presence: 20;
   --z-control-banner: 30;
   --z-overlay: 50;

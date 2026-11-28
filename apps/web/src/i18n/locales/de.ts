@@ -56,14 +56,20 @@ export const de: TranslationDictionary = {
   'login.change_email': 'E-Mail ändern',
 
   // Agents
+  'agents.triage.name': 'Triage',
+  'agents.triage.role': 'Schnelle Einstufung, Signalverknüpfung und Eskalationsrouting',
   'agents.concierge.name': 'Concierge',
   'agents.concierge.role': 'Gästekoordination und Hauptansprechpartner',
   'agents.operations.name': 'Betrieb',
   'agents.operations.role': 'Wartung, Reinigung und Koordination vor Ort',
+  'agents.stays.name': 'Aufenthalte',
+  'agents.stays.role': 'Zugangszeiten, Verlängerungen und Wohnungswechsel-Vorschläge',
   'agents.compensation.name': 'Kulanz',
   'agents.compensation.role': 'Richtliniengeprüfte Gutscheine, Rabatte und Erstattungsvorschläge',
   'agents.verifier.name': 'Prüfagent',
   'agents.verifier.role': 'Prüfung von Nachweisen, Richtlinien und Abschlusskriterien',
+  'agents.sentinel.name': 'Wächter',
+  'agents.sentinel.role': 'Hintergrundüberwachung für Anomalien, Timer und Wissenskonflikte',
 
   // Agent statuses
   'agents.status.idle': 'Bereit',
@@ -123,6 +129,9 @@ export const de: TranslationDictionary = {
   'errors.conflict': 'Dieser Eintrag wurde anderweitig geändert. Bitte neu laden und erneut versuchen.',
   'errors.invalid': 'Die Anfrage konnte nicht verarbeitet werden. Bitte Eingaben prüfen.',
   'errors.rate_limited': 'Zu viele Anfragen. Bitte warte kurz und versuche es erneut.',
+  'errors.otp_invalid': 'Dieser Code ist ungültig oder abgelaufen. Prüfe die 6 Ziffern oder fordere einen neuen Code an.',
+  'errors.otp_locked': 'Zu viele falsche Codes für diese E-Mail-Adresse. Bitte warte kurz und versuche es erneut.',
+  'errors.otp_locked_retry': 'Zu viele falsche Codes für diese E-Mail-Adresse. Versuche es in {{seconds}} s erneut.',
   'errors.config_missing': 'Erforderliche Serverkonfiguration fehlt.',
   'errors.upstream_failed': 'Ein erforderlicher Dienst ist vorübergehend nicht erreichbar. Bitte erneut versuchen.',
   'errors.internal': 'Auf unserer Seite ist ein Fehler aufgetreten. Bitte erneut versuchen.',

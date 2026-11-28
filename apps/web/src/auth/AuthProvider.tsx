@@ -18,11 +18,13 @@ export type AuthStatus = (typeof AUTH_STATUS)[keyof typeof AUTH_STATUS];
 
 export class AuthOtpError extends Error {
   readonly messageKey: string;
+  readonly retryAfterSeconds: number | null;
 
-  constructor(messageKey: string, detail?: string) {
+  constructor(messageKey: string, detail?: string, retryAfterSeconds: number | null = null) {
     super(detail ?? messageKey);
     this.name = 'AuthOtpError';
     this.messageKey = messageKey;
+    this.retryAfterSeconds = retryAfterSeconds;
   }
 }
 
@@ -43,17 +45,9 @@ export interface AuthClientLike {
       data: { session: AuthSessionSnapshot | null };
       error: AuthErrorLike | null;
     }>;
-    signInWithOtp: (credentials: {
-      email: string;
-      options?: { shouldCreateUser?: boolean };
-    }) => Promise<{
-      data: { user: unknown; session: AuthSessionSnapshot | null };
-      error: AuthErrorLike | null;
-    }>;
-    verifyOtp: (params: {
-      email: string;
-      token: string;
-      type: 'email';
+    setSession?: (currentSession: {
+      access_token: string;
+      refresh_token: string;
     }) => Promise<{
       data: { user: unknown; session: AuthSessionSnapshot | null };
       error: AuthErrorLike | null;
@@ -93,37 +87,23 @@ export interface AuthProviderProps {
   readonly children: ReactNode;
 }
 
-function isRateLimitError(error: AuthErrorLike): boolean {
-  if (error.status === 429) return true;
-  if (
-    error.code === 'over_email_send_rate_limit' ||
-    error.code === 'over_request_rate_limit'
-  ) {
-    return true;
+function mapOtpApiError(err: unknown, fallbackKey: string): AuthOtpError {
+  if (err instanceof ApiClientError) {
+    if (err.code === 'otp_invalid') {
+      return new AuthOtpError('errors.otp_invalid', err.detail ?? undefined, err.retryAfterSeconds);
+    }
+    if (err.code === 'otp_locked') {
+      return new AuthOtpError('errors.otp_locked', err.detail ?? undefined, err.retryAfterSeconds);
+    }
+    if (err.code === 'rate_limited') {
+      return new AuthOtpError('errors.otp_rate_limited', err.detail ?? undefined, err.retryAfterSeconds);
+    }
+    if (err.code === 'invalid' && fallbackKey === 'errors.otp_send_failed') {
+      return new AuthOtpError('errors.invalid_email', err.detail ?? undefined);
+    }
+    return new AuthOtpError(err.messageKey || fallbackKey, err.detail ?? undefined, err.retryAfterSeconds);
   }
-  return /rate\s*limit|for security purposes|too many/i.test(error.message);
-}
-
-/**
- * When `shouldCreateUser: false` is passed, Supabase returns an error for unknown emails.
- * We intentionally treat this identically to a sent code so login never reveals whether an
- * email address is registered.
- */
-function isUnregisteredOtpError(error: AuthErrorLike): boolean {
-  if (error.code === 'otp_disabled' || error.code === 'user_not_found') {
-    return true;
-  }
-  return /signups?\s+not\s+allowed|user\s+not\s+found|otp\s+disabled/i.test(
-    error.message,
-  );
-}
-
-function isInvalidOrExpiredOtpError(error: AuthErrorLike): boolean {
-  if (error.code === 'otp_expired') return true;
-  if (error.status === 400 || error.status === 401 || error.status === 403) {
-    return true;
-  }
-  return /expired|invalid|token|otp/i.test(error.message);
+  return new AuthOtpError(fallbackKey, err instanceof Error ? err.message : undefined);
 }
 
 function isAbortError(err: unknown): boolean {
@@ -283,65 +263,42 @@ export function AuthProvider({
 
   const requestEmailOtp = async (email: string): Promise<void> => {
     setErrorKey(null);
-    const { error } = await auth.auth.signInWithOtp({
-      email: email.trim(),
-      options: { shouldCreateUser: false },
-    });
-
-    if (!error) return;
-
-    if (isRateLimitError(error)) {
-      throw new AuthOtpError('errors.otp_rate_limited', error.message);
+    try {
+      await api.requestOtp({ email: email.trim() });
+    } catch (err) {
+      throw mapOtpApiError(err, 'errors.otp_send_failed');
     }
-
-    if (isUnregisteredOtpError(error)) {
-      return;
-    }
-
-    throw new AuthOtpError('errors.otp_send_failed', error.message);
   };
 
   const verifyEmailOtp = async (email: string, token: string): Promise<MeData> => {
     setErrorKey(null);
     signingInRef.current = true;
     try {
-      const { data, error } = await auth.auth.verifyOtp({
+      const verified = await api.verifyOtp({
         email: email.trim(),
-        token: token.trim(),
-        type: 'email',
+        code: token.trim(),
       });
 
-      if (error || !data.session) {
-        const key = error
-          ? isRateLimitError(error)
-            ? 'errors.otp_rate_limited'
-            : isInvalidOrExpiredOtpError(error)
-              ? 'errors.otp_invalid_or_expired'
-              : 'errors.auth_failed'
-          : 'errors.otp_invalid_or_expired';
-        setErrorKey(key);
-        throw new AuthOtpError(key, error?.message);
+      tokenRef.current = verified.accessToken;
+      setAccessToken(verified.accessToken);
+
+      if (auth.auth.setSession) {
+        await auth.auth
+          .setSession({
+            access_token: verified.accessToken,
+            refresh_token: verified.refreshToken,
+          })
+          .catch(() => undefined);
       }
 
-      tokenRef.current = data.session.access_token;
-      setAccessToken(data.session.access_token);
-
-      try {
-        const profile = await api.getMe();
-        setMe(profile);
-        setErrorKey(null);
-        setStatus(AUTH_STATUS.AUTHENTICATED);
-        return profile;
-      } catch (err) {
-        const key = err instanceof ApiClientError ? err.messageKey : 'errors.auth_failed';
-        await auth.auth.signOut().catch(() => undefined);
-        tokenRef.current = null;
-        setAccessToken(null);
-        setMe(null);
-        setStatus(AUTH_STATUS.UNAUTHENTICATED);
-        setErrorKey(key);
-        throw new AuthOtpError(key, err instanceof Error ? err.message : undefined);
-      }
+      setMe(verified.user);
+      setErrorKey(null);
+      setStatus(AUTH_STATUS.AUTHENTICATED);
+      return verified.user;
+    } catch (err) {
+      const otpError = mapOtpApiError(err, 'errors.auth_failed');
+      setErrorKey(otpError.messageKey);
+      throw otpError;
     } finally {
       signingInRef.current = false;
     }

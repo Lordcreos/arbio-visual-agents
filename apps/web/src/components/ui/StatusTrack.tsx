@@ -1,5 +1,13 @@
-import type { ReactNode } from 'react';
+import { useEffect, useRef, type ReactNode } from 'react';
+import { motion, useReducedMotion } from 'motion/react';
 import { cn } from '../../lib/cn';
+import {
+  DURATION_FLASH_S,
+  EASE_STANDARD,
+  SPRING_SETTLE,
+  TRANSITION_ENTER,
+  TRANSITION_INSTANT,
+} from './motion';
 
 export type TrackStepState = 'done' | 'current' | 'future';
 
@@ -20,6 +28,7 @@ export interface StatusTrackProps {
   /** Screen-reader labels for step states (i18n). */
   readonly stateLabels: Readonly<Record<TrackStepState, string>>;
   readonly className?: string;
+  readonly headingRef?: React.RefObject<HTMLHeadingElement | null>;
 }
 
 const MARKER: Readonly<Record<TrackStepState, string>> = {
@@ -30,27 +39,75 @@ const MARKER: Readonly<Record<TrackStepState, string>> = {
 
 /**
  * One status track (Repair or Compensation). Steps show only what really happened; future steps
- * show "—" for time (DESIGN.md › Status tracks).
+ * show "—" for time (DESIGN.md › Status tracks). Newly arrived persisted steps slide in with a
+ * GPU-composited opacity highlight; advancing step markers settle with SPRING_SETTLE.
  */
-export function StatusTrack({ title, chip, steps, note, stateLabels, className }: StatusTrackProps) {
+export function StatusTrack({ title, chip, steps, note, stateLabels, className, headingRef }: StatusTrackProps) {
+  const reduceMotion = useReducedMotion();
+  const prevStatesRef = useRef<Map<string, TrackStepState> | null>(null);
+  const isFirstPaint = prevStatesRef.current === null;
+  const prevStates = prevStatesRef.current ?? new Map<string, TrackStepState>();
+
+  useEffect(() => {
+    prevStatesRef.current = new Map(steps.map((s) => [s.id, s.state]));
+  }, [steps]);
+
   return (
     <section className={cn('flex flex-col gap-3', className)}>
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <h3 className="font-board text-[17px] font-bold tracking-[0.08em] uppercase">{title}</h3>
+        <h3
+          ref={headingRef}
+          tabIndex={headingRef ? -1 : undefined}
+          className="font-board text-[17px] font-bold tracking-[0.08em] uppercase outline-none"
+        >
+          {title}
+        </h3>
         {chip}
       </div>
       <ol className="flex flex-col gap-2">
-        {steps.map((step) => (
-          <li key={step.id} className="grid grid-cols-[12px_3.25rem_1fr] items-baseline gap-x-3 text-sm">
-            <span aria-hidden="true" className={cn('size-3 translate-y-0.5 rounded-full border-2', MARKER[step.state])} />
-            <span className="font-code text-[13px] text-text-muted tabular-nums">{step.time ?? '—'}</span>
-            <span className={cn('min-w-0 break-words', step.state === 'future' ? 'text-text-muted' : 'text-text')}>
-              <span className="sr-only">{stateLabels[step.state]}: </span>
-              {step.text}
-              {step.extra && <span className="mt-1 flex flex-wrap items-center gap-2">{step.extra}</span>}
-            </span>
-          </li>
-        ))}
+        {steps.map((step) => {
+          const prevState = prevStates.get(step.id);
+          const isNew = !isFirstPaint && prevState === undefined;
+          const stateAdvanced = !isFirstPaint && prevState !== undefined && prevState !== step.state;
+          return (
+            <motion.li
+              key={step.id}
+              data-track-step={step.id}
+              data-track-state={step.state}
+              initial={reduceMotion || !isNew ? false : { opacity: 0, y: 8 }}
+              animate={{ opacity: 1, y: 0 }}
+              transition={reduceMotion ? TRANSITION_INSTANT : TRANSITION_ENTER}
+              className="relative grid grid-cols-[12px_3.25rem_1fr] items-baseline gap-x-3 rounded-xs py-0.5 text-sm"
+            >
+              {(isNew || stateAdvanced) && !reduceMotion && (
+                <motion.span
+                  aria-hidden="true"
+                  initial={{ opacity: 1 }}
+                  animate={{ opacity: 0 }}
+                  transition={{ duration: DURATION_FLASH_S, ease: EASE_STANDARD }}
+                  className="pointer-events-none absolute -inset-x-1 inset-y-0 rounded-xs bg-changed-tint"
+                />
+              )}
+              <motion.span
+                key={`${step.id}:${step.state}`}
+                aria-hidden="true"
+                initial={reduceMotion || !stateAdvanced ? false : { scale: 0.7 }}
+                animate={{ scale: 1 }}
+                transition={reduceMotion ? TRANSITION_INSTANT : SPRING_SETTLE}
+                className={cn(
+                  'relative size-3 translate-y-0.5 rounded-full border-2 transition-colors duration-[180ms] motion-reduce:transition-none',
+                  MARKER[step.state],
+                )}
+              />
+              <span className="relative font-code text-[13px] text-text-muted tabular-nums">{step.time ?? '—'}</span>
+              <span className={cn('relative min-w-0 break-words', step.state === 'future' ? 'text-text-muted' : 'text-text')}>
+                <span className="sr-only">{stateLabels[step.state]}: </span>
+                {step.text}
+                {step.extra && <span className="mt-1 flex flex-wrap items-center gap-2">{step.extra}</span>}
+              </span>
+            </motion.li>
+          );
+        })}
       </ol>
       {note && <p className="text-sm text-text-muted">{note}</p>}
     </section>

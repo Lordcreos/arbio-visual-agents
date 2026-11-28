@@ -80,8 +80,10 @@ export const auditEn = {
   'audit.triage.label': 'Triage',
   'audit.triage.pending': 'Triage running',
   'audit.triage.elapsed': '{{elapsed}} of {{deadline}}',
+  'audit.triage.remaining': '{{remaining}} left',
   'audit.triage.latency': 'Decided in {{latency}} of {{deadline}}',
   'audit.triage.over_deadline': 'Over the deadline, failsafe due',
+  'audit.triage.over_budget': 'Over 20s triage budget',
   'audit.triage.failsafe': 'Failsafe applied: no decision within the deadline',
   'audit.triage.missed': 'Deadline missed',
   'audit.triage.decision.autonomous': 'Autonomous',
@@ -92,6 +94,27 @@ export const auditEn = {
   'audit.triage.by.timeout_failsafe': 'Failsafe',
   'audit.triage.confidence': 'Confidence {{value}}',
   'audit.triage.reason': 'Reason',
+
+  // First-reply (60 s) and handling (5 m) SLA clocks (server-computed CaseSla)
+  'audit.first_reply.label': 'First reply',
+  'audit.first_reply.remaining': '{{remaining}} of {{deadline}}',
+  'audit.first_reply.sent': 'Sent in {{latency}} of {{deadline}}',
+  'audit.first_reply.template': 'Template',
+  'audit.first_reply.missed': '60s deadline missed',
+  'audit.handling.label': 'Handling',
+  'audit.handling.remaining': '{{remaining}} of {{budget}}',
+  'audit.handling.done': 'Handled in {{latency}}',
+  'audit.handling.overdue': 'Over 5m handling target',
+  'audit.handling_class.A_closed': 'Class A · Closed',
+  'audit.handling_class.B_handled_fix_pending': 'Class B · Fix pending',
+  'audit.handling_class.C_needs_person': 'Class C · Needs person',
+
+  // Polite live announcements for keyboard & screen-reader parity
+  'audit.announce.moved': '{{ref}} moved to {{stage}}',
+  'audit.announce.entered': '{{ref}} added to {{stage}}',
+  'audit.announce.left': '{{ref}} left the board',
+  'audit.announce.presence': '{{agents}} now on {{ref}}',
+  'audit.announce.seen': '{{ref}} marked as seen',
 
   // Departures table
   'audit.departures.caption': 'Cases ordered by SLA due time',
@@ -105,10 +128,13 @@ export const auditEn = {
 
   // Agent strip
   // 3-letter board codes per agent id (DESIGN.md › Presence tab); fallback derives from the id.
+  'audit.agent_code.triage': 'TRI',
   'audit.agent_code.concierge': 'CON',
   'audit.agent_code.operations': 'OPS',
+  'audit.agent_code.stays': 'STA',
   'audit.agent_code.compensation': 'CMP',
   'audit.agent_code.verifier': 'VER',
+  'audit.agent_code.sentinel': 'SEN',
   'audit.agents.no_action': 'No current action',
   'audit.agents.unknown': 'Status not loaded',
 
@@ -164,6 +190,22 @@ export const auditEn = {
   'audit.event.message.delivery_unknown': 'Message delivery unknown',
   'audit.event.call.started': 'Call started',
   'audit.event.call.ended': 'Call ended',
+  'audit.event.signal.received': 'Signal received',
+  'audit.event.case.signal_linked': 'Signal linked to case',
+  'audit.event.case.retriaged': 'Case re-triaged',
+  'audit.event.case.first_reply_sent': 'First reply sent',
+  'audit.event.case.first_reply_deadline_missed': 'First reply deadline missed',
+  'audit.event.case.handled': 'Case handled',
+  'audit.event.case.handling_deadline_missed': 'Handling deadline missed',
+  'audit.event.run.timed_out': 'Agent step timed out',
+  'audit.event.followup.scheduled': 'Follow-up scheduled',
+  'audit.event.followup.due': 'Follow-up due',
+  'audit.event.followup.cancelled': 'Follow-up cancelled',
+  'audit.event.stay_change.proposed': 'Stay change proposed',
+  'audit.event.stay_change.applied': 'Stay change applied',
+  'audit.event.unit.hold_requested': 'Unit hold requested',
+  'audit.event.fact.updated': 'Case fact updated',
+  'audit.event.kb.conflict_flagged': 'Knowledge conflict flagged',
 
   // Event statuses (EventStatus)
   'audit.event_status.ok': 'OK',
@@ -184,6 +226,9 @@ export const auditEn = {
   'audit.action.request_refund': 'Request refund',
   'audit.action.resolve_case': 'Resolve case',
   'audit.action.request_service': 'Request service',
+  'audit.action.apply_stay_change': 'Apply stay change',
+  'audit.action.hold_unit': 'Hold unit',
+  'audit.action.set_access_window': 'Set access window',
   'audit.action.other': 'Other action',
 
   // Approval statuses (APPROVAL_STATUSES)

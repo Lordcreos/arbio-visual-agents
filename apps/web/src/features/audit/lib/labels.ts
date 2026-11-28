@@ -4,6 +4,7 @@ import {
   type ApprovalStatus,
   type CommercialStatus,
   type EventType,
+  type HandlingClass,
   type IntakeCategory,
   type KanbanColumn,
   type OperationalStatus,
@@ -17,7 +18,7 @@ import {
 import type { TranslationKey } from '../../../i18n';
 import { resolveIntlLocale } from '../../../lib/format';
 
-/** Typed key builders: every contract enum value has a key (checked by audit-i18n.test.ts). */
+/** Typed key builders: every contract enum value has a key (checked by audit-lib.test.ts). */
 export const keys = {
   column: (c: KanbanColumn) => `audit.column.${c}` as const satisfies TranslationKey,
   op: (s: OperationalStatus) => `audit.op.${s}` as const satisfies TranslationKey,
@@ -33,6 +34,7 @@ export const keys = {
   triageDecision: (d: ResolutionMode) => `audit.triage.decision.${d}` as const satisfies TranslationKey,
   triageBy: (d: TriageDecidedBy) => `audit.triage.by.${d}` as const satisfies TranslationKey,
   taskStatus: (s: TaskStatus) => `audit.task_status.${s}` as const satisfies TranslationKey,
+  handlingClass: (c: HandlingClass) => `audit.handling_class.${c}` as const satisfies TranslationKey,
 };
 
 /** Seconds with one decimal, localised ("4.2 s" / "4,2 s"). */

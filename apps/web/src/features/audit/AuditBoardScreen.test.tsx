@@ -1,14 +1,17 @@
 import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { AGENT_IDS, computeCaseSla } from '@arbio/contracts';
 import { AuditBoardScreen } from './AuditBoardScreen';
 import {
+  at,
   buildAgentRoster,
   buildAgents,
   buildBoard,
   buildCard,
   buildEvent,
   buildReview,
+  buildSeen,
   buildTriage,
   renderAudit,
 } from './test/fixtures';
@@ -21,8 +24,8 @@ function stage(name: string) {
   return screen.getByRole('region', { name: new RegExp(`^${name}`) });
 }
 
-describe('AuditBoardScreen (WP-P4)', () => {
-  it('shows exactly the four agents with their live state and the honest loading state', async () => {
+describe('AuditBoardScreen (WP-P4 / WP-P6 / contracts v2)', () => {
+  it('shows all contract registry agents with their live state and the honest loading state', async () => {
     let resolveBoard: (v: ReturnType<typeof buildBoard>) => void = () => undefined;
     const card = buildCard();
     const getAuditBoard = vi.fn(
@@ -36,8 +39,8 @@ describe('AuditBoardScreen (WP-P4)', () => {
     expect(await screen.findByText('Loading the live board…')).toBeInTheDocument();
     await waitFor(() => expect(getAuditBoard).toHaveBeenCalled());
     const strip = screen.getByRole('region', { name: 'Agents' });
-    expect(within(strip).getAllByRole('listitem')).toHaveLength(4);
-    expect(within(strip).getAllByText('Status not loaded')).toHaveLength(4);
+    expect(within(strip).getAllByRole('listitem')).toHaveLength(AGENT_IDS.length);
+    expect(within(strip).getAllByText('Status not loaded')).toHaveLength(AGENT_IDS.length);
 
     resolveBoard(
       buildBoard({
@@ -49,10 +52,10 @@ describe('AuditBoardScreen (WP-P4)', () => {
     );
     expect(await within(strip).findByText('Working')).toBeInTheDocument();
     expect(within(strip).getByText('Asking the plumber')).toBeInTheDocument();
-    expect(within(strip).getAllByText('Idle')).toHaveLength(3);
+    expect(within(strip).getAllByText('Idle')).toHaveLength(AGENT_IDS.length - 1);
   });
 
-  it.each([4, 7])('generates the strip and presence tabs from a roster of %i agents', async (count) => {
+  it.each([4, 7, 8])('generates the strip and presence tabs from a roster of %i agents', async (count) => {
     const card = buildCard({ reference: 'ARB-1042' });
     const roster = buildAgentRoster(count);
     const last = roster[roster.length - 1]!.agentId;
@@ -70,9 +73,9 @@ describe('AuditBoardScreen (WP-P4)', () => {
     expect(within(strip).getAllByRole('listitem')).toHaveLength(count);
     expect(strip.querySelector('ul')).toHaveAttribute('data-agent-count', String(count));
 
-    // Known ids use their i18n name + code; unknown ids fall back to humanized name + derived code.
-    const expectedName = count === 4 ? 'Verifier' : 'Housekeeping lead';
-    const expectedCode = count === 4 ? 'VER' : 'HOU';
+    // Known ids use their i18n name + registry code; unknown ids fall back to humanized name + derived code.
+    const expectedName = count === 4 ? 'Stays' : count === 7 ? 'Sentinel' : 'Night ops';
+    const expectedCode = count === 4 ? 'STA' : count === 7 ? 'SEN' : 'NIG';
     expect(within(strip).getByRole('heading', { name: expectedName })).toBeInTheDocument();
     const tab = document.querySelector(`[data-presence="${last}"]`);
     expect(tab).toHaveTextContent(expectedCode);
@@ -82,7 +85,7 @@ describe('AuditBoardScreen (WP-P4)', () => {
     );
   });
 
-  it('places cards in their persisted stage with triage latency, presence and failsafe notice', async () => {
+  it('places cards in their persisted stage with 20s triage latency, presence and failsafe notice', async () => {
     const working = buildCard({ reference: 'ARB-1042' });
     const failsafe = buildCard({ reference: 'ARB-1043', operationalStatus: 'waiting_human', category: 'noise' });
     const failsafeCard = {
@@ -91,6 +94,8 @@ describe('AuditBoardScreen (WP-P4)', () => {
         decision: 'human_escalation',
         decidedBy: 'timeout_failsafe',
         latencyMs: 60_000,
+        deadlineMissed: true,
+        decisionBudgetMissed: true,
         confidence: 0,
       }),
     };
@@ -107,7 +112,7 @@ describe('AuditBoardScreen (WP-P4)', () => {
     const inProgress = await screen.findByRole('region', { name: /^In progress/ });
     const card = within(inProgress).getByRole('link', { name: /Apartment equipment/ });
     expect(card).toHaveAccessibleName(/Operations on this case/);
-    expect(within(inProgress).getByText(/Decided in 4\.2s of 60s/)).toBeInTheDocument();
+    expect(within(inProgress).getByText(/Decided in 4\.2s of 20s/)).toBeInTheDocument();
 
     const waiting = stage('Waiting');
     expect(within(waiting).getByText('Failsafe applied: no decision within the deadline')).toBeInTheDocument();
@@ -131,22 +136,30 @@ describe('AuditBoardScreen (WP-P4)', () => {
     expect(screen.getByText('Awaiting you')).toBeInTheDocument();
   });
 
-  it('moves a card only after a persisted event, then holds "changed" until Seen', async () => {
+  it('moves a card only after a persisted event, then holds "changed" until server Seen', async () => {
     const user = userEvent.setup();
     const before = buildCard({ reference: 'ARB-1042', operationalStatus: 'in_progress', version: 3 });
+    const afterCase = { ...before.case, operationalStatus: 'verifying' as const, version: 4 };
     const after = {
       ...before,
       column: 'verifying' as const,
-      case: { ...before.case, operationalStatus: 'verifying' as const, version: 4 },
+      case: afterCase,
+      // Server seen marker still points to version 3 → card is changed until auditor marks it seen.
+      seen: buildSeen(before.case, { seenCaseVersion: 3, seenEventSeq: 10 }),
     };
     const event = buildEvent({ seq: 11, caseId: before.case.id, type: 'case.status_changed' });
     const getAuditBoard = vi
       .fn()
       .mockResolvedValueOnce(buildBoard({ cases: [before], lastEventSeq: 10 }))
       .mockResolvedValue(buildBoard({ cases: [after], lastEventSeq: 11 }));
+    const markCaseSeen = vi.fn().mockResolvedValue({
+      seen: buildSeen(afterCase, { seenCaseVersion: 4, seenEventSeq: 11 }),
+    });
+
     renderAudit(<AuditBoardScreen />, {
       getAuditBoard,
       getAuditEvents: vi.fn().mockResolvedValue({ events: [event], nextAfterSeq: 11 }),
+      markCaseSeen,
     });
 
     // Event arrives → snapshot refetched → card now in Verifying, marked changed.
@@ -155,20 +168,109 @@ describe('AuditBoardScreen (WP-P4)', () => {
     expect(moved).toHaveAccessibleName(/Changed since you last looked/);
     expect(getAuditBoard).toHaveBeenCalledTimes(2);
     expect(screen.getByText('Status changed')).toBeInTheDocument();
+    expect(document.querySelector('[data-board-live-region]')).toHaveTextContent('ARB-1042 moved to Verifying');
 
     await user.click(within(verifying).getByRole('button', { name: 'Mark ARB-1042 as seen' }));
-    expect(within(verifying).queryByRole('button', { name: /as seen/ })).not.toBeInTheDocument();
+    expect(markCaseSeen).toHaveBeenCalledWith(before.case.id, {
+      seenCaseVersion: 4,
+      seenEventSeq: 11,
+    });
+    await waitFor(() =>
+      expect(within(verifying).queryByRole('button', { name: /as seen/ })).not.toBeInTheDocument(),
+    );
+    expect(document.querySelector('[data-board-live-region]')).toHaveTextContent('ARB-1042 marked as seen');
     await waitFor(() =>
       expect(within(verifying).getByRole('link', { name: /Apartment equipment/ })).toHaveFocus(),
     );
   });
 
-  it('toggles to Departures ordered by SLA due time', async () => {
-    const user = userEvent.setup();
-    const low = buildCard({ reference: 'ARB-2001', priority: 'low' });
-    const urgent = buildCard({ reference: 'ARB-2002', priority: 'urgent' });
+  it('renders focus ring, 20s triage countdown, 60s first-reply countdown, and 5m handling SLA', async () => {
+    const nowIso = new Date().toISOString();
+    const tenSecAgo = new Date(Date.now() - 10_000).toISOString();
+    const sixtySecAgo = new Date(Date.now() - 60_000).toISOString();
+
+    const pendingTriageSla = computeCaseSla({
+      startedAt: tenSecAgo,
+      triagedAt: null,
+      firstReplyAt: null,
+      handledAt: null,
+      handlingClass: null,
+      now: nowIso,
+    });
+    const pendingTriage = buildCard(
+      { reference: 'ARB-1099', operationalStatus: 'new', createdAt: tenSecAgo, updatedAt: nowIso },
+      { triage: null, sla: pendingTriageSla },
+    );
+
+    const activeHandlingSla = computeCaseSla({
+      startedAt: sixtySecAgo,
+      triagedAt: new Date(Date.now() - 55_000).toISOString(),
+      firstReplyAt: new Date(Date.now() - 35_000).toISOString(),
+      handledAt: null,
+      handlingClass: null,
+      now: nowIso,
+    });
+    const activeHandling = buildCard(
+      { reference: 'ARB-1098', operationalStatus: 'in_progress', createdAt: sixtySecAgo, updatedAt: nowIso },
+      { sla: activeHandlingSla },
+    );
+
+    const handledSla = computeCaseSla({
+      startedAt: sixtySecAgo,
+      triagedAt: new Date(Date.now() - 55_000).toISOString(),
+      firstReplyAt: new Date(Date.now() - 40_000).toISOString(),
+      handledAt: new Date(Date.now() - 10_000).toISOString(),
+      handlingClass: 'B_handled_fix_pending',
+      now: nowIso,
+    });
+    const handledCard = buildCard(
+      { reference: 'ARB-1097', operationalStatus: 'waiting_provider', createdAt: sixtySecAgo, updatedAt: nowIso },
+      { sla: handledSla },
+    );
+
     renderAudit(<AuditBoardScreen />, {
-      getAuditBoard: vi.fn().mockResolvedValue(buildBoard({ cases: [low, urgent] })),
+      getAuditBoard: vi.fn().mockResolvedValue(
+        buildBoard({
+          cases: [pendingTriage, activeHandling, handledCard],
+          serverTime: nowIso,
+          agents: buildAgents({
+            operations: {
+              status: 'working',
+              currentCaseId: activeHandling.case.id,
+              targetRef: `case:${activeHandling.case.reference}`,
+            },
+          }),
+        }),
+      ),
+      getAuditEvents: vi.fn().mockResolvedValue({ events: [], nextAfterSeq: 0 }),
+    });
+
+    await screen.findByRole('region', { name: /^In progress/ });
+    // Focus ring matches the card Operations is acting on (AC12).
+    const ring = document.querySelector(`[data-agent-focus-ring="${activeHandling.case.id}"]`);
+    expect(ring).not.toBeNull();
+    expect(ring).toHaveAttribute('data-focus-agent', 'operations');
+
+    // Triage countdown toward 20 s + 60 s first-reply countdown render on the new card.
+    const newStage = stage('New');
+    expect(newStage.querySelector('[data-triage="pending"]')).not.toBeNull();
+    expect(newStage.querySelector('[data-triage-remaining]')).not.toBeNull();
+    expect(newStage.querySelector('[data-triage-progress]')).not.toBeNull();
+    expect(newStage.querySelector('[data-sla-first-reply="pending"]')).not.toBeNull();
+
+    // 5-minute handling timer active on in-progress card, handled with class badge on waiting card.
+    expect(stage('In progress').querySelector('[data-handling-timer="active"]')).not.toBeNull();
+    const waitingStage = stage('Waiting');
+    expect(waitingStage.querySelector('[data-handling-timer="handled"]')).not.toBeNull();
+    expect(within(waitingStage).getByText('Class B · Fix pending')).toBeInTheDocument();
+  });
+
+  it('toggles to Departures ordered by server slaDueAt', async () => {
+    const user = userEvent.setup();
+    const later = buildCard({ reference: 'ARB-2001', priority: 'low' }, { slaDueAt: at(300) });
+    const sooner = buildCard({ reference: 'ARB-2002', priority: 'urgent' }, { slaDueAt: at(60) });
+    renderAudit(<AuditBoardScreen />, {
+      getAuditBoard: vi.fn().mockResolvedValue(buildBoard({ cases: [later, sooner] })),
       getAuditEvents: vi.fn().mockResolvedValue({ events: [], nextAfterSeq: 0 }),
     });
 

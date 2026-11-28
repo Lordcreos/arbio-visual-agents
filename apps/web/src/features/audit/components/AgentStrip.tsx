@@ -1,4 +1,5 @@
-import type { CSSProperties } from 'react';
+import { useEffect, useRef, type CSSProperties } from 'react';
+import { motion, useReducedMotion } from 'motion/react';
 import type { AgentStatus, CaseCard } from '@arbio/contracts';
 import { Chip, type ChipTone } from '../../../components/ui/Chip';
 import { useI18n } from '../../../i18n';
@@ -12,6 +13,7 @@ import {
 } from '../lib/agents';
 import type { AgentCardLike } from '../lib/board-model';
 import { keys } from '../lib/labels';
+import { INSTANT, SPRING_SETTLE } from '../lib/motion';
 
 const STATUS_TONE: Readonly<Record<AgentStatus, ChipTone>> = {
   idle: 'neutral',
@@ -55,9 +57,19 @@ export interface AgentStripProps {
 export function AgentStrip({ agents, cases }: AgentStripProps) {
   const { t } = useI18n();
   const { name } = useAgentLabels();
+  const reduceMotion = useReducedMotion();
   const roster = agentRoster(agents);
+  const prevStatusRef = useRef<Map<AgentKey, AgentStatus | null>>(new Map());
   const refFor = (caseId: string | null) =>
     caseId ? (cases.find((c) => c.case.id === caseId)?.case.reference ?? null) : null;
+
+  useEffect(() => {
+    const next = new Map<AgentKey, AgentStatus | null>();
+    for (const agentId of roster) {
+      next.set(agentId, agents?.find((a) => a.agentId === agentId)?.status ?? null);
+    }
+    prevStatusRef.current = next;
+  }, [agents, roster]);
 
   return (
     <section aria-labelledby="audit-agents-heading">
@@ -76,6 +88,9 @@ export function AgentStrip({ agents, cases }: AgentStripProps) {
         {roster.map((agentId) => {
           const card = agents?.find((a) => a.agentId === agentId) ?? null;
           const ref = refFor(card?.currentCaseId ?? null);
+          const prevStatus = prevStatusRef.current.get(agentId);
+          const statusChanged =
+            prevStatus !== undefined && prevStatus !== null && card !== null && prevStatus !== card.status;
           return (
             <li
               key={agentId}
@@ -88,9 +103,17 @@ export function AgentStrip({ agents, cases }: AgentStripProps) {
                   <h3 className="min-w-0 font-board text-[19px] leading-none font-semibold tracking-[0.06em] break-words text-text uppercase">
                     {name(agentId)}
                   </h3>
-                  <Chip tone={card ? STATUS_TONE[card.status] : 'neutral'} className="uppercase">
-                    {card ? t(keys.agentStatus(card.status)) : t('audit.agents.unknown')}
-                  </Chip>
+                  <motion.span
+                    key={`${agentId}:${card?.status ?? 'unknown'}`}
+                    initial={reduceMotion || !statusChanged ? false : { scale: 0.92, opacity: 0.6 }}
+                    animate={{ scale: 1, opacity: 1 }}
+                    transition={reduceMotion ? INSTANT : SPRING_SETTLE}
+                    className="inline-flex"
+                  >
+                    <Chip tone={card ? STATUS_TONE[card.status] : 'neutral'} className="uppercase">
+                      {card ? t(keys.agentStatus(card.status)) : t('audit.agents.unknown')}
+                    </Chip>
+                  </motion.span>
                 </div>
                 <p className="line-clamp-2 text-sm text-text-muted">
                   {card?.currentAction ?? t('audit.agents.no_action')}

@@ -1,10 +1,11 @@
 import { describe, expect, it } from 'vitest';
 import {
-  AGENTS,
+  AGENT_IDS,
   AGENT_STATUSES,
   APPROVAL_STATUSES,
   COMMERCIAL_STATUSES,
   EVENT_TYPES,
+  HANDLING_CLASSES,
   INTAKE_CATEGORIES,
   KANBAN_COLUMNS,
   OPERATIONAL_STATUSES,
@@ -14,9 +15,10 @@ import {
   TASK_STATUSES,
   TRIAGE_DECIDERS,
   UI_LOCALES,
+  computeCaseSla,
 } from '@arbio/contracts';
 import { DICTIONARIES, isTranslationKey } from '../../../i18n';
-import { EXTRA_AGENT_IDS, buildAgentRoster, buildAgents, buildCard, at } from '../test/fixtures';
+import { EXTRA_AGENT_IDS, buildAgentRoster, buildAgents, buildCard, buildSeen, at } from '../test/fixtures';
 import {
   agentFillStyle,
   agentRoster,
@@ -36,18 +38,22 @@ import {
   sortByDue,
 } from './board-model';
 import { keys, proposalAmount } from './labels';
-import { EMPTY_SEEN, changeInfo, markSeen, reconcileSeen } from './seen-store';
+import { EMPTY_TRACKS, changeInfo, isCardChanged, markTrackSeen, syncTrackHistory } from './seen-store';
 
 describe('board model', () => {
-  it('derives SLA due from priority tier and sorts by it (urgent first, ref tie-break)', () => {
-    const low = buildCard({ reference: 'ARB-2001', priority: 'low' });
-    const urgent = buildCard({ reference: 'ARB-2002', priority: 'urgent' });
-    const high = buildCard({ reference: 'ARB-2003', priority: 'high' });
-    expect(slaDueAt(high).toISOString()).toBe(at(2 * 3600));
-    expect(sortByDue([low, high, urgent]).map((c) => c.case.reference)).toEqual([
+  it('reads server slaDueAt and sorts ascending (null last, ref tie-break)', () => {
+    const later = buildCard({ reference: 'ARB-2001' }, { slaDueAt: at(300) });
+    const soonest = buildCard({ reference: 'ARB-2002' }, { slaDueAt: at(60) });
+    const middle = buildCard({ reference: 'ARB-2003' }, { slaDueAt: at(180) });
+    const none = buildCard({ reference: 'ARB-2000', operationalStatus: 'resolved' }, { slaDueAt: null });
+
+    expect(slaDueAt(middle)?.toISOString()).toBe(at(180));
+    expect(slaDueAt(none)).toBeNull();
+    expect(sortByDue([none, later, middle, soonest]).map((c) => c.case.reference)).toEqual([
       'ARB-2002',
       'ARB-2003',
       'ARB-2001',
+      'ARB-2000',
     ]);
   });
 
@@ -69,12 +75,22 @@ describe('board model', () => {
     expect(defaultBoardView(many)).toBe('departures');
   });
 
-  it('never marks resolved cases overdue', () => {
-    const resolved = buildCard({ operationalStatus: 'resolved', priority: 'urgent' });
-    const open = buildCard({ priority: 'urgent' });
+  it('marks overdue from server SLA state / slaDueAt, never for resolved cases', () => {
+    const resolved = buildCard({ operationalStatus: 'resolved', priority: 'urgent' }, { slaDueAt: at(60) });
+    const open = buildCard({ priority: 'urgent' }, { slaDueAt: at(60) });
+    const missedSla = computeCaseSla({
+      startedAt: at(0),
+      triagedAt: null,
+      firstReplyAt: null,
+      handledAt: null,
+      handlingClass: null,
+      now: at(90),
+    });
+    const missed = buildCard({ operationalStatus: 'new' }, { triage: null, sla: missedSla, slaDueAt: at(60) });
     const later = Date.parse(at(3600));
     expect(isOverdue(resolved, later)).toBe(false);
     expect(isOverdue(open, later)).toBe(true);
+    expect(isOverdue(missed, Date.parse(at(10)))).toBe(true);
   });
 
   it('docks presence only for agents actively on a case, in agent order', () => {
@@ -96,14 +112,17 @@ describe('board model', () => {
   });
 });
 
-describe.each([4, 7])('agent roster with %i agents (no fixed count)', (count) => {
+describe.each([4, 7, 8])('agent roster with %i agents (no fixed count)', (count) => {
   const agents = buildAgentRoster(count);
 
   it('takes the roster from the API response in its order, without a fixed length', () => {
     const roster = agentRoster(agents);
     expect(roster).toHaveLength(count);
-    expect(roster.slice(0, 4)).toEqual(Object.keys(AGENTS));
-    expect(roster.slice(4)).toEqual(EXTRA_AGENT_IDS.slice(0, count - 4));
+    const knownCount = Math.min(count, AGENT_IDS.length);
+    expect(roster.slice(0, knownCount)).toEqual(AGENT_IDS.slice(0, knownCount));
+    if (count > AGENT_IDS.length) {
+      expect(roster.slice(AGENT_IDS.length)).toEqual(EXTRA_AGENT_IDS.slice(0, count - AGENT_IDS.length));
+    }
   });
 
   it('balances the strip: one row up to 4, two rows for 5–8', () => {
@@ -124,8 +143,8 @@ describe.each([4, 7])('agent roster with %i agents (no fixed count)', (count) =>
 });
 
 describe('agent identity fallbacks', () => {
-  it('falls back to the empty registry when the API has not answered yet', () => {
-    expect(agentRoster(null)).toEqual(Object.keys(AGENTS));
+  it('falls back to the full contract registry when the API has not answered yet', () => {
+    expect(agentRoster(null)).toEqual([...AGENT_IDS]);
   });
 
   it('derives a 3-letter code from the id', () => {
@@ -134,7 +153,9 @@ describe('agent identity fallbacks', () => {
   });
 
   it('uses the contract colour token when present and a neutral token fallback otherwise', () => {
-    expect(agentFillStyle('concierge').backgroundColor).toMatch(/^var\(--color-agent-concierge, var\(--color-agent-fallback/);
+    expect(agentFillStyle('triage').backgroundColor).toMatch(/^var\(--color-agent-triage, var\(--color-agent-fallback/);
+    expect(agentFillStyle('stays').backgroundColor).toMatch(/^var\(--color-agent-stays, var\(--color-agent-fallback/);
+    expect(agentFillStyle('sentinel').backgroundColor).toMatch(/^var\(--color-agent-sentinel, var\(--color-agent-fallback/);
     expect(agentFillStyle('night_ops').backgroundColor).toMatch(/^var\(--color-agent-night_ops, var\(--color-agent-fallback/);
     expect(agentTextStyle('night_ops').color).toMatch(/--color-agent-night_ops-text, var\(--color-agent-fallback-text/);
   });
@@ -151,22 +172,37 @@ describe('agent identity fallbacks', () => {
   });
 });
 
-describe('seen store (changed held until Seen)', () => {
-  it('first visit baselines everything; a later persisted change is held until Seen', () => {
+describe('server-driven seen markers (changed held until Seen)', () => {
+  it('marks a card changed when seen is null or case.version > seen.seenCaseVersion', () => {
     const card = buildCard({ version: 3 });
-    const seen = reconcileSeen(EMPTY_SEEN, [card]);
-    expect(changeInfo(seen, card).changed).toBe(false);
+    expect(isCardChanged(card)).toBe(false);
 
-    const moved = { ...card, case: { ...card.case, version: 4, operationalStatus: 'verifying' as const } };
-    expect(changeInfo(seen, moved)).toEqual({ changed: true, repairChanged: true, commercialChanged: false });
-    // Still changed until acknowledged, regardless of how often it is re-read.
-    expect(changeInfo(seen, moved).changed).toBe(true);
-    expect(changeInfo(markSeen(seen, moved), moved).changed).toBe(false);
+    const tracks = syncTrackHistory(EMPTY_TRACKS, [card]);
+    expect(changeInfo(card, tracks).changed).toBe(false);
+
+    const moved = {
+      ...card,
+      case: { ...card.case, version: 4, operationalStatus: 'verifying' as const },
+    };
+    expect(changeInfo(moved, tracks)).toEqual({
+      changed: true,
+      repairChanged: true,
+      commercialChanged: false,
+    });
+
+    const acknowledged = { ...moved, seen: buildSeen(moved.case) };
+    const nextTracks = markTrackSeen(tracks, acknowledged);
+    expect(changeInfo(acknowledged, nextTracks).changed).toBe(false);
   });
 
-  it('treats a case that appears after the first visit as changed (new)', () => {
-    const seen = reconcileSeen(EMPTY_SEEN, []);
-    expect(changeInfo(seen, buildCard()).changed).toBe(true);
+  it('treats a card with server seen === null as changed (never opened)', () => {
+    const unseen = buildCard({ version: 1 }, { seen: null });
+    expect(isCardChanged(unseen)).toBe(true);
+    expect(changeInfo(unseen, EMPTY_TRACKS)).toEqual({
+      changed: true,
+      repairChanged: false,
+      commercialChanged: false,
+    });
   });
 });
 
@@ -184,6 +220,7 @@ describe('audit i18n coverage', () => {
     ['triage modes', RESOLUTION_MODES, keys.triageDecision as (v: never) => string],
     ['triage deciders', TRIAGE_DECIDERS, keys.triageBy as (v: never) => string],
     ['task statuses', TASK_STATUSES, keys.taskStatus as (v: never) => string],
+    ['handling classes', HANDLING_CLASSES, keys.handlingClass as (v: never) => string],
   ];
 
   it.each(builders)('has a translated key for every contract value: %s', (_name, values, build) => {

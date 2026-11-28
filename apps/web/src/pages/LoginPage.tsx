@@ -40,12 +40,19 @@ export function LoginPage() {
   const [resendSeconds, setResendSeconds] = useState(0);
   const [statusNoticeKey, setStatusNoticeKey] = useState<TranslationKey | null>(null);
   const [submitErrorKey, setSubmitErrorKey] = useState<string | null>(null);
+  const [submitErrorRetrySeconds, setSubmitErrorRetrySeconds] = useState<number | null>(null);
 
   const emailInputRef = useRef<HTMLInputElement>(null);
   const codeInputRef = useRef<HTMLInputElement>(null);
   const hasMovedStepsRef = useRef(false);
 
   const visibleErrorKey = submitErrorKey ?? authErrorKey;
+  const visibleErrorText =
+    visibleErrorKey === 'errors.otp_locked' && submitErrorRetrySeconds !== null
+      ? t('errors.otp_locked_retry', { seconds: submitErrorRetrySeconds })
+      : visibleErrorKey
+        ? tDynamic(visibleErrorKey)
+        : null;
 
   useEffect(() => {
     if (step === LOGIN_STEP.CODE) {
@@ -75,12 +82,14 @@ export function LoginPage() {
     const trimmedEmail = email.trim();
     if (!EMAIL_PATTERN.test(trimmedEmail)) {
       setSubmitErrorKey('errors.invalid_email');
+      setSubmitErrorRetrySeconds(null);
       emailInputRef.current?.focus();
       return;
     }
 
     setSubmitting(true);
     setSubmitErrorKey(null);
+    setSubmitErrorRetrySeconds(null);
     try {
       await requestEmailOtp(trimmedEmail);
       setSubmittedEmail(trimmedEmail);
@@ -91,8 +100,10 @@ export function LoginPage() {
     } catch (err) {
       if (err instanceof AuthOtpError) {
         setSubmitErrorKey(err.messageKey);
+        setSubmitErrorRetrySeconds(err.retryAfterSeconds);
       } else {
         setSubmitErrorKey('errors.otp_send_failed');
+        setSubmitErrorRetrySeconds(null);
       }
     } finally {
       setSubmitting(false);
@@ -106,20 +117,24 @@ export function LoginPage() {
     const digits = normalizeOtpDigits(code);
     if (digits.length !== OTP_LENGTH) {
       setSubmitErrorKey('errors.otp_incomplete');
+      setSubmitErrorRetrySeconds(null);
       codeInputRef.current?.focus();
       return;
     }
 
     setSubmitting(true);
     setSubmitErrorKey(null);
+    setSubmitErrorRetrySeconds(null);
     try {
       const profile = await verifyEmailOtp(submittedEmail, digits);
       await navigate(ROLE_HOME[profile.role], { replace: true });
     } catch (err) {
       if (err instanceof AuthOtpError) {
         setSubmitErrorKey(err.messageKey);
+        setSubmitErrorRetrySeconds(err.retryAfterSeconds);
       } else {
-        setSubmitErrorKey('errors.otp_invalid_or_expired');
+        setSubmitErrorKey('errors.otp_invalid');
+        setSubmitErrorRetrySeconds(null);
       }
       codeInputRef.current?.focus();
     } finally {
@@ -132,6 +147,7 @@ export function LoginPage() {
 
     setResending(true);
     setSubmitErrorKey(null);
+    setSubmitErrorRetrySeconds(null);
     try {
       await requestEmailOtp(submittedEmail);
       setResendSeconds(OTP_RESEND_COOLDOWN_SECONDS);
@@ -140,8 +156,10 @@ export function LoginPage() {
     } catch (err) {
       if (err instanceof AuthOtpError) {
         setSubmitErrorKey(err.messageKey);
+        setSubmitErrorRetrySeconds(err.retryAfterSeconds);
       } else {
         setSubmitErrorKey('errors.otp_send_failed');
+        setSubmitErrorRetrySeconds(null);
       }
     } finally {
       setResending(false);
@@ -154,6 +172,7 @@ export function LoginPage() {
     setResendSeconds(0);
     setStatusNoticeKey(null);
     setSubmitErrorKey(null);
+    setSubmitErrorRetrySeconds(null);
   };
 
   const handleCodePaste = (event: ClipboardEvent<HTMLInputElement>) => {
@@ -163,6 +182,7 @@ export function LoginPage() {
       event.preventDefault();
       setCode(digits);
       setSubmitErrorKey(null);
+      setSubmitErrorRetrySeconds(null);
     }
   };
 
@@ -205,13 +225,13 @@ export function LoginPage() {
             </div>
           )}
 
-          {visibleErrorKey && (
+          {visibleErrorText && (
             <div
               role="alert"
               id="login-error"
               className="mt-4 rounded-sm bg-blocked px-3 py-2 text-sm font-medium text-on-blocked"
             >
-              {tDynamic(visibleErrorKey)}
+              {visibleErrorText}
             </div>
           )}
 

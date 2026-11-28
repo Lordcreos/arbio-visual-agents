@@ -1,9 +1,12 @@
+import { useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router';
+import { AnimatePresence, MotionConfig, motion, useReducedMotion } from 'motion/react';
 import type { PublicCase } from '@arbio/contracts';
 import { useAuth } from '../../../auth/AuthProvider';
 import { Button } from '../../../components/ui/Button';
 import { CasePass, CodeStrip, PassField, PassHead, PassSegment, Perforation } from '../../../components/ui/CasePass';
 import { Chip, SimulatedTag } from '../../../components/ui/Chip';
+import { SPRING_SETTLE, TRANSITION_EXIT, TRANSITION_INSTANT } from '../../../components/ui/motion';
 import { StatePanel } from '../../../components/ui/StatePanel';
 import { StatusTrack, type TrackStep } from '../../../components/ui/StatusTrack';
 import { useI18n, type I18nContextValue } from '../../../i18n';
@@ -59,10 +62,36 @@ function toTrackSteps(i18n: I18n, steps: readonly TrackStepModel[]): TrackStep[]
   });
 }
 
+/** Honest waiting status shown in the chat panel when the case is genuinely waiting on triage/team/provider. */
+function honestWaitingLine(i18n: I18n, publicCase: PublicCase): string | null {
+  if (publicCase.humanInControl) return null;
+  if (publicCase.triage.state === 'pending') return i18n.t('guest.track.step.triage_pending');
+  if (publicCase.status === 'awaiting_staff_review') return i18n.t('guest.track.step.staff_review');
+  if (publicCase.status === 'escalated_to_team') return i18n.t('guest.track.step.escalated');
+  if (publicCase.status === 'service_requested') {
+    const requested = publicCase.services.find((s) => s.status === 'requested');
+    const kindKey =
+      requested?.kind === 'maintenance'
+        ? 'guest.service.kind.maintenance'
+        : requested?.kind === 'housekeeping'
+          ? 'guest.service.kind.housekeeping'
+          : requested?.kind === 'it_support'
+            ? 'guest.service.kind.it_support'
+            : 'guest.service.kind.other';
+    return i18n.t('guest.track.step.service_requested', { service: i18n.t(kindKey) });
+  }
+  return null;
+}
+
 function CaseSummaryPass({ publicCase }: { readonly publicCase: PublicCase }) {
   const i18n = useI18n();
   const { t, locale } = i18n;
+  const reduceMotion = useReducedMotion();
   const { changed, markSeen } = useSeenStatus(publicCase.id, publicCase.status);
+  const repairHeadingRef = useRef<HTMLHeadingElement | null>(null);
+  const prevTracksRef = useRef<{ status: string; comp: string } | null>(null);
+  const [trackAnnouncement, setTrackAnnouncement] = useState('');
+
   const statusLabel = t(`guest.status.${publicCase.status}`);
   const stateLabels = {
     done: t('guest.track.state.done'),
@@ -71,15 +100,42 @@ function CaseSummaryPass({ publicCase }: { readonly publicCase: PublicCase }) {
   };
   const comp = compensationSummary(publicCase);
   const compSteps = compensationSteps(publicCase);
+  const compLabel = t(COMPENSATION_CHIP_KEYS[comp]);
+
+  // Politely announce whenever Repair or Compensation tracks advance after initial load.
+  useEffect(() => {
+    const prev = prevTracksRef.current;
+    prevTracksRef.current = { status: publicCase.status, comp };
+    if (!prev) return;
+    const notices: string[] = [];
+    if (prev.status !== publicCase.status) {
+      notices.push(t('guest.track.updated', { track: t('guest.track.repair'), status: statusLabel }));
+    }
+    if (prev.comp !== comp) {
+      notices.push(t('guest.track.updated', { track: t('guest.track.compensation'), status: compLabel }));
+    }
+    if (notices.length > 0) setTrackAnnouncement(notices.join('. '));
+  }, [publicCase.status, comp, statusLabel, compLabel, t]);
+
+  const handleSeen = () => {
+    markSeen();
+    requestAnimationFrame(() => repairHeadingRef.current?.focus());
+  };
 
   return (
-    <CasePass label={t('guest.pass.label')}>
+    <CasePass label={t('guest.pass.label')} reveal>
       <PassHead title={t('guest.pass.title')} meta={t('guest.pass.updated', { time: formatTime(publicCase.updatedAt, locale) })} />
       <PassSegment>
-        <dl>
-          <PassField label={t('guest.pass.reference')} value={publicCase.reference} mono />
-        </dl>
-        <CodeStrip value={publicCase.reference} className="mt-2" />
+        <motion.div
+          initial={reduceMotion ? false : { opacity: 0, y: 6 }}
+          animate={{ opacity: 1, y: 0 }}
+          transition={reduceMotion ? TRANSITION_INSTANT : SPRING_SETTLE}
+        >
+          <dl>
+            <PassField label={t('guest.pass.reference')} value={publicCase.reference} mono />
+          </dl>
+          <CodeStrip value={publicCase.reference} className="mt-2" />
+        </motion.div>
       </PassSegment>
       <Perforation />
       <PassSegment>
@@ -101,15 +157,16 @@ function CaseSummaryPass({ publicCase }: { readonly publicCase: PublicCase }) {
             </dd>
           </div>
         </dl>
-        {/* Polite announcement whenever the honest status changes. */}
-        <p role="status" className="sr-only">
-          {statusLabel}
+        {/* Polite announcement whenever the honest status or tracks advance. */}
+        <p role="status" aria-live="polite" aria-atomic="true" className="sr-only">
+          {trackAnnouncement || statusLabel}
         </p>
       </PassSegment>
       <Perforation />
       <PassSegment className="flex flex-col gap-6">
         <StatusTrack
           title={t('guest.track.repair')}
+          headingRef={repairHeadingRef}
           stateLabels={stateLabels}
           chip={
             <span className="flex flex-wrap items-center gap-2">
@@ -117,15 +174,22 @@ function CaseSummaryPass({ publicCase }: { readonly publicCase: PublicCase }) {
                 {changed && <span className="sr-only">{t('guest.changed')}: </span>}
                 {statusLabel}
               </Chip>
-              {changed && (
-                <button
-                  type="button"
-                  onClick={markSeen}
-                  className="relative inline-flex h-7 items-center rounded-sm border border-border-strong px-2 text-xs font-bold before:absolute before:-inset-y-2 before:inset-x-0 before:content-['']"
-                >
-                  {t('guest.seen')}
-                </button>
-              )}
+              <AnimatePresence initial={false}>
+                {changed && (
+                  <motion.button
+                    key="guest-seen"
+                    type="button"
+                    initial={reduceMotion ? false : { scale: 0.9, opacity: 0 }}
+                    animate={{ scale: 1, opacity: 1 }}
+                    exit={reduceMotion ? { opacity: 0, transition: TRANSITION_INSTANT } : { scale: 0.9, opacity: 0, transition: TRANSITION_EXIT }}
+                    transition={reduceMotion ? TRANSITION_INSTANT : SPRING_SETTLE}
+                    onClick={handleSeen}
+                    className="relative inline-flex h-7 items-center rounded-sm border border-border-strong px-2 text-xs font-bold before:absolute before:-inset-y-2 before:inset-x-0 before:content-['']"
+                  >
+                    {t('guest.seen')}
+                  </motion.button>
+                )}
+              </AnimatePresence>
             </span>
           }
           steps={toTrackSteps(i18n, repairSteps(publicCase))}
@@ -135,7 +199,7 @@ function CaseSummaryPass({ publicCase }: { readonly publicCase: PublicCase }) {
           <StatusTrack
             title={t('guest.track.compensation')}
             stateLabels={stateLabels}
-            chip={<Chip tone={COMPENSATION_TONES[comp]}>{t(COMPENSATION_CHIP_KEYS[comp])}</Chip>}
+            chip={<Chip tone={COMPENSATION_TONES[comp]}>{compLabel}</Chip>}
             steps={toTrackSteps(i18n, compSteps)}
             note={compSteps.length === 0 ? t('guest.track.comp_none_body') : t('guest.track.compensation_note')}
           />
@@ -145,10 +209,11 @@ function CaseSummaryPass({ publicCase }: { readonly publicCase: PublicCase }) {
   );
 }
 
-/** /guest/case/:id — the case pass, two tracks and the Concierge chat (WP-P3). */
+/** /guest/case/:id — the case pass, two tracks and the Concierge chat (WP-P3 / WP-P6). */
 export function GuestCaseView({ caseId }: { readonly caseId: string }) {
   const { apiClient } = useAuth();
-  const { t, tDynamic } = useI18n();
+  const i18n = useI18n();
+  const { t, tDynamic } = i18n;
   const { load, feedStatus, retry, refresh } = useGuestCase(apiClient, caseId);
 
   const back = (
@@ -161,50 +226,65 @@ export function GuestCaseView({ caseId }: { readonly caseId: string }) {
   );
 
   if (load.status === 'loading') {
-    return <StatePanel kind="loading" title={t('guest.casepage.loading')} />;
+    return (
+      <MotionConfig reducedMotion="user">
+        <StatePanel kind="loading" title={t('guest.casepage.loading')} />
+      </MotionConfig>
+    );
   }
   if (load.status === 'not_found') {
-    return <StatePanel kind="empty" title={t('guest.casepage.not_found_title')} body={t('guest.casepage.not_found_body')} action={back} />;
+    return (
+      <MotionConfig reducedMotion="user">
+        <StatePanel kind="empty" title={t('guest.casepage.not_found_title')} body={t('guest.casepage.not_found_body')} action={back} />
+      </MotionConfig>
+    );
   }
   if (load.status === 'error') {
     return (
-      <StatePanel
-        kind="error"
-        title={t('guest.casepage.error_title')}
-        body={tDynamic(load.errorKey)}
-        action={
-          <Button variant="secondary" onClick={retry}>
-            {t('guest.portal.retry')}
-          </Button>
-        }
-      />
+      <MotionConfig reducedMotion="user">
+        <StatePanel
+          kind="error"
+          title={t('guest.casepage.error_title')}
+          body={tDynamic(load.errorKey)}
+          action={
+            <Button variant="secondary" onClick={retry}>
+              {t('guest.portal.retry')}
+            </Button>
+          }
+        />
+      </MotionConfig>
     );
   }
 
   const { publicCase, conversationId } = load;
+  const waitingLine = honestWaitingLine(i18n, publicCase);
+
   return (
-    <div className="flex flex-col gap-4">
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        {back}
-        <p className="flex items-center gap-2 text-xs text-text-muted">
-          <span
-            aria-hidden="true"
-            className={feedStatus === 'live' ? 'size-2 rounded-full bg-success' : 'size-2 rounded-full border border-border-strong'}
+    <MotionConfig reducedMotion="user">
+      <div className="flex flex-col gap-4">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          {back}
+          <p className="flex items-center gap-2 text-xs text-text-muted">
+            <span
+              aria-hidden="true"
+              className={feedStatus === 'live' ? 'size-2 rounded-full bg-success' : 'size-2 rounded-full border border-border-strong'}
+            />
+            {t(`feed.status.${feedStatus}`)}
+          </p>
+        </div>
+        <div className="grid items-start gap-6 min-[1100px]:grid-cols-[380px_minmax(0,1fr)]">
+          <CaseSummaryPass publicCase={publicCase} />
+          <ConversationPanel
+            key={conversationId}
+            api={apiClient}
+            conversationId={conversationId}
+            messages={publicCase.messages}
+            humanInControl={publicCase.humanInControl}
+            waitingStatus={waitingLine}
+            onSent={refresh}
           />
-          {t(`feed.status.${feedStatus}`)}
-        </p>
+        </div>
       </div>
-      <div className="grid items-start gap-6 min-[1100px]:grid-cols-[380px_minmax(0,1fr)]">
-        <CaseSummaryPass publicCase={publicCase} />
-        <ConversationPanel
-          key={conversationId}
-          api={apiClient}
-          conversationId={conversationId}
-          messages={publicCase.messages}
-          humanInControl={publicCase.humanInControl}
-          onSent={refresh}
-        />
-      </div>
-    </div>
+    </MotionConfig>
   );
 }

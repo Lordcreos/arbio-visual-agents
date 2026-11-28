@@ -56,14 +56,20 @@ export const es: TranslationDictionary = {
   'login.change_email': 'Cambiar de correo',
 
   // Agents
+  'agents.triage.name': 'Triaje',
+  'agents.triage.role': 'Clasificación rápida, enlace de señales y enrutamiento de escalado',
   'agents.concierge.name': 'Concierge',
   'agents.concierge.role': 'Coordinador del huésped y portavoz principal',
   'agents.operations.name': 'Operaciones',
   'agents.operations.role': 'Mantenimiento, limpieza y coordinación operativa',
+  'agents.stays.name': 'Estancias',
+  'agents.stays.role': 'Horarios de acceso, extensiones y propuestas de cambio de apartamento',
   'agents.compensation.name': 'Compensación',
   'agents.compensation.role': 'Cupones, descuentos y propuestas de devolución según política',
   'agents.verifier.name': 'Verificador',
   'agents.verifier.role': 'Verificación de evidencias, política y condiciones de cierre',
+  'agents.sentinel.name': 'Centinela',
+  'agents.sentinel.role': 'Vigilancia en segundo plano de anomalías, temporizadores y conflictos de conocimiento',
 
   // Agent statuses
   'agents.status.idle': 'Inactivo',
@@ -123,6 +129,9 @@ export const es: TranslationDictionary = {
   'errors.conflict': 'Este elemento se actualizó en otro lugar. Recarga e inténtalo de nuevo.',
   'errors.invalid': 'No se pudo procesar la solicitud. Revisa los datos e inténtalo de nuevo.',
   'errors.rate_limited': 'Demasiadas solicitudes. Espera un momento e inténtalo de nuevo.',
+  'errors.otp_invalid': 'Ese código no es válido o ha caducado. Revisa los 6 dígitos o solicita uno nuevo.',
+  'errors.otp_locked': 'Demasiados códigos incorrectos para este correo. Espera antes de volver a intentarlo.',
+  'errors.otp_locked_retry': 'Demasiados códigos incorrectos para este correo. Inténtalo de nuevo en {{seconds}} s.',
   'errors.config_missing': 'Falta configuración obligatoria del servidor.',
   'errors.upstream_failed': 'Un servicio necesario no está disponible temporalmente. Inténtalo de nuevo.',
   'errors.internal': 'Ocurrió un error interno. Inténtalo de nuevo.',

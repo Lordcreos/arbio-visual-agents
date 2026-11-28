@@ -8,10 +8,10 @@ import { formatList, keys } from '../lib/labels';
 import { changeInfo } from '../lib/seen-store';
 import { caseHref } from './BoardCard';
 import type { BoardViewProps } from './StagesView';
-import { TriageInfo } from './TriageInfo';
+import { TriageInfo, HandlingTimer } from './TriageInfo';
 
 /** Departures: one row per case, sorted by SLA due time (the dense default above ~8 per stage). */
-export function DeparturesView({ cases, presence, seen, now, onSeen }: BoardViewProps) {
+export function DeparturesView({ cases, presence, tracks, now, onSeen }: BoardViewProps) {
   const { t, locale } = useI18n();
   const { name, code } = useAgentLabels();
   const rows = sortByDue(cases);
@@ -35,20 +35,22 @@ export function DeparturesView({ cases, presence, seen, now, onSeen }: BoardView
         <tbody>
           {rows.map((card) => {
             const c = card.case;
-            const change = changeInfo(seen, card);
+            const change = changeInfo(card, tracks);
+            const due = slaDueAt(card);
             const present = presence.get(c.id) ?? [];
             return (
               <tr
                 key={c.id}
                 data-target-ref={`case:${c.reference}`}
+                data-case-id={c.id}
                 data-changed={change.changed || undefined}
                 className={cn(
-                  'border-b border-board-border align-top',
+                  'border-b border-board-border align-top transition-colors duration-[180ms] motion-reduce:transition-none',
                   change.changed && 'bg-changed-tint-board',
                 )}
               >
                 <td className="px-3 py-2.5 font-code text-[18px] font-semibold whitespace-nowrap text-signal tabular-nums">
-                  {card.column === 'resolved' ? '—' : formatTime(slaDueAt(card), locale)}
+                  {card.column === 'resolved' || !due ? '—' : formatTime(due, locale)}
                   {isOverdue(card, now) && (
                     <span className="block text-[11px] text-board-text-muted uppercase">{t('audit.board.overdue')}</span>
                   )}
@@ -75,7 +77,10 @@ export function DeparturesView({ cases, presence, seen, now, onSeen }: BoardView
                   </span>
                 </td>
                 <td className="max-w-[16rem] px-3 py-2.5">
-                  <TriageInfo card={card} now={now} surface="board" />
+                  <div className="flex flex-col gap-1.5">
+                    <TriageInfo card={card} now={now} surface="board" />
+                    <HandlingTimer card={card} now={now} surface="board" />
+                  </div>
                 </td>
                 <td className="px-3 py-2.5">
                   <span className="sr-only">

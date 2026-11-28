@@ -8,8 +8,15 @@ import {
   GuestCaseResponse,
   GuestCatalog,
   GuestReservationsResponse,
+  GuestUpdatesResponse,
   HumanTask,
+  MarkCaseSeenRequest,
+  MarkCaseSeenResponse,
   MeResponse,
+  OtpRequestBody,
+  OtpRequestResponse,
+  OtpVerifyBody,
+  OtpVerifyResponse,
   PublicCase,
   ReleaseRequest,
   ReviewDecision,
@@ -28,7 +35,12 @@ import {
   type AuditBoardResponse as AuditBoardResponseType,
   type ConversationControl as ConversationControlType,
   type GuestCatalog as GuestCatalogType,
+  type GuestUpdatesResponse as GuestUpdatesResponseType,
   type HumanTask as HumanTaskType,
+  type OtpRequestBody as OtpRequestBodyType,
+  type OtpRequestResponse as OtpRequestResponseType,
+  type OtpVerifyBody as OtpVerifyBodyType,
+  type OtpVerifyResponse as OtpVerifyResponseType,
   type ReviewDecision as ReviewDecisionType,
   type ReviewDecisionInput as ReviewDecisionInputType,
   type ServiceRequest as ServiceRequestType,
@@ -51,6 +63,15 @@ export type EscalateRequestType = z.infer<typeof EscalateRequest>;
 export type TakeoverRequestType = z.infer<typeof TakeoverRequest>;
 export type ReleaseRequestType = z.infer<typeof ReleaseRequest>;
 export type ServiceAcceptanceRequestType = z.infer<typeof ServiceAcceptanceRequest>;
+export type MarkCaseSeenRequestType = z.infer<typeof MarkCaseSeenRequest>;
+export type MarkCaseSeenResponseType = z.infer<typeof MarkCaseSeenResponse>;
+export type {
+  GuestUpdatesResponseType,
+  OtpRequestBodyType,
+  OtpRequestResponseType,
+  OtpVerifyBodyType,
+  OtpVerifyResponseType,
+};
 
 export type ApiErrorCode = ApiErrorPayload['error']['code'];
 
@@ -65,6 +86,7 @@ export interface ApiClientErrorInit {
   readonly messageKey: string;
   readonly detail: string | null;
   readonly currentVersion?: number | null;
+  readonly retryAfterSeconds?: number | null;
 }
 
 export class ApiClientError extends Error {
@@ -73,6 +95,7 @@ export class ApiClientError extends Error {
   readonly messageKey: string;
   readonly detail: string | null;
   readonly currentVersion: number | null;
+  readonly retryAfterSeconds: number | null;
 
   constructor(init: ApiClientErrorInit) {
     super(init.detail ?? init.messageKey);
@@ -82,6 +105,7 @@ export class ApiClientError extends Error {
     this.messageKey = init.messageKey;
     this.detail = init.detail;
     this.currentVersion = init.currentVersion ?? null;
+    this.retryAfterSeconds = init.retryAfterSeconds ?? null;
   }
 }
 
@@ -105,6 +129,8 @@ interface RequestOptions<TResponse> {
   readonly body?: unknown;
   readonly responseSchema: z.ZodType<TResponse>;
   readonly signal?: AbortSignal;
+  /** Defaults to true. Public OTP auth routes set this to false (no bearer token). */
+  readonly requiresAuth?: boolean;
 }
 
 function mapStatusToError(status: number): { code: ApiErrorCode; messageKey: string } {
@@ -142,6 +168,8 @@ function encodeSegment(segment: string): string {
 }
 
 export interface ApiClient {
+  requestOtp: (body: OtpRequestBodyType, signal?: AbortSignal) => Promise<OtpRequestResponseType>;
+  verifyOtp: (body: OtpVerifyBodyType, signal?: AbortSignal) => Promise<OtpVerifyResponseType>;
   getMe: (signal?: AbortSignal) => Promise<MeResponseType>;
   getGuestReservations: (signal?: AbortSignal) => Promise<GuestReservationsResponseType>;
   getGuestCatalog: (signal?: AbortSignal) => Promise<GuestCatalogType>;
@@ -166,7 +194,7 @@ export interface ApiClient {
     caseId: string,
     afterSeq: number,
     signal?: AbortSignal,
-  ) => Promise<EventsPageResponseType>;
+  ) => Promise<GuestUpdatesResponseType>;
   createVoiceSession: (
     conversationId: string,
     signal?: AbortSignal,
@@ -174,6 +202,11 @@ export interface ApiClient {
   getAuditBoard: (signal?: AbortSignal) => Promise<AuditBoardResponseType>;
   getAuditCase: (caseId: string, signal?: AbortSignal) => Promise<AuditCaseResponseType>;
   getAuditEvents: (afterSeq: number, signal?: AbortSignal) => Promise<EventsPageResponseType>;
+  markCaseSeen: (
+    caseId: string,
+    body: MarkCaseSeenRequestType,
+    signal?: AbortSignal,
+  ) => Promise<MarkCaseSeenResponseType>;
   submitReviewDecision: (
     requestId: string,
     body: ReviewDecisionInputType,
@@ -208,21 +241,29 @@ export interface ApiClient {
 
 /**
  * Typed HTTP client for API_ROUTES.
- * Attaches Supabase Bearer token and validates every response against @arbio/contracts zod schemas.
+ * Attaches Supabase Bearer token (except public OTP routes) and validates every response against @arbio/contracts zod schemas.
  */
 export function createApiClient(config: ApiClientConfig): ApiClient {
   const baseUrl = config.baseUrl.replace(/\/+$/, '');
   const fetchFn = config.fetchImpl ?? globalThis.fetch.bind(globalThis);
 
   async function request<TResponse>(options: RequestOptions<TResponse>): Promise<TResponse> {
-    const token = await config.getAccessToken();
-    if (!token) {
-      throw new ApiClientError({
-        status: 401,
-        code: 'unauthorized',
-        messageKey: 'errors.unauthorized',
-        detail: 'Missing access token',
-      });
+    const requiresAuth = options.requiresAuth ?? true;
+    const headers: Record<string, string> = {
+      Accept: 'application/json',
+    };
+
+    if (requiresAuth) {
+      const token = await config.getAccessToken();
+      if (!token) {
+        throw new ApiClientError({
+          status: 401,
+          code: 'unauthorized',
+          messageKey: 'errors.unauthorized',
+          detail: 'Missing access token',
+        });
+      }
+      headers.Authorization = `Bearer ${token}`;
     }
 
     const url = new URL(`${baseUrl}${options.path}`);
@@ -233,11 +274,6 @@ export function createApiClient(config: ApiClientConfig): ApiClient {
         }
       }
     }
-
-    const headers: Record<string, string> = {
-      Accept: 'application/json',
-      Authorization: `Bearer ${token}`,
-    };
 
     let serializedBody: string | undefined;
     if (options.body !== undefined) {
@@ -281,6 +317,7 @@ export function createApiClient(config: ApiClientConfig): ApiClient {
           messageKey: parsedError.data.error.messageKey,
           detail: parsedError.data.error.detail,
           currentVersion: parsedError.data.error.currentVersion ?? null,
+          retryAfterSeconds: parsedError.data.error.retryAfterSeconds ?? null,
         });
       }
       const mapped = mapStatusToError(response.status);
@@ -306,6 +343,26 @@ export function createApiClient(config: ApiClientConfig): ApiClient {
   }
 
   return {
+    requestOtp: (body, signal) =>
+      request({
+        method: HTTP_METHOD.POST,
+        path: '/api/auth/otp/request',
+        body: OtpRequestBody.parse(body),
+        responseSchema: OtpRequestResponse,
+        requiresAuth: false,
+        signal,
+      }),
+
+    verifyOtp: (body, signal) =>
+      request({
+        method: HTTP_METHOD.POST,
+        path: '/api/auth/otp/verify',
+        body: OtpVerifyBody.parse(body),
+        responseSchema: OtpVerifyResponse,
+        requiresAuth: false,
+        signal,
+      }),
+
     getMe: (signal) =>
       request({
         method: HTTP_METHOD.GET,
@@ -378,7 +435,7 @@ export function createApiClient(config: ApiClientConfig): ApiClient {
         method: HTTP_METHOD.GET,
         path: `/api/guest/cases/${encodeSegment(caseId)}/updates`,
         query: { afterSeq },
-        responseSchema: EventsPageResponse,
+        responseSchema: GuestUpdatesResponse,
         signal,
       }),
 
@@ -412,6 +469,15 @@ export function createApiClient(config: ApiClientConfig): ApiClient {
         path: '/api/audit/events',
         query: { afterSeq },
         responseSchema: EventsPageResponse,
+        signal,
+      }),
+
+    markCaseSeen: (caseId, body, signal) =>
+      request({
+        method: HTTP_METHOD.PUT,
+        path: `/api/audit/cases/${encodeSegment(caseId)}/seen`,
+        body: MarkCaseSeenRequest.parse(body),
+        responseSchema: MarkCaseSeenResponse,
         signal,
       }),
 

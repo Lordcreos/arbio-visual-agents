@@ -1,5 +1,5 @@
 import type { CSSProperties } from 'react';
-import { AGENTS } from '@arbio/contracts';
+import { AGENTS, AGENT_IDS } from '@arbio/contracts';
 import { isTranslationKey, useI18n, type TranslationKey } from '../../../i18n';
 
 /**
@@ -24,7 +24,7 @@ export function agentRoster(cards: readonly AgentLike[] | null | undefined): Age
     const seen = new Set<string>();
     return cards.map((c) => c.agentId).filter((id) => (seen.has(id) ? false : (seen.add(id), true)));
   }
-  return Object.keys(AGENTS);
+  return [...AGENT_IDS];
 }
 
 /** Sorts a subset of agent ids by roster order (unknown ids keep their relative order at the end). */
@@ -49,13 +49,25 @@ function colorToken(agentId: AgentKey): string {
   return registryEntry(agentId)?.colorToken ?? `agent-${agentId}`;
 }
 
+/** CSS custom property reference for an agent's fill colour, with a contrast-safe fallback. */
+export function agentColorVar(agentId: AgentKey): string {
+  return `var(--color-${colorToken(agentId)}, var(--color-agent-fallback, var(--color-board-text-muted)))`;
+}
+
 /**
  * Agent fill as a token reference with a neutral, contrast-safe fallback when the agent has no
  * colour token yet (`--color-agent-fallback` → board muted text, ≥ 4.5:1 with `on-agent`).
  */
 export function agentFillStyle(agentId: AgentKey): CSSProperties {
   return {
-    backgroundColor: `var(--color-${colorToken(agentId)}, var(--color-agent-fallback, var(--color-board-text-muted)))`,
+    backgroundColor: agentColorVar(agentId),
+  };
+}
+
+/** Agent colour as a border/ring token (used for AC12 focus rings on active cards). */
+export function agentBorderStyle(agentId: AgentKey): CSSProperties {
+  return {
+    borderColor: agentColorVar(agentId),
   };
 }
 
@@ -81,7 +93,8 @@ export function useAgentLabels() {
     isTranslationKey(key) ? t(key as TranslationKey) : fallback;
   return {
     name: (agentId: AgentKey) => translateOr(agentNameKeyFor(agentId), humanize(agentId)),
-    code: (agentId: AgentKey) => translateOr(agentCodeKeyFor(agentId), deriveAgentCode(agentId)),
+    code: (agentId: AgentKey) =>
+      registryEntry(agentId)?.code ?? translateOr(agentCodeKeyFor(agentId), deriveAgentCode(agentId)),
   };
 }
 

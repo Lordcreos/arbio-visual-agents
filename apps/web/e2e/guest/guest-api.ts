@@ -14,10 +14,10 @@ import { createRequire } from 'node:module';
 import { resolve } from 'node:path';
 import type { Page, Route } from '@playwright/test';
 import {
-  EventsPageResponse,
   GuestCaseResponse,
   GuestCatalog,
   GuestReservationsResponse,
+  GuestUpdatesResponse,
   MeResponse,
   PublicCase,
   SaveIntakeDraftResponse,
@@ -205,7 +205,7 @@ export async function setupGuest(page: Page, opts: SetupGuestOptions = {}): Prom
       return json(route, 200, GuestCaseResponse.parse({ case: liveCase, conversationId: IDS.conversation }));
     }
     if (method === 'GET' && pathname === `/api/guest/cases/${IDS.case}/updates`) {
-      return json(route, 200, EventsPageResponse.parse({ events: [], nextAfterSeq: 0 }));
+      return json(route, 200, GuestUpdatesResponse.parse({ updates: [], nextAfterSeq: 0 }));
     }
     if (method === 'POST' && pathname === `/api/guest/conversations/${IDS.conversation}/messages`) {
       counters.messages += 1;

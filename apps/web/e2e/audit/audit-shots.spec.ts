@@ -1,11 +1,12 @@
 /// <reference types="node" />
 /**
- * Headless screenshot evidence for WP-P4/WP-P5 (auditor board + case detail).
- * The API is being built in parallel, so `VITE_API_URL` is intercepted with the zod-validated
- * scenario from audit-fixtures.ts and a local Supabase session is seeded. Run against a dev server:
- *   E2E_BASE_URL=http://localhost:5199 pnpm exec playwright test e2e/audit
+ * Headless screenshot evidence for WP-P4/WP-P5 + contracts v2 (7-agent auditor board + case detail).
+ * The API is intercepted with the zod-validated scenario from audit-fixtures.ts and a local
+ * Supabase session is seeded. Run against a dev server:
+ *   E2E_BASE_URL=http://localhost:5173 pnpm exec playwright test e2e/audit/audit-shots.spec.ts
  */
 import { expect, test, type Page } from '@playwright/test';
+import { AGENT_IDS } from '@arbio/contracts';
 import { AUDITOR_ID, ORG, buildScenario } from './audit-fixtures';
 
 const SHOTS = 'e2e/shots';
@@ -17,23 +18,9 @@ const scenario = buildScenario(Date.now());
 type Theme = 'light' | 'dark';
 type Locale = 'en' | 'es' | 'de';
 
-/** The same board with extra agents appended (ids unknown to the contract → every fallback). */
-const EXTRA_AGENTS = ['night_ops', 'quality_check', 'housekeeping_lead'] as const;
-function boardWithAgents(count: number) {
-  const base = scenario.board.agents;
-  const extras = EXTRA_AGENTS.slice(0, Math.max(0, count - base.length)).map((agentId, i) => ({
-    ...base[1]!,
-    agentId,
-    status: i === 0 ? ('working' as const) : ('idle' as const),
-    currentCaseId: i === 0 ? scenario.ids.payment : null,
-    currentAction: i === 0 ? 'Reconciling the duplicate city-tax charge' : null,
-  }));
-  return { ...scenario.board, agents: [...base, ...extras] };
-}
-
 async function prepare(
   page: Page,
-  opts: { theme: Theme; locale: Locale; api: 'up' | 'down'; agents?: number },
+  opts: { theme: Theme; locale: Locale; api: 'up' | 'down' },
 ) {
   const nowSec = Math.floor(Date.now() / 1000);
   const session = {
@@ -53,24 +40,22 @@ async function prepare(
     },
   };
   await page.addInitScript(
-    ({ key, session, theme, locale, seenKey, seen }) => {
+    ({ key, session, theme, locale }) => {
       localStorage.setItem(key, JSON.stringify(session));
       localStorage.setItem('arbio.theme', theme);
       localStorage.setItem('arbio.ui_locale', locale);
-      localStorage.setItem(seenKey, JSON.stringify(seen));
     },
     {
       key: SUPABASE_STORAGE_KEY,
       session,
       theme: opts.theme,
       locale: opts.locale,
-      seenKey: `arbio.audit.seen.${AUDITOR_ID}`,
-      seen: scenario.seen,
     },
   );
 
   await page.route(API_GLOB, async (route) => {
-    const url = new URL(route.request().url());
+    const request = route.request();
+    const url = new URL(request.url());
     const json = (body: unknown, status = 200) =>
       route.fulfill({ status, contentType: 'application/json', body: JSON.stringify(body) });
     if (url.pathname === '/api/me') {
@@ -86,11 +71,24 @@ async function prepare(
     if (opts.api === 'down') {
       return json({ error: { code: 'upstream_failed', messageKey: 'errors.upstream_failed', detail: null } }, 503);
     }
-    if (url.pathname === '/api/audit/board') return json(boardWithAgents(opts.agents ?? 4));
+    if (url.pathname === '/api/audit/board') return json(scenario.board);
     if (url.pathname === '/api/audit/events') {
       const after = Number(url.searchParams.get('afterSeq') ?? '0');
       const events = scenario.events.filter((e) => e.seq > after);
       return json({ events, nextAfterSeq: Math.max(after, ...events.map((e) => e.seq)) });
+    }
+    const seenMatch = /^\/api\/audit\/cases\/([^/]+)\/seen$/.exec(url.pathname);
+    if (request.method() === 'PUT' && seenMatch) {
+      const body = request.postDataJSON() as { seenCaseVersion: number; seenEventSeq: number };
+      return json({
+        seen: {
+          caseId: seenMatch[1],
+          auditorUserId: AUDITOR_ID,
+          seenCaseVersion: body.seenCaseVersion,
+          seenEventSeq: body.seenEventSeq,
+          seenAt: new Date().toISOString(),
+        },
+      });
     }
     if (url.pathname === `/api/audit/cases/${scenario.ids.hotWater}`) return json(scenario.hotWaterCase);
     if (url.pathname === `/api/audit/cases/${scenario.ids.payment}`) return json(scenario.paymentCase);
@@ -123,7 +121,7 @@ for (const { width, height, theme } of MATRIX) {
     await prepare(page, { theme, locale: 'en', api: 'up' });
     await page.goto('/audit');
     await expect(page.getByRole('region', { name: /^In progress/ })).toBeVisible();
-    await expect(page.locator('[data-agent]')).toHaveCount(4);
+    await expect(page.locator('[data-agent]')).toHaveCount(AGENT_IDS.length);
     await settle(page);
     await expectNoHorizontalScroll(page);
     await page.screenshot({ path: `${SHOTS}/board-stages-${width}-${theme}.png`, fullPage: true });
@@ -145,15 +143,14 @@ for (const [width, height] of [
   [390, 844],
 ] as const) {
   test(`board with 7 agents ${width} light`, async ({ page }) => {
-    // Blocked by @arbio/contracts: AuditBoardResponse.agents is `.length(4)` and AgentId is a
-    // 4-value enum, so the typed API client rejects a 7-agent board (errors.invalid_response).
-    // The UI is roster-driven (unit tests cover 4 and 7); remove this skip once contracts open up.
-    test.skip(true, 'contracts still fix the roster at 4 agents');
     await page.setViewportSize({ width, height });
-    await prepare(page, { theme: 'light', locale: 'en', api: 'up', agents: 7 });
+    await prepare(page, { theme: 'light', locale: 'en', api: 'up' });
     await page.goto('/audit');
     await expect(page.locator('[data-agent]')).toHaveCount(7);
-    await expect(page.locator('[data-presence="night_ops"]')).toHaveText('NIG');
+    await expect(page.locator('[data-agent-avatar="triage"]')).toHaveText('TRI');
+    await expect(page.locator('[data-agent-avatar="stays"]')).toHaveText('STA');
+    await expect(page.locator('[data-agent-avatar="sentinel"]')).toHaveText('SEN');
+    await expect(page.locator('[data-presence-tab="triage"]')).toHaveText('TRI');
     await settle(page);
     await expectNoHorizontalScroll(page);
     await page.screenshot({ path: `${SHOTS}/board-stages-${width}-light-7agents.png`, fullPage: true });

@@ -6,7 +6,7 @@ import { StatePanel } from '../../../components/ui/StatePanel';
 import { Stepper } from '../../../components/ui/Stepper';
 import { useI18n } from '../../../i18n';
 import type { ApiClient, SubmitIntakeResponseType } from '../../../lib/api-client';
-import { DURATION_ENTER_S, EASE_OUT } from '../../../components/ui/motion';
+import { DURATION_ENTER_S, EASE_OUT, TRANSITION_INSTANT } from '../../../components/ui/motion';
 import type { GuestReservation } from '../StayBand';
 import { DraftPass, PassStub } from './DraftPass';
 import { createIntakeReducer, INITIAL_INTAKE_STATE, INTAKE_STEPS, stepIndex, type IntakeStep } from './intake-model';
@@ -67,19 +67,34 @@ export function IntakeFlow({
   const reduceMotion = useReducedMotion();
   const headingRef = useRef<HTMLHeadingElement | null>(null);
   const previousStepRef = useRef<IntakeStep>(state.step);
+  const directionRef = useRef<1 | -1>(1);
+  const [stepAnnouncement, setStepAnnouncement] = useState('');
+
+  const currentIdx = stepIndex(state.step);
+  const prevIdx = stepIndex(previousStepRef.current);
+  if (previousStepRef.current !== state.step) {
+    directionRef.current = currentIdx >= prevIdx ? 1 : -1;
+  }
 
   // Draft survives a reload of the tab (borrador local; the server draft is saved on confirm).
   useEffect(() => {
     writeStoredDraft(reservationId, { meta: submission.meta(), state });
   }, [reservationId, state, submission]);
 
-  // Move focus to the new step's heading so keyboard and screen-reader users follow the flow.
+  // Move focus to the new step's heading and announce step progress politely for keyboard/SR users.
   useEffect(() => {
     if (previousStepRef.current !== state.step) {
       previousStepRef.current = state.step;
       headingRef.current?.focus();
+      setStepAnnouncement(
+        t('guest.intake.step_announced', {
+          current: stepIndex(state.step) + 1,
+          total: INTAKE_STEPS.length,
+          title: t(STEP_TITLE_KEYS[state.step]),
+        }),
+      );
     }
-  }, [state.step]);
+  }, [state.step, t]);
 
   const confirmSummary = async () => {
     const ok = await submission.saveDraft(state);
@@ -134,10 +149,13 @@ export function IntakeFlow({
   return (
     <div className="grid gap-7 pt-6 min-[1100px]:grid-cols-[minmax(0,1fr)_380px] min-[1100px]:gap-10">
       <div className="flex min-w-0 flex-col gap-6 @container">
+        <div role="status" aria-live="polite" aria-atomic="true" className="sr-only">
+          {stepAnnouncement}
+        </div>
         <Stepper
           label={t('guest.intake.steps_label')}
           steps={INTAKE_STEPS.map((step) => t(STEPPER_KEYS[step]))}
-          current={stepIndex(state.step)}
+          current={currentIdx}
         />
         <div className="min-[1100px]:hidden">
           <PassStub reservation={reservation} />
@@ -145,10 +163,10 @@ export function IntakeFlow({
 
         <motion.div
           key={state.step}
-          initial={reduceMotion ? false : { opacity: 0, y: 10 }}
-          animate={{ opacity: 1, y: 0 }}
-          transition={{ duration: DURATION_ENTER_S, ease: EASE_OUT }}
-          className="flex flex-col gap-6"
+          initial={reduceMotion ? false : { opacity: 0, x: directionRef.current * 16 }}
+          animate={{ opacity: 1, x: 0 }}
+          transition={reduceMotion ? TRANSITION_INSTANT : { duration: DURATION_ENTER_S, ease: EASE_OUT }}
+          className="flex flex-col gap-6 will-change-transform"
         >
           <StepHeading headingRef={headingRef} title={t(STEP_TITLE_KEYS[state.step])} lead={t(STEP_LEAD_KEYS[state.step])} />
           {body}

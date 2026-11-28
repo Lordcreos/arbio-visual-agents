@@ -1,75 +1,19 @@
 import type { CaseCard } from '@arbio/contracts';
 
 /**
- * "Changed since you last looked" baseline, per auditor (DESIGN.md › One Change Colour Rule).
- * Held until the auditor presses Seen. Stored per viewer in localStorage (a convenience: the
- * contract has no server-side "seen" marker yet; proposed in the WP-P4 report). Every access is
- * guarded so the board still renders when storage is blocked.
+ * Server-driven "changed since you last looked" calculation (contracts v2: `CaseCard.seen`).
+ * The seen marker lives on the server (`PUT /api/audit/cases/:caseId/seen`) and is never stored in
+ * localStorage. In-memory track snapshots only refine which track chip (`R:` vs `C:`) changed
+ * during the live session.
  */
-export interface SeenBaseline {
-  readonly v: number;
+export interface TrackSnapshot {
   readonly op: string;
   readonly com: string;
 }
 
-export interface SeenState {
-  readonly initialized: boolean;
-  readonly cases: Readonly<Record<string, SeenBaseline>>;
-}
+export type TrackHistory = Readonly<Record<string, TrackSnapshot>>;
 
-export const EMPTY_SEEN: SeenState = { initialized: false, cases: {} };
-
-function storageKey(userId: string): string {
-  return `arbio.audit.seen.${userId}`;
-}
-
-function isBaseline(value: unknown): value is SeenBaseline {
-  if (!value || typeof value !== 'object') return false;
-  const v = value as Record<string, unknown>;
-  return typeof v.v === 'number' && typeof v.op === 'string' && typeof v.com === 'string';
-}
-
-export function readSeen(userId: string): SeenState {
-  try {
-    const raw = window.localStorage.getItem(storageKey(userId));
-    if (!raw) return EMPTY_SEEN;
-    const parsed: unknown = JSON.parse(raw);
-    if (!parsed || typeof parsed !== 'object') return EMPTY_SEEN;
-    const obj = parsed as { initialized?: unknown; cases?: unknown };
-    const cases: Record<string, SeenBaseline> = {};
-    if (obj.cases && typeof obj.cases === 'object') {
-      for (const [id, value] of Object.entries(obj.cases as Record<string, unknown>)) {
-        if (isBaseline(value)) cases[id] = value;
-      }
-    }
-    return { initialized: obj.initialized === true, cases };
-  } catch {
-    return EMPTY_SEEN;
-  }
-}
-
-export function writeSeen(userId: string, state: SeenState): void {
-  try {
-    window.localStorage.setItem(storageKey(userId), JSON.stringify(state));
-  } catch {
-    // Storage unavailable: the highlight still works for this session.
-  }
-}
-
-export function baselineOf(card: CaseCard): SeenBaseline {
-  return { v: card.case.version, op: card.case.operationalStatus, com: card.case.commercialStatus };
-}
-
-/**
- * First visit: every case on the board becomes the baseline (nothing is "changed" yet).
- * Later visits: only cases never seen before get no baseline, so they read as changed (new).
- */
-export function reconcileSeen(state: SeenState, cards: readonly CaseCard[]): SeenState {
-  if (state.initialized) return state;
-  const cases: Record<string, SeenBaseline> = { ...state.cases };
-  for (const card of cards) cases[card.case.id] = baselineOf(card);
-  return { initialized: true, cases };
-}
+export const EMPTY_TRACKS: TrackHistory = {};
 
 export interface ChangeInfo {
   readonly changed: boolean;
@@ -77,18 +21,50 @@ export interface ChangeInfo {
   readonly commercialChanged: boolean;
 }
 
-export function changeInfo(state: SeenState, card: CaseCard): ChangeInfo {
-  if (!state.initialized) return { changed: false, repairChanged: false, commercialChanged: false };
-  const base = state.cases[card.case.id];
-  if (!base) return { changed: true, repairChanged: true, commercialChanged: false };
-  const changed = card.case.version > base.v;
+/** True when the auditor has never seen this case or a newer case version exists on the server. */
+export function isCardChanged(card: Pick<CaseCard, 'case' | 'seen'>): boolean {
+  return card.seen === null || card.case.version > card.seen.seenCaseVersion;
+}
+
+/** Records baseline track states in memory for cards currently seen so live transitions highlight the exact track. */
+export function syncTrackHistory(prev: TrackHistory, cards: readonly CaseCard[]): TrackHistory {
+  let next: Record<string, TrackSnapshot> | null = null;
+  for (const card of cards) {
+    const id = card.case.id;
+    const snap: TrackSnapshot = {
+      op: card.case.operationalStatus,
+      com: card.case.commercialStatus,
+    };
+    const existing = prev[id];
+    if (!isCardChanged(card) && (!existing || existing.op !== snap.op || existing.com !== snap.com)) {
+      next ??= { ...prev };
+      next[id] = snap;
+    }
+  }
+  return next ?? prev;
+}
+
+export function markTrackSeen(prev: TrackHistory, card: CaseCard): TrackHistory {
   return {
-    changed,
-    repairChanged: changed && card.case.operationalStatus !== base.op,
-    commercialChanged: changed && card.case.commercialStatus !== base.com,
+    ...prev,
+    [card.case.id]: {
+      op: card.case.operationalStatus,
+      com: card.case.commercialStatus,
+    },
   };
 }
 
-export function markSeen(state: SeenState, card: CaseCard): SeenState {
-  return { initialized: true, cases: { ...state.cases, [card.case.id]: baselineOf(card) } };
+export function changeInfo(card: Pick<CaseCard, 'case' | 'seen'>, tracks: TrackHistory = EMPTY_TRACKS): ChangeInfo {
+  if (!isCardChanged(card)) {
+    return { changed: false, repairChanged: false, commercialChanged: false };
+  }
+  const previous = tracks[card.case.id];
+  if (!previous) {
+    return { changed: true, repairChanged: false, commercialChanged: false };
+  }
+  return {
+    changed: true,
+    repairChanged: card.case.operationalStatus !== previous.op,
+    commercialChanged: card.case.commercialStatus !== previous.com,
+  };
 }

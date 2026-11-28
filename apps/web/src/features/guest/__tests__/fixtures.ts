@@ -154,6 +154,8 @@ export function buildPublicCase(overrides: Partial<PublicCaseType> = {}): Public
 export function buildApi(overrides: Partial<ApiClient> = {}): ApiClient {
   const unexpected = () => vi.fn().mockRejectedValue(new Error('unexpected API call'));
   return {
+    requestOtp: unexpected(),
+    verifyOtp: unexpected(),
     getMe: unexpected(),
     getGuestReservations: unexpected(),
     getGuestCatalog: unexpected(),
@@ -167,6 +169,7 @@ export function buildApi(overrides: Partial<ApiClient> = {}): ApiClient {
     getAuditBoard: unexpected(),
     getAuditCase: unexpected(),
     getAuditEvents: unexpected(),
+    markCaseSeen: unexpected(),
     submitReviewDecision: unexpected(),
     escalateCase: unexpected(),
     takeoverConversation: unexpected(),

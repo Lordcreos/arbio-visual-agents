@@ -7,6 +7,7 @@ import type { ReactNode } from 'react';
 import { MemoryRouter, Route, Routes } from 'react-router';
 import { vi } from 'vitest';
 import {
+  AGENT_IDS,
   ActionEvent,
   AgentCard,
   ApprovalRequest,
@@ -14,8 +15,12 @@ import {
   AuditCaseResponse,
   Case,
   CaseCard,
+  CaseSeenMarker,
+  ConversationControl,
   ROLE_HOME,
   TriageDecision,
+  computeCaseSla,
+  slaDueAt as computeSlaDueAt,
   toKanbanColumn,
   type UiLocale,
 } from '@arbio/contracts';
@@ -90,7 +95,22 @@ export function buildTriage(caseId: string, overrides: Partial<z.input<typeof Tr
     decidedAt: at(4.2),
     latencyMs: 4200,
     deadlineMissed: false,
+    decisionBudgetMissed: false,
     caseVersion: 1,
+    ...overrides,
+  });
+}
+
+export function buildSeen(
+  c: Pick<z.infer<typeof Case>, 'id' | 'version' | 'updatedAt'>,
+  overrides: Partial<z.input<typeof CaseSeenMarker>> = {},
+) {
+  return CaseSeenMarker.parse({
+    caseId: c.id,
+    auditorUserId: AUDITOR.userId,
+    seenCaseVersion: c.version,
+    seenEventSeq: 0,
+    seenAt: c.updatedAt,
     ...overrides,
   });
 }
@@ -100,20 +120,38 @@ export function buildCard(
   extra: Partial<z.input<typeof CaseCard>> = {},
 ) {
   const c = buildCase(caseOverrides);
+  const triage = extra.triage === undefined ? buildTriage(c.id) : extra.triage;
+  const resolved = c.operationalStatus === 'resolved';
+  const defaultSla = computeCaseSla({
+    startedAt: c.createdAt,
+    triagedAt: triage ? triage.decidedAt : null,
+    firstReplyAt: triage ? new Date(Date.parse(c.createdAt) + 25_000).toISOString() : null,
+    firstReplyByTemplate: false,
+    handledAt: resolved ? (c.resolvedAt ?? c.updatedAt) : null,
+    handlingClass: resolved ? 'A_closed' : null,
+    now: c.updatedAt,
+  });
+  const sla = extra.sla ?? defaultSla;
+  const slaDueAt = extra.slaDueAt === undefined ? computeSlaDueAt(sla) : extra.slaDueAt;
+  const seen = extra.seen === undefined ? buildSeen(c) : extra.seen;
+
   return CaseCard.parse({
     case: c,
     column: toKanbanColumn(c.operationalStatus),
-    triage: buildTriage(c.id),
+    triage,
     openTasks: [],
     pendingReviewIds: [],
     guestName: 'Mara Lindqvist',
     unitName: 'Balcony 21',
+    slaDueAt,
+    sla,
+    seen,
     ...extra,
   });
 }
 
 export function buildAgents(overrides: Partial<Record<string, Partial<z.input<typeof AgentCard>>>> = {}) {
-  return (['concierge', 'operations', 'compensation', 'verifier'] as const).map((agentId) =>
+  return AGENT_IDS.map((agentId) =>
     AgentCard.parse({
       agentId,
       status: 'idle',
@@ -128,13 +166,12 @@ export function buildAgents(overrides: Partial<Record<string, Partial<z.input<ty
 }
 
 /**
- * Extra agent ids used to exercise a growing roster (5–8). The contract enum still has four, so
- * these cards reuse a contract-parsed card's shape and only swap the id (the UI treats ids as
- * open strings). None has an i18n key or colour token: they exercise every fallback.
+ * Extra agent ids used to exercise a growing roster beyond the 7 contract agents.
+ * None has an i18n key or colour token: they exercise every UI fallback.
  */
 export const EXTRA_AGENT_IDS = ['night_ops', 'quality_check', 'housekeeping_lead', 'payments_desk'] as const;
 
-/** Roster of `count` agents: the contract registry first, then EXTRA_AGENT_IDS. */
+/** Roster of `count` agents: the contract registry first (up to 7), then EXTRA_AGENT_IDS. */
 export function buildAgentRoster(
   count: number,
   overrides: Partial<Record<string, Partial<z.input<typeof AgentCard>>>> = {},
@@ -209,16 +246,40 @@ export function buildBoard(overrides: Partial<z.input<typeof AuditBoardResponse>
     cases: [],
     pendingReviews: [],
     lastEventSeq: 0,
+    queues: [],
+    serverTime: T0,
+    ...overrides,
+  });
+}
+
+export function buildControl(
+  c: Pick<z.infer<typeof Case>, 'conversationId' | 'controlMode' | 'updatedAt'>,
+  overrides: Partial<z.input<typeof ConversationControl>> = {},
+) {
+  return ConversationControl.parse({
+    conversationId: c.conversationId,
+    organizationId: ORG,
+    mode: c.controlMode,
+    ownerUserId: c.controlMode === 'human' ? AUDITOR.userId : null,
+    controlVersion: 1,
+    leaseExpiresAt: null,
+    handbackSummary: null,
+    updatedAt: c.updatedAt,
     ...overrides,
   });
 }
 
 export function buildCaseResponse(overrides: Partial<z.input<typeof AuditCaseResponse>> = {}) {
+  const card = overrides.card ? CaseCard.parse(overrides.card) : buildCard();
   return AuditCaseResponse.parse({
-    card: buildCard(),
+    card,
     events: [],
     reviews: [],
     messages: [],
+    control: buildControl(card.case),
+    serviceRequests: [],
+    compensations: [],
+    refunds: [],
     ...overrides,
   });
 }
@@ -230,8 +291,6 @@ function fakeAuth(): AuthClientLike {
         data: { session: { access_token: 'auditor-token', user: { id: AUDITOR.userId } } },
         error: null,
       }),
-      signInWithOtp: vi.fn(),
-      verifyOtp: vi.fn(),
       signOut: vi.fn().mockResolvedValue({ error: null }),
       onAuthStateChange: vi.fn().mockReturnValue({ data: { subscription: { unsubscribe: vi.fn() } } }),
     },

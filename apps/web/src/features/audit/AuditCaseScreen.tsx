@@ -8,10 +8,11 @@ import { TakeControlButton, ControlBanner, EscalatePanel } from './components/ca
 import { TaskList, Timeline, Transcript, TwoTracks } from './components/case/CaseRecords';
 import { DecisionPanel, ProposalPass } from './components/case/ProposalPanel';
 import { ErrorBlock, LoadingBlock } from './components/StateViews';
-import { TriageInfo } from './components/TriageInfo';
+import { HandlingTimer, TriageInfo } from './components/TriageInfo';
 import { useAuditCase } from './hooks/use-audit-case';
 import { useCaseActions, type Notice } from './hooks/use-case-actions';
 import { useNow } from './hooks/use-now';
+import { hasLiveSlaClock } from './lib/handling-timer';
 import { keys } from './lib/labels';
 
 const NOTICE_CLASS: Readonly<Record<Notice['tone'], string>> = {
@@ -39,7 +40,8 @@ export function AuditCaseScreen({ caseId }: { readonly caseId: string }) {
   const { t, tDynamic, locale } = useI18n();
   const { data, status, errorKey, reload } = useAuditCase(caseId);
   const actions = useCaseActions(data, reload);
-  const now = useNow(data?.card.triage === null, 1000);
+  const hasLiveTimer = Boolean(data && hasLiveSlaClock(data.card));
+  const now = useNow(hasLiveTimer, 1000);
 
   if (status !== 'ready' || !data) {
     return (
@@ -98,9 +100,10 @@ export function AuditCaseScreen({ caseId }: { readonly caseId: string }) {
               </div>
             ))}
           </dl>
-          <div className="rounded-md border border-border bg-surface-raised px-4 py-3">
-            <p className="mb-1 text-xs font-bold tracking-[0.06em] text-text-muted uppercase">{t('audit.triage.label')}</p>
+          <div className="flex flex-col gap-2 rounded-md border border-border bg-surface-raised px-4 py-3">
+            <p className="text-xs font-bold tracking-[0.06em] text-text-muted uppercase">{t('audit.triage.label')}</p>
             <TriageInfo card={card} now={now} surface="paper" detailed />
+            <HandlingTimer card={card} now={now} surface="paper" detailed />
           </div>
         </header>
 

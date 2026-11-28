@@ -3,7 +3,6 @@ import {
   type AgentStatus,
   type CaseCard,
   type KanbanColumn,
-  type Priority,
 } from '@arbio/contracts';
 import { agentRoster, inRosterOrder, type AgentKey } from './agents';
 
@@ -13,36 +12,28 @@ export interface AgentCardLike {
   readonly status: AgentStatus;
   readonly currentCaseId: string | null;
   readonly currentAction: string | null;
+  readonly targetRef?: string | null;
 }
 
-/**
- * SLA tiers from Arbio HOW_WE_WORK (contracts/common.ts PRIORITIES):
- * urgent = at once, high = 2 h, medium = same working day (approximated as 8 h), low = 24 h.
- * The contract has no `slaDueAt` field yet (proposed in the WP-P4 report); until then the board
- * derives the due time from `case.createdAt` + tier so the order is stable and explainable.
- */
-export const SLA_MS: Readonly<Record<Priority, number>> = {
-  urgent: 0,
-  high: 2 * 60 * 60 * 1000,
-  medium: 8 * 60 * 60 * 1000,
-  low: 24 * 60 * 60 * 1000,
-};
-
-export function slaDueAt(card: Pick<CaseCard, 'case'>): Date {
-  const created = Date.parse(card.case.createdAt);
-  return new Date(created + SLA_MS[card.case.priority]);
+/** Server-computed due timestamp (`CaseCard.slaDueAt`): first reply → 5-min handling → next follow-up. */
+export function slaDueAt(card: Pick<CaseCard, 'slaDueAt'>): Date | null {
+  return card.slaDueAt ? new Date(card.slaDueAt) : null;
 }
 
-export function isOverdue(card: Pick<CaseCard, 'case' | 'column'>, now: number): boolean {
+export function isOverdue(card: Pick<CaseCard, 'column' | 'slaDueAt' | 'sla'>, now: number): boolean {
   if (card.column === 'resolved') return false;
-  return slaDueAt(card).getTime() < now;
+  if (card.sla.state === 'first_reply_missed' || card.sla.state === 'handling_missed') return true;
+  const due = slaDueAt(card);
+  return due !== null && due.getTime() < now;
 }
 
-/** Ascending by SLA due time; ties broken by reference so the order never flickers. */
-export function sortByDue<T extends Pick<CaseCard, 'case'>>(cards: readonly T[]): T[] {
+/** Ascending by server-computed SLA due time (null last); ties broken by reference so order never flickers. */
+export function sortByDue<T extends Pick<CaseCard, 'case' | 'slaDueAt'>>(cards: readonly T[]): T[] {
   return [...cards].sort((a, b) => {
-    const diff = slaDueAt(a).getTime() - slaDueAt(b).getTime();
-    return diff !== 0 ? diff : a.case.reference.localeCompare(b.case.reference);
+    const dueA = a.slaDueAt ? Date.parse(a.slaDueAt) : Number.POSITIVE_INFINITY;
+    const dueB = b.slaDueAt ? Date.parse(b.slaDueAt) : Number.POSITIVE_INFINITY;
+    if (dueA !== dueB) return dueA - dueB;
+    return a.case.reference.localeCompare(b.case.reference);
   });
 }
 

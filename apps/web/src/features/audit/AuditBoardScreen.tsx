@@ -1,6 +1,7 @@
 import './audit.css';
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { MotionConfig } from 'motion/react';
+import type { CaseCard } from '@arbio/contracts';
 import { useI18n } from '../../i18n';
 import { cn } from '../../lib/cn';
 import { ActivityFeed } from './components/ActivityFeed';
@@ -11,32 +12,102 @@ import { StagesView } from './components/StagesView';
 import { ErrorBlock, FeedStatusLine, LoadingBlock } from './components/StateViews';
 import { useAuditBoard } from './hooks/use-audit-board';
 import { useNow } from './hooks/use-now';
-import { agentRoster } from './lib/agents';
+import { agentRoster, useAgentLabels } from './lib/agents';
+import {
+  diffBoardSnapshots,
+  summarizeBoard,
+  type BoardSnapshotSummary,
+} from './lib/board-announcements';
 import { defaultBoardView, presenceByCase, type BoardView } from './lib/board-model';
+import { hasLiveSlaClock } from './lib/handling-timer';
+import { formatList, keys } from './lib/labels';
 
 /**
- * /audit — the night-blue departures board (WP-P4): four agents, six read-only stages moved by
- * persisted events, an SLA-ordered Departures table, the review queue and the activity log.
+ * /audit — the night-blue departures board (WP-P4 / WP-P6 / contracts v2): dynamic agent roster
+ * from AGENT_REGISTRY, six read-only stages moved by persisted events, riding presence tabs +
+ * focus rings (AC12), server-computed SLA clocks, review queue, activity log and aria-live parity.
  */
 export function AuditBoardScreen() {
-  const { t, tDynamic } = useI18n();
-  const { board, status, errorKey, refreshErrorKey, refreshing, feed, seen, acknowledge, retry } =
-    useAuditBoard();
+  const { t, tDynamic, locale } = useI18n();
+  const { name: agentName } = useAgentLabels();
+  const {
+    board,
+    status,
+    errorKey,
+    refreshErrorKey,
+    refreshing,
+    feed,
+    tracks,
+    clockOffsetMs,
+    acknowledge,
+    retry,
+  } = useAuditBoard();
   const [chosenView, setChosenView] = useState<BoardView | null>(null);
+  const [announcement, setAnnouncement] = useState('');
+  const prevSummaryRef = useRef<BoardSnapshotSummary | null>(null);
+
   const cases = board?.cases ?? [];
-  const anyTriagePending = cases.some((c) => c.triage === null && c.column !== 'resolved');
-  // Ticks every second only while a triage is running (latency counter) — otherwise each minute.
-  const now = useNow(true, anyTriagePending ? 1000 : 60_000);
+  const agents = board?.agents ?? [];
+  const anyLiveTimer = cases.some((c) => hasLiveSlaClock(c));
+  // Ticks every second only while a server SLA timer is live — otherwise each minute.
+  const localNow = useNow(true, anyLiveTimer ? 1000 : 60_000);
+  const now = localNow + clockOffsetMs;
   const view = chosenView ?? defaultBoardView(cases);
-  const presence = presenceByCase(board?.agents ?? []);
+  const presence = presenceByCase(agents);
   const caseRefs = new Map(cases.map((c) => [c.case.id, c.case.reference]));
   const roster = agentRoster(board?.agents);
-  const viewProps = { cases, presence, roster, seen, now, onSeen: acknowledge };
+
+  // Keyboard & screen-reader parity: politely announce card moves, entries, exits & agent focus.
+  useEffect(() => {
+    if (status !== 'ready' || !board) return;
+    const summary = summarizeBoard(board.cases, presenceByCase(board.agents));
+    const prev = prevSummaryRef.current;
+    prevSummaryRef.current = summary;
+    if (!prev) return;
+
+    const changes = diffBoardSnapshots(prev, summary);
+    if (changes.length === 0) return;
+
+    const phrases = changes.map((change) => {
+      switch (change.kind) {
+        case 'moved':
+          return t('audit.announce.moved', { ref: change.reference, stage: t(keys.column(change.column)) });
+        case 'entered':
+          return t('audit.announce.entered', { ref: change.reference, stage: t(keys.column(change.column)) });
+        case 'left':
+          return t('audit.announce.left', { ref: change.reference });
+        case 'presence':
+          return t('audit.announce.presence', {
+            agents: formatList(change.agents.map(agentName), locale),
+            ref: change.reference,
+          });
+      }
+    });
+    setAnnouncement(phrases.join('. '));
+  }, [board, status, locale, t, agentName]);
+
+  const handleSeen = (card: CaseCard) => {
+    void acknowledge(card).then((ok) => {
+      if (ok) setAnnouncement(t('audit.announce.seen', { ref: card.case.reference }));
+    });
+  };
+
+  const viewProps = { cases, agents, presence, roster, tracks, now, onSeen: handleSeen };
 
   return (
     <MotionConfig reducedMotion="user">
       {/* Full-bleed inside the shell's centred main column (DESIGN.md › Auditor board: full width). */}
       <div className="relative left-1/2 flex w-[max(100%,min(1840px,calc(100vw-48px)))] -translate-x-1/2 flex-col gap-4">
+        <div
+          role="status"
+          aria-live="polite"
+          aria-atomic="true"
+          data-board-live-region
+          className="sr-only"
+        >
+          {announcement}
+        </div>
+
         <header className="flex flex-wrap items-end justify-between gap-3">
           <div>
             <h1 className="font-board text-[24px] leading-none font-bold tracking-[0.06em] text-text uppercase md:text-[28px]">

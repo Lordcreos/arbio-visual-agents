@@ -41,18 +41,8 @@ function createFakeAuth(initialSession: AuthSessionSnapshot | null): AuthClientL
         data: { session: initialSession },
         error: null,
       }),
-      signInWithOtp: vi.fn().mockResolvedValue({
+      setSession: vi.fn().mockResolvedValue({
         data: { user: null, session: null },
-        error: null,
-      }),
-      verifyOtp: vi.fn().mockResolvedValue({
-        data: {
-          user: { id: AUDITOR_ME.userId },
-          session: {
-            access_token: 'otp-signed-in-token',
-            user: { id: AUDITOR_ME.userId },
-          },
-        },
         error: null,
       }),
       signOut: vi.fn().mockResolvedValue({ error: null }),
@@ -70,6 +60,15 @@ function createFakeApi(me: MeData): ApiClient {
       new ApiClientError({ status: 503, code: 'upstream_failed', messageKey: 'errors.upstream_failed', detail: null }),
     );
   return {
+    requestOtp: vi.fn().mockResolvedValue({ ok: true, messageKey: 'auth.otp.sent_if_registered' }),
+    verifyOtp: vi.fn().mockResolvedValue({
+      accessToken: 'otp-signed-in-token',
+      refreshToken: 'otp-refresh-token',
+      expiresAt: Math.floor(Date.now() / 1000) + 3600,
+      expiresIn: 3600,
+      tokenType: 'bearer',
+      user: me,
+    }),
     getMe: vi.fn().mockResolvedValue(me),
     getGuestReservations: unavailable(),
     getGuestCatalog: unavailable(),
@@ -120,7 +119,7 @@ describe('AppRouter auth & route guards', () => {
     expect(await screen.findByRole('heading', { name: "We couldn't load your stay" })).toBeInTheDocument();
   });
 
-  it('allows auditors into /audit and renders all four contract agents', async () => {
+  it('allows auditors into /audit and renders all seven contract registry agents', async () => {
     const auditorSession: AuthSessionSnapshot = {
       access_token: 'auditor-token',
       user: { id: AUDITOR_ME.userId },
@@ -129,13 +128,16 @@ describe('AppRouter auth & route guards', () => {
     renderWithRouter('/audit', { session: auditorSession, me: AUDITOR_ME });
 
     expect(await screen.findByRole('heading', { name: 'Auditor console' })).toBeInTheDocument();
+    expect(screen.getByText('Triage')).toBeInTheDocument();
     expect(screen.getByText('Concierge')).toBeInTheDocument();
     expect(screen.getByText('Operations')).toBeInTheDocument();
+    expect(screen.getByText('Stays')).toBeInTheDocument();
     expect(screen.getByText('Compensation')).toBeInTheDocument();
     expect(screen.getByText('Verifier')).toBeInTheDocument();
+    expect(screen.getByText('Sentinel')).toBeInTheDocument();
   });
 
-  it('signs in with 2-step email OTP, calls GET /api/me, and navigates to ROLE_HOME', async () => {
+  it('signs in with 2-step server email OTP, hydrates session, and navigates to ROLE_HOME', async () => {
     const user = userEvent.setup();
     const { authClient, apiClient } = renderWithRouter('/login', {
       session: null,
@@ -150,9 +152,8 @@ describe('AppRouter auth & route guards', () => {
 
     const codeInput = await screen.findByLabelText('6-digit code');
     expect(codeInput).toHaveFocus();
-    expect(authClient.auth.signInWithOtp).toHaveBeenCalledWith({
+    expect(apiClient.requestOtp).toHaveBeenCalledWith({
       email: 'auditor@arbio.test',
-      options: { shouldCreateUser: false },
     });
 
     await user.type(codeInput, '482910');
@@ -162,12 +163,14 @@ describe('AppRouter auth & route guards', () => {
       expect(screen.getByRole('heading', { name: 'Auditor console' })).toBeInTheDocument();
     });
 
-    expect(authClient.auth.verifyOtp).toHaveBeenCalledWith({
+    expect(apiClient.verifyOtp).toHaveBeenCalledWith({
       email: 'auditor@arbio.test',
-      token: '482910',
-      type: 'email',
+      code: '482910',
     });
-    expect(apiClient.getMe).toHaveBeenCalledTimes(1);
+    expect(authClient.auth.setSession).toHaveBeenCalledWith({
+      access_token: 'otp-signed-in-token',
+      refresh_token: 'otp-refresh-token',
+    });
   });
 
   it('renders parameterized case placeholder routes for authorized roles', async () => {

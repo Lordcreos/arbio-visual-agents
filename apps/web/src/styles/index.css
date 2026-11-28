@@ -56,15 +56,21 @@
   --color-human: oklch(0.2 0.022 260);
   --color-on-human: oklch(0.993 0.003 90);
 
-  /* Four agent identities */
+  /* Agent identities (registry-driven; hues clear of change 38 and signal 80) */
+  --color-agent-triage: oklch(0.66 0.14 305);
   --color-agent-concierge: oklch(0.63 0.14 262);
   --color-agent-operations: oklch(0.61 0.13 155);
+  --color-agent-stays: oklch(0.67 0.11 118);
   --color-agent-compensation: oklch(0.64 0.15 345);
   --color-agent-verifier: oklch(0.62 0.11 205);
+  --color-agent-sentinel: oklch(0.68 0.08 232);
+  --color-agent-triage-text: oklch(0.47 0.16 305);
   --color-agent-concierge-text: oklch(0.5 0.16 262);
   --color-agent-operations-text: oklch(0.48 0.12 155);
+  --color-agent-stays-text: oklch(0.45 0.11 118);
   --color-agent-compensation-text: oklch(0.5 0.17 345);
   --color-agent-verifier-text: oklch(0.48 0.1 210);
+  --color-agent-sentinel-text: oklch(0.47 0.09 232);
   --color-on-agent: oklch(0.205 0.026 262);
 
   /* Fonts */

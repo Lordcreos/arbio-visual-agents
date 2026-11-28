@@ -1,7 +1,7 @@
 import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter } from 'react-router';
-import { EventsPageResponse, GuestCaseResponse, ROLE_HOME, SendMessageResponse } from '@arbio/contracts';
+import { GuestCaseResponse, GuestUpdatesResponse, ROLE_HOME, SendMessageResponse } from '@arbio/contracts';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { AuthProvider, type AuthClientLike } from '../../../auth/AuthProvider';
 import { I18nProvider } from '../../../i18n';
@@ -24,14 +24,12 @@ const authClient: AuthClientLike = {
       data: { session: { access_token: 'token', user: { id: ME.userId } } },
       error: null,
     }),
-    signInWithOtp: vi.fn(),
-    verifyOtp: vi.fn(),
     signOut: vi.fn().mockResolvedValue({ error: null }),
     onAuthStateChange: vi.fn().mockReturnValue({ data: { subscription: { unsubscribe: vi.fn() } } }),
   },
 };
 
-const noUpdates = EventsPageResponse.parse({ events: [], nextAfterSeq: 0 });
+const noUpdates = GuestUpdatesResponse.parse({ updates: [], nextAfterSeq: 0 });
 
 function renderCase(api: ApiClient) {
   return render(
@@ -73,6 +71,10 @@ describe('GuestCaseView (WP-P3)', () => {
     expect(within(pass).getByText('Repair visit: requested, not confirmed yet')).toBeInTheDocument();
     expect(within(pass).getByText('Test provider')).toBeInTheDocument();
     expect(within(pass).getByText('No compensation is being assessed for this case.')).toBeInTheDocument();
+    // Case pass reveals cleanly and honest waiting state shows without decorative spinner loops.
+    expect(pass).toHaveAttribute('data-pass-reveal');
+    expect(document.querySelector('[data-honest-waiting]')).toHaveTextContent('Deciding who handles your case');
+    expect(document.querySelector('.animate-spin')).toBeNull();
     // Conversation history from the snapshot (survives reload: it's server state).
     expect(screen.getByRole('log', { name: 'Conversation' })).toHaveTextContent('No hot water since 08:15.');
   });

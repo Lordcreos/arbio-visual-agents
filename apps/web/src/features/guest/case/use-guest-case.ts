@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import type { ActionEvent, PublicCase } from '@arbio/contracts';
+import type { PublicCase, PublicUpdate } from '@arbio/contracts';
 import { REALTIME_CHANNEL_STATUS, useLiveFeed, type LiveFeedStatus, type LiveFeedSubscriber } from '../../../hooks/use-live-feed';
 import { ApiClientError, type ApiClient } from '../../../lib/api-client';
 
@@ -7,15 +7,15 @@ export const GUEST_UPDATES_POLL_MS = 4000;
 
 /**
  * Guest update "channel": polls GET /api/guest/cases/:id/updates?afterSeq= through the API so the
- * guest only ever receives what the server projects for them (AC17). The events are used as
- * triggers only; the visible state always comes from the PublicCase snapshot.
+ * guest only ever receives PublicUpdate projections (AC17). Updates are used as triggers only; the
+ * visible state always comes from the PublicCase snapshot.
  */
 export function createGuestUpdatesSubscriber(
   api: ApiClient,
   caseId: string,
   getCursor: () => number,
   intervalMs = GUEST_UPDATES_POLL_MS,
-): LiveFeedSubscriber<ActionEvent> {
+): LiveFeedSubscriber<PublicUpdate> {
   return ({ onItem, onStatusChange }) => {
     let stopped = false;
     let cursor = getCursor();
@@ -30,7 +30,7 @@ export function createGuestUpdatesSubscriber(
         cursor = Math.max(cursor, getCursor());
         const page = await api.getGuestUpdates(caseId, cursor);
         if (stopped) return;
-        for (const event of page.events) onItem(event);
+        for (const update of page.updates) onItem(update);
         cursor = Math.max(cursor, page.nextAfterSeq);
       } catch (err) {
         if (!stopped) onStatusChange(REALTIME_CHANNEL_STATUS.CHANNEL_ERROR, err instanceof Error ? err : undefined);
@@ -96,12 +96,12 @@ export function useGuestCase(api: ApiClient, caseId: string): UseGuestCaseResult
   }, [api, caseId, attempt, refreshTick]);
 
   const ready = load.status === 'ready';
-  const feed = useLiveFeed<ActionEvent>(0, {
+  const feed = useLiveFeed<PublicUpdate>(0, {
     enabled: ready,
     feedKey: caseId,
     fetchSnapshot: async (afterSeq, signal) => {
       const page = await api.getGuestUpdates(caseId, afterSeq, signal);
-      return { items: page.events, nextAfterSeq: page.nextAfterSeq };
+      return { items: page.updates, nextAfterSeq: page.nextAfterSeq };
     },
     subscribe: createGuestUpdatesSubscriber(api, caseId, () => cursorRef.current),
   });

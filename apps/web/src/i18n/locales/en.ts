@@ -55,14 +55,20 @@ export const en = {
   'login.change_email': 'Change email',
 
   // Agents (keys referenced by @arbio/contracts AGENTS)
+  'agents.triage.name': 'Triage',
+  'agents.triage.role': 'Fast classification, signal linking, and escalation routing',
   'agents.concierge.name': 'Concierge',
   'agents.concierge.role': 'Guest coordinator and primary spokesperson',
   'agents.operations.name': 'Operations',
   'agents.operations.role': 'Maintenance, cleaning, and on-site coordination',
+  'agents.stays.name': 'Stays',
+  'agents.stays.role': 'Check-in windows, extensions, and unit change proposals',
   'agents.compensation.name': 'Compensation',
   'agents.compensation.role': 'Policy-checked credits, coupons, and refund proposals',
   'agents.verifier.name': 'Verifier',
   'agents.verifier.role': 'Evidence, policy, and closure checklist verification',
+  'agents.sentinel.name': 'Sentinel',
+  'agents.sentinel.role': 'Background monitoring for anomalies, timers, and KB conflicts',
 
   // Agent statuses (AGENT_STATUSES)
   'agents.status.idle': 'Idle',
@@ -122,6 +128,9 @@ export const en = {
   'errors.conflict': 'This item was updated elsewhere. Reload and try again.',
   'errors.invalid': 'The request could not be processed. Check the details and try again.',
   'errors.rate_limited': 'Too many requests. Please wait a moment and try again.',
+  'errors.otp_invalid': 'That code is invalid or has expired. Check the 6 digits or request a new code.',
+  'errors.otp_locked': 'Too many wrong codes for this email. Please wait before trying again.',
+  'errors.otp_locked_retry': 'Too many wrong codes for this email. Try again in {{seconds}}s.',
   'errors.config_missing': 'Required server configuration is missing.',
   'errors.upstream_failed': 'A required service is temporarily unavailable. Please try again.',
   'errors.internal': 'Something went wrong on our side. Please try again.',

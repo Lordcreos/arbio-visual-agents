@@ -1,4 +1,4 @@
-import { Message, type ActionEvent, type CaseCard, type EventType } from '@arbio/contracts';
+import type { ActionEvent, CaseCard, EventType, Message } from '@arbio/contracts';
 import { Chip } from '../../../../components/ui/Chip';
 import { StatusTrack, type TrackStep } from '../../../../components/ui/StatusTrack';
 import { useI18n } from '../../../../i18n';
@@ -11,6 +11,9 @@ import { useActorLabel } from '../ActivityFeed';
 const REPAIR_EVENTS: ReadonlySet<EventType> = new Set<EventType>([
   'case.created',
   'case.triaged',
+  'case.retriaged',
+  'case.first_reply_sent',
+  'case.handled',
   'case.status_changed',
   'case.reopened',
   'case.resolved',
@@ -18,6 +21,8 @@ const REPAIR_EVENTS: ReadonlySet<EventType> = new Set<EventType>([
   'service.accepted',
   'service.failed',
   'service.completed',
+  'stay_change.proposed',
+  'stay_change.applied',
   'evidence.recorded',
   'verification.passed',
   'verification.failed',
@@ -62,7 +67,7 @@ export function TwoTracks({ card, events }: { readonly card: CaseCard; readonly 
     future: t('audit.tracks.step_future'),
   };
   const c = card.case;
-  const empty = <p className="text-sm text-text-muted">{t('audit.tracks.no_steps')}</p>;
+  const empty = t('audit.tracks.no_steps');
 
   return (
     <section aria-labelledby="tracks-heading" className="flex flex-col gap-4 rounded-lg border border-border bg-surface-raised p-5">
@@ -175,14 +180,11 @@ export function Timeline({ events }: { readonly events: readonly ActionEvent[] }
   );
 }
 
-/** Full transcript including internal notes. Rows that fail the Message schema are skipped. */
-export function Transcript({ messages }: { readonly messages: readonly Record<string, unknown>[] }) {
+/** Full transcript including internal notes (typed `Message[]` from `AuditCaseResponse`). */
+export function Transcript({ messages }: { readonly messages: readonly Message[] }) {
   const { t, locale } = useI18n();
   const { name } = useAgentLabels();
-  const parsed = messages
-    .map((m) => Message.safeParse(m))
-    .flatMap((r) => (r.success ? [r.data] : []))
-    .sort((a, b) => a.seq - b.seq);
+  const parsed = [...messages].sort((a, b) => a.seq - b.seq);
 
   return (
     <section aria-labelledby="transcript-heading" className="flex flex-col gap-3 rounded-lg border border-border bg-surface-raised p-5">

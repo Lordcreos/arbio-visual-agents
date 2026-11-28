@@ -1,6 +1,6 @@
-import { useRef } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router';
-import { motion } from 'motion/react';
+import { motion, useReducedMotion } from 'motion/react';
 import type { CaseCard } from '@arbio/contracts';
 import { useI18n } from '../../../i18n';
 import { cn } from '../../../lib/cn';
@@ -8,39 +8,33 @@ import { formatTime } from '../../../lib/format';
 import { assignedAgents, isOverdue, slaDueAt } from '../lib/board-model';
 import { agentFillStyle, useAgentLabels, type AgentKey } from '../lib/agents';
 import { formatList, keys } from '../lib/labels';
-import { SPRING_SETTLE, SPRING_TRAVEL } from '../lib/motion';
+import { DURATION_FLAP_S, EASE_OUT, INSTANT, SPRING_SETTLE, SPRING_TRAVEL } from '../lib/motion';
 import type { ChangeInfo } from '../lib/seen-store';
-import { TriageInfo } from './TriageInfo';
+import { HandlingTimer, TriageInfo } from './TriageInfo';
 
 export function caseHref(card: Pick<CaseCard, 'case'>): string {
   return `/audit/case/${encodeURIComponent(card.case.id)}`;
 }
 
-/** Presence tabs dock in the 28px gutter above the card, right-aligned, in agent order (right→left). */
-export function PresenceTabs({ agents }: { readonly agents: readonly AgentKey[] }) {
-  const { code } = useAgentLabels();
-  if (agents.length === 0) return null;
+/**
+ * Split-flap time cell (DESIGN.md › Motion: only for time/due cells, ≤300ms, 2 keyframes,
+ * skipped on initial paint and instant under prefers-reduced-motion).
+ */
+function FlapTime({ value }: { readonly value: string }) {
+  const reduceMotion = useReducedMotion();
+  const initialRef = useRef(value);
+  const changedSinceMount = initialRef.current !== value;
+
   return (
-    <div
-      aria-hidden="true"
-      className="pointer-events-none absolute -top-6 right-2 z-[var(--z-presence)] flex flex-row-reverse gap-1"
+    <motion.span
+      key={value}
+      initial={reduceMotion || !changedSinceMount ? false : { opacity: 0, y: -4 }}
+      animate={{ opacity: 1, y: 0 }}
+      transition={reduceMotion ? INSTANT : { duration: DURATION_FLAP_S, ease: EASE_OUT }}
+      className="inline-block"
     >
-      {agents.map((agentId) => (
-        <motion.span
-          key={agentId}
-          layout
-          initial={{ opacity: 0, y: -4 }}
-          animate={{ opacity: 1, y: 0 }}
-          transition={SPRING_SETTLE}
-          data-presence={agentId}
-          style={agentFillStyle(agentId)}
-          className="relative inline-flex h-5 items-center rounded-sm px-1.5 font-code text-[11px] leading-none font-semibold text-on-agent"
-        >
-          {code(agentId)}
-          <span style={agentFillStyle(agentId)} className="absolute -bottom-1 left-1.5 size-2 rotate-45" />
-        </motion.span>
-      ))}
-    </div>
+      {value}
+    </motion.span>
   );
 }
 
@@ -50,13 +44,29 @@ export interface BoardCardProps {
   readonly roster: readonly AgentKey[];
   readonly change: ChangeInfo;
   readonly now: number;
+  /** True when the card arrived on the board after the initial snapshot (enter animation). */
+  readonly entering?: boolean;
+  /** True when the card moved from another column on a real persisted event (lift during FLIP). */
+  readonly moved?: boolean;
   readonly onSeen: (card: CaseCard) => void;
 }
 
-export function BoardCard({ card, present, roster, change, now, onSeen }: BoardCardProps) {
+export function BoardCard({
+  card,
+  present,
+  roster,
+  change,
+  now,
+  entering = false,
+  moved = false,
+  onSeen,
+}: BoardCardProps) {
   const { t, locale } = useI18n();
   const { name } = useAgentLabels();
+  const reduceMotion = useReducedMotion();
   const linkRef = useRef<HTMLAnchorElement>(null);
+  const [lifted, setLifted] = useState(false);
+
   const c = card.case;
   const titleId = `case-title-${c.id}`;
   const title = t(keys.category(c.category));
@@ -66,9 +76,21 @@ export function BoardCard({ card, present, roster, change, now, onSeen }: BoardC
       : null;
   const dots = assignedAgents(card, roster);
   const due = slaDueAt(card);
+  const dueFormatted = due ? formatTime(due, locale) : null;
   const overdue = isOverdue(card, now);
   const resolved = card.column === 'resolved';
   const awaiting = card.pendingReviewIds.length > 0;
+
+  // The Lift Means Motion Rule (DESIGN.md): lift ONLY while a real event moves the card.
+  useEffect(() => {
+    if (!moved || reduceMotion) {
+      setLifted(false);
+      return;
+    }
+    setLifted(true);
+    const timer = setTimeout(() => setLifted(false), 750);
+    return () => clearTimeout(timer);
+  }, [moved, card.column, reduceMotion]);
 
   const handleSeen = () => {
     onSeen(card);
@@ -78,26 +100,45 @@ export function BoardCard({ card, present, roster, change, now, onSeen }: BoardC
 
   return (
     <motion.li
-      layout="position"
-      layoutId={c.id}
-      transition={SPRING_TRAVEL}
+      layout={reduceMotion ? false : 'position'}
+      layoutId={reduceMotion ? undefined : c.id}
+      initial={reduceMotion || !entering ? false : { opacity: 0, y: 8 }}
+      animate={{ opacity: 1, y: 0 }}
+      transition={{
+        layout: reduceMotion ? INSTANT : SPRING_TRAVEL,
+        opacity: reduceMotion ? INSTANT : SPRING_SETTLE,
+        y: reduceMotion ? INSTANT : SPRING_SETTLE,
+      }}
+      onLayoutAnimationComplete={() => {
+        if (lifted) setLifted(false);
+      }}
       data-target-ref={`case:${c.reference}`}
       data-case-id={c.id}
       data-changed={change.changed || undefined}
-      className="relative list-none"
+      data-lifted={lifted || undefined}
+      className={cn(
+        'relative list-none will-change-transform',
+        lifted && 'z-[var(--z-card-lift)]',
+      )}
     >
-      <PresenceTabs agents={present} />
       <article
         aria-labelledby={titleId}
         className={cn(
-          'flex flex-col gap-1.5 rounded-md border px-2.5 pt-2.5 pb-2 text-board-text',
+          'relative flex flex-col gap-1.5 overflow-hidden rounded-md border bg-board-raised px-2.5 pt-2.5 pb-2 text-board-text',
           'transition-colors duration-[180ms] motion-reduce:transition-none',
-          change.changed ? 'border-changed-on-board bg-changed-tint-board' : 'border-board-border bg-board-raised',
+          change.changed ? 'border-changed-on-board' : 'border-board-border',
+          lifted && 'shadow-lift',
         )}
       >
-        <div className="flex flex-wrap items-baseline justify-between gap-x-2">
+        {change.changed && (
+          <span
+            aria-hidden="true"
+            className="pointer-events-none absolute inset-0 bg-changed-tint-board"
+          />
+        )}
+        <div className="relative flex flex-wrap items-baseline justify-between gap-x-2">
           <span className="font-code text-[11px] font-medium whitespace-nowrap text-board-text-muted">{c.reference}</span>
-          {!resolved && (
+          {!resolved && dueFormatted && (
             <span
               className={cn(
                 'font-code text-[13px] font-semibold tabular-nums',
@@ -105,13 +146,13 @@ export function BoardCard({ card, present, roster, change, now, onSeen }: BoardC
               )}
             >
               <span className="sr-only">{t('audit.board.due', { time: '' })}</span>
-              {formatTime(due, locale)}
+              <FlapTime value={dueFormatted} />
               {overdue && <span className="ml-1 text-[11px] whitespace-nowrap uppercase">{t('audit.board.overdue')}</span>}
             </span>
           )}
         </div>
 
-        <h3 id={titleId} className="font-board text-[17px] leading-[1.1] font-semibold">
+        <h3 id={titleId} className="relative font-board text-[17px] leading-[1.1] font-semibold">
           <Link
             ref={linkRef}
             to={caseHref(card)}
@@ -129,10 +170,10 @@ export function BoardCard({ card, present, roster, change, now, onSeen }: BoardC
 
         {!resolved && (
           <>
-            <p className="truncate text-[13px] text-board-text-muted" title={`${card.unitName} · ${card.guestName}`}>
+            <p className="relative truncate text-[13px] text-board-text-muted" title={`${card.unitName} · ${card.guestName}`}>
               {card.unitName} · {card.guestName}
             </p>
-            <div className="flex flex-wrap gap-1">
+            <div className="relative flex flex-wrap gap-1">
               <TrackChip
                 label={t('audit.board.track_repair_short')}
                 value={t(keys.op(c.operationalStatus))}
@@ -144,9 +185,12 @@ export function BoardCard({ card, present, roster, change, now, onSeen }: BoardC
                 changed={change.commercialChanged}
               />
             </div>
-            <TriageInfo card={card} now={now} surface="board" />
+            <div className="relative flex flex-col gap-1.5">
+              <TriageInfo card={card} now={now} surface="board" />
+              <HandlingTimer card={card} now={now} surface="board" />
+            </div>
             {c.waitingOn && (
-              <p className="text-[12.5px] text-board-text-muted">{t('audit.board.waiting_on', { who: c.waitingOn })}</p>
+              <p className="relative text-[12.5px] text-board-text-muted">{t('audit.board.waiting_on', { who: c.waitingOn })}</p>
             )}
             <div className="relative z-[1] mt-0.5 flex min-h-7 items-center justify-between gap-2">
               <span className="flex gap-1" aria-hidden="true">
@@ -168,9 +212,9 @@ export function BoardCard({ card, present, roster, change, now, onSeen }: BoardC
                 {change.changed && (
                   <motion.button
                     type="button"
-                    initial={{ scale: 0.9, opacity: 0 }}
+                    initial={reduceMotion ? false : { scale: 0.9, opacity: 0 }}
                     animate={{ scale: 1, opacity: 1 }}
-                    transition={SPRING_SETTLE}
+                    transition={reduceMotion ? INSTANT : SPRING_SETTLE}
                     onClick={handleSeen}
                     aria-label={t('audit.board.seen_label', { ref: c.reference })}
                     className={cn(
@@ -195,6 +239,7 @@ function TrackChip({ label, value, changed }: { readonly label: string; readonly
     <span
       className={cn(
         'inline-flex max-w-full items-center gap-1 truncate rounded-xs px-1.5 py-0.5 text-[12px]',
+        'transition-colors duration-[180ms] motion-reduce:transition-none',
         changed ? 'bg-changed-on-board font-bold text-on-signal' : 'bg-board-high text-board-text',
       )}
     >

@@ -1,8 +1,14 @@
 import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent } from 'react';
-import { motion, useReducedMotion } from 'motion/react';
+import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
 import type { PublicMessage } from '@arbio/contracts';
 import { Button } from '../../../components/ui/Button';
-import { DURATION_ENTER_S, EASE_OUT } from '../../../components/ui/motion';
+import {
+  DURATION_ENTER_S,
+  EASE_OUT,
+  SPRING_SETTLE,
+  TRANSITION_EXIT,
+  TRANSITION_INSTANT,
+} from '../../../components/ui/motion';
 import { useI18n } from '../../../i18n';
 import { ApiClientError, type ApiClient } from '../../../lib/api-client';
 import { cn } from '../../../lib/cn';
@@ -29,18 +35,27 @@ export interface ConversationPanelProps {
   readonly conversationId: string;
   readonly messages: readonly PublicMessage[];
   readonly humanInControl: boolean;
+  /** Real persisted waiting state (never a decorative loop); null when not waiting. */
+  readonly waitingStatus?: string | null;
   readonly onSent: () => void;
 }
 
-export function ConversationPanel({ api, conversationId, messages, humanInControl, onSent }: ConversationPanelProps) {
+export function ConversationPanel({
+  api,
+  conversationId,
+  messages,
+  humanInControl,
+  waitingStatus = null,
+  onSent,
+}: ConversationPanelProps) {
   const { t, tDynamic, locale } = useI18n();
   const reduceMotion = useReducedMotion();
   const [draft, setDraft] = useState('');
   const [echoed, setEchoed] = useState<PublicMessage[]>([]);
   const [local, setLocal] = useState<LocalMessage[]>([]);
   const logRef = useRef<HTMLOListElement | null>(null);
-  const initialIdsRef = useRef<ReadonlySet<string> | null>(null);
-  if (initialIdsRef.current === null) initialIdsRef.current = new Set(messages.map((m) => m.id));
+  const skipEnterIdsRef = useRef<Set<string> | null>(null);
+  if (skipEnterIdsRef.current === null) skipEnterIdsRef.current = new Set(messages.map((m) => m.id));
 
   const merged = mergeMessages(messages, echoed);
   const count = merged.length + local.length;
@@ -49,7 +64,7 @@ export function ConversationPanel({ api, conversationId, messages, humanInContro
     const log = logRef.current;
     if (!log || typeof log.scrollTo !== 'function') return;
     log.scrollTo({ top: log.scrollHeight, behavior: reduceMotion ? 'auto' : 'smooth' });
-  }, [count, reduceMotion]);
+  }, [count, waitingStatus, reduceMotion]);
 
   async function deliver(message: LocalMessage): Promise<void> {
     setLocal((items) =>
@@ -64,6 +79,8 @@ export function ConversationPanel({ api, conversationId, messages, humanInContro
         // Same key on retry: the API replays instead of posting twice.
         clientMessageId: message.clientMessageId,
       });
+      // Prevent double-animating when the confirmed server message replaces the local optimistic item.
+      skipEnterIdsRef.current?.add(response.message.id);
       setEchoed((items) => [...items, response.message]);
       setLocal((items) => items.filter((m) => m.clientMessageId !== message.clientMessageId));
       onSent();
@@ -90,10 +107,14 @@ export function ConversationPanel({ api, conversationId, messages, humanInContro
     }
   };
 
-  const enter = (id: string) =>
-    reduceMotion || initialIdsRef.current?.has(id)
+  const enter = (id: string, system = false) =>
+    reduceMotion || skipEnterIdsRef.current?.has(id)
       ? { initial: false as const }
-      : { initial: { opacity: 0, y: 10 }, animate: { opacity: 1, y: 0 }, transition: { duration: DURATION_ENTER_S, ease: EASE_OUT } };
+      : {
+          initial: { opacity: 0, y: system ? 6 : 10 },
+          animate: { opacity: 1, y: 0 },
+          transition: system ? SPRING_SETTLE : { duration: DURATION_ENTER_S, ease: EASE_OUT },
+        };
 
   return (
     <section
@@ -115,12 +136,22 @@ export function ConversationPanel({ api, conversationId, messages, humanInContro
         </div>
       </header>
 
-      {humanInControl && (
-        <div role="status" className="border-b-[3px] border-signal bg-board px-4 py-3 text-board-text">
-          <p className="font-board text-[17px] font-bold tracking-[0.06em] text-signal uppercase">{t('guest.casepage.human_banner')}</p>
-          <p className="text-sm text-board-text-muted">{t('guest.casepage.human_banner_body')}</p>
-        </div>
-      )}
+      <AnimatePresence initial={false}>
+        {humanInControl && (
+          <motion.div
+            key="human-control-banner"
+            role="status"
+            initial={reduceMotion ? false : { opacity: 0, y: -8 }}
+            animate={{ opacity: 1, y: 0 }}
+            exit={reduceMotion ? { opacity: 0, transition: TRANSITION_INSTANT } : { opacity: 0, y: -8, transition: TRANSITION_EXIT }}
+            transition={reduceMotion ? TRANSITION_INSTANT : { duration: DURATION_ENTER_S, ease: EASE_OUT }}
+            className="border-b-[3px] border-signal bg-board px-4 py-3 text-board-text"
+          >
+            <p className="font-board text-[17px] font-bold tracking-[0.06em] text-signal uppercase">{t('guest.casepage.human_banner')}</p>
+            <p className="text-sm text-board-text-muted">{t('guest.casepage.human_banner_body')}</p>
+          </motion.div>
+        )}
+      </AnimatePresence>
 
       <ol
         ref={logRef}
@@ -136,7 +167,7 @@ export function ConversationPanel({ api, conversationId, messages, humanInContro
           const time = formatTime(message.createdAt, locale);
           if (message.author === 'system') {
             return (
-              <motion.li key={message.id} {...enter(message.id)} className="flex justify-center">
+              <motion.li key={message.id} {...enter(message.id, true)} className="flex justify-center">
                 <span className="inline-flex max-w-full flex-wrap items-center gap-2 rounded-pill border border-border px-3 py-1.5 text-sm text-text-muted">
                   <span className="break-words">{message.body}</span>
                   <span className="font-code text-xs tabular-nums">{time}</span>
@@ -170,7 +201,13 @@ export function ConversationPanel({ api, conversationId, messages, humanInContro
           );
         })}
         {local.map((message) => (
-          <li key={message.clientMessageId} className="flex flex-col items-end gap-1">
+          <motion.li
+            key={message.clientMessageId}
+            initial={reduceMotion ? false : { opacity: 0, y: 10 }}
+            animate={{ opacity: 1, y: 0 }}
+            transition={reduceMotion ? TRANSITION_INSTANT : { duration: DURATION_ENTER_S, ease: EASE_OUT }}
+            className="flex flex-col items-end gap-1"
+          >
             <p
               className={cn(
                 'max-w-[90%] rounded-lg rounded-br-xs bg-text px-4 py-3 text-base leading-normal break-words whitespace-pre-wrap text-surface-raised md:max-w-[78%]',
@@ -190,9 +227,27 @@ export function ConversationPanel({ api, conversationId, messages, humanInContro
                 </Button>
               </div>
             )}
-          </li>
+          </motion.li>
         ))}
       </ol>
+
+      <AnimatePresence initial={false}>
+        {waitingStatus && (
+          <motion.div
+            key={waitingStatus}
+            role="status"
+            data-honest-waiting
+            initial={reduceMotion ? false : { opacity: 0, y: 6 }}
+            animate={{ opacity: 1, y: 0 }}
+            exit={reduceMotion ? { opacity: 0, transition: TRANSITION_INSTANT } : { opacity: 0, transition: TRANSITION_EXIT }}
+            transition={reduceMotion ? TRANSITION_INSTANT : { duration: DURATION_ENTER_S, ease: EASE_OUT }}
+            className="flex items-center gap-2 border-t border-border bg-waiting-tint px-4 py-2 text-xs font-medium text-waiting"
+          >
+            <span aria-hidden="true" className="size-2 shrink-0 rounded-full border-[1.5px] border-waiting" />
+            <span>{waitingStatus}</span>
+          </motion.div>
+        )}
+      </AnimatePresence>
 
       <form onSubmit={submit} className="flex items-end gap-2 border-t border-border p-3">
         <label htmlFor="guest-composer" className="sr-only">

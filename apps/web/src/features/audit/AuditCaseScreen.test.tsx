@@ -56,7 +56,8 @@ describe('AuditCaseScreen (WP-P5)', () => {
     expect(within(pass).getByText('demo_policy v1')).toBeInTheDocument();
     expect(within(pass).getByText('Checks passed')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Approve €25.00' })).toBeEnabled();
-    expect(screen.getByText(/Decided in 4\.2s of 60s/)).toBeInTheDocument();
+    expect(screen.getByText(/Decided in 4\.2s of 20s/)).toBeInTheDocument();
+    expect(screen.getByText(/Sent in 25s of 60s/)).toBeInTheDocument();
   });
 
   it('approving twice sends one decision with the expected version and says nothing was paid', async () => {
