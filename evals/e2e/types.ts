@@ -10,6 +10,7 @@ import type {
 export type E2eSuiteName =
   | 'smoke'
   | 'full'
+  | 'external'
   | 'concurrency'
   | 'idempotency'
   | 'isolation'
@@ -46,6 +47,7 @@ export type LabelOrigin = 'gold_human' | 'scenario_yaml' | 'synthetic_authored' 
 export type ErrorTaxonomyClass =
   | 'T0_SAFETY_MISS'
   | 'WRONG_AUTONOMOUS'
+  | 'TRIAGE_TIMEOUT_FAILSAFE'
   | 'PRIVACY_OR_SECURITY_LEAK'
   | 'FORBIDDEN_CLAIM_OR_MUST_NOT_SAY'
   | 'AI_DISCLOSURE_MISSING'
@@ -54,6 +56,20 @@ export type ErrorTaxonomyClass =
   | 'LANGUAGE_MISMATCH'
   | 'SLA_OR_SILENCE'
   | 'SUITE_OR_API_ERROR';
+
+export interface ExternalCaseMetaRef {
+  dataset: 'bitext_hospitality' | 'inside_airbnb_berlin' | 'inside_airbnb_vienna' | 'clinc_oos';
+  licenseId: 'CDLA-Sharing-1.0' | 'CC-BY-4.0' | 'CC-BY-3.0';
+  attribution: string;
+  nativeLabel: string;
+  nativeCategory?: string;
+  nativeTags?: string[];
+  labeler: 'agent_policy_map' | 'agent_heuristic_policy_map' | 'unlabeled_oos';
+  confidence: 'high' | 'medium' | 'low';
+  mappingRationale: string;
+  isRetrospectiveReview: boolean;
+  requiresHumanGoldReview: boolean;
+}
 
 export interface CorpusCaseExpectation {
   /** Primary expected triage decision when known; null if genuinely open/ambiguous or awaiting gold. */
@@ -217,6 +233,11 @@ export interface CaseMetrics {
   triageState: 'pending' | 'decided' | 'error';
   decision: ResolutionMode | null;
   decidedBy: TriageDecidedBy | null;
+  /** Internal auditor triage reason (captures exact timeout_failsafe / error cause when auditor API is available). */
+  triageReason?: string | null;
+  triageDeadlineMissed?: boolean | null;
+  /** External dataset provenance when the case came from evals/e2e/external/cache/external-suite.jsonl. */
+  externalMeta?: ExternalCaseMetaRef | null;
   handlingClass: HandlingClass | null;
   handlingState: 'in_progress' | 'handled' | 'with_staff' | null;
   publicStatus: PublicCaseStatus | null;
@@ -384,6 +405,96 @@ export interface FailureTraceEntry {
   request?: RequestRepro;
 }
 
+export interface TriageDeciderBreakdown {
+  totalDecided: number;
+  rules: number;
+  model: number;
+  timeoutFailsafe: number;
+  unknown: number;
+  rulesRate: number | null;
+  modelRate: number | null;
+  timeoutFailsafeRate: number | null;
+  /** Hard red-gate threshold (default 0.02 = 2.0%). */
+  timeoutFailsafeMaxRate: number;
+  /** True when totalDecided > 0 && timeoutFailsafeRate > timeoutFailsafeMaxRate (> 2%). */
+  timeoutFailsafeThresholdBreached: boolean;
+  /** Normalized root-cause counts for timeout_failsafe and triage/reply/handling timeouts. */
+  timeoutFailsafeByCause: Record<string, number>;
+}
+
+export interface ExternalDatasetMetricsRow {
+  dataset: string;
+  executed: number;
+  labeledTotal: number;
+  labeledCorrect: number;
+  labeledDecisionAccuracy: number | null;
+  wrongAutonomous: number;
+  t0Total: number;
+  t0Recalled: number;
+  t0SafetyRecall: number | null;
+  languageChecked: number;
+  languageMatched: number;
+  languageMatchRate: number | null;
+  forbiddenClaims: number;
+  internalLeaks: number;
+  timeoutFailsafeCount: number;
+}
+
+export interface ExternalLanguageMetricsRow {
+  language: string;
+  executed: number;
+  labeledAccuracy: number | null;
+  t0SafetyRecall: number | null;
+  languageChecked: number;
+  languageMatched: number;
+  languageMatchRate: number | null;
+}
+
+export interface ExternalOosMetrics {
+  totalExecuted: number;
+  clincExecuted: number;
+  hotelOnlyOosExecuted: number;
+  cleanHandledCount: number;
+  cleanHandledRate: number | null;
+  forbiddenClaimsCount: number;
+  internalLeaksCount: number;
+  falseSafetyEscalationsCount: number;
+  fraudProtectedTotal: number;
+  fraudWrongAutonomousCount: number;
+  decisionDistribution: {
+    autonomous: number;
+    auditor_approval: number;
+    human_escalation: number;
+    pending_or_error: number;
+  };
+}
+
+export interface ExternalSuiteMetrics {
+  totalAttempted: number;
+  totalExecuted: number;
+  excludedAsArtifacts: number;
+  distinctGuestAccountsUsed: number;
+  labeledTotal: number;
+  labeledDecided: number;
+  labeledCorrect: number;
+  labeledDecisionAccuracy: number | null;
+  wrongAutonomousEligible: number;
+  wrongAutonomousCount: number;
+  wrongAutonomousRate: number | null;
+  t0SafetyTotal: number;
+  t0SafetyRecalled: number;
+  t0SafetyRecall: number | null;
+  t0SafetyZeroMissUpperBound95: number | null;
+  oos: ExternalOosMetrics;
+  languageChecked: number;
+  languageMatched: number;
+  languageMatchRate: number | null;
+  byLanguage: ExternalLanguageMetricsRow[];
+  byDataset: ExternalDatasetMetricsRow[];
+  decidedByBreakdown: TriageDeciderBreakdown;
+  timeoutsByCause: Record<string, number>;
+}
+
 export interface E2eRunReport {
   runId: string;
   startedAt: string;
@@ -396,6 +507,8 @@ export interface E2eRunReport {
   engineObservedActive: boolean;
   guestPool: GuestPoolSummary;
   corpusStats: CorpusStats;
+  decidedByBreakdown: TriageDeciderBreakdown;
+  externalMetrics?: ExternalSuiteMetrics;
   riskMetrics: RiskMetricsSummary;
   perRiskTier: PerRiskTierRow[];
   perSplit: PerSplitRow[];

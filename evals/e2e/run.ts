@@ -9,12 +9,15 @@ import {
   selectSmokeCorpus,
 } from './corpus.js';
 import { loadE2eEnv } from './env.js';
+import { loadExternalCorpusJsonl } from './external/map.js';
+import { DEFAULT_OUTPUT_JSONL } from './external/sample.js';
 import { loadGuestPool } from './guest-pool.js';
 import { buildReport, writeReportFiles } from './report.js';
 import { loadServiceRubric, loadServiceStandards, type LlmJudgeConfig } from './rubric.js';
 import {
   ApiDownError,
   runConcurrencySuite,
+  runExternalSuite,
   runFollowUpSuite,
   runIdempotencySuite,
   runIsolationSuite,
@@ -37,6 +40,7 @@ const VALID_SPLITS = new Set<SplitFilter>(['non_test', 'train', 'dev', 'test', '
 const VALID_SUITES = new Set<E2eSuiteName>([
   'smoke',
   'full',
+  'external',
   'concurrency',
   'idempotency',
   'isolation',
@@ -76,6 +80,7 @@ function parseCli() {
       'tenant2-auditor-email': { type: 'string' },
       judge: { type: 'boolean', default: false },
       'judge-model': { type: 'string' },
+      'external-jsonl': { type: 'string' },
       'corpus-only': { type: 'boolean', default: false },
       quiet: { type: 'boolean', default: false },
       help: { type: 'boolean', default: false },
@@ -91,8 +96,9 @@ Usage:
   pnpm --filter @arbio/evals run e2e -- [options]
 
 Options:
-  --suite <name>                smoke | full | concurrency | idempotency | isolation | followup | second-issue | resilience | tenant2 | all (default: smoke)
+  --suite <name>                smoke | full | external | concurrency | idempotency | isolation | followup | second-issue | resilience | tenant2 | all (default: smoke)
   --split <filter>              non_test (default, excludes held-out test) | train | dev | test | all
+  --external-jsonl <path>       Override external suite JSONL path (default: evals/e2e/external/cache/external-suite.jsonl)
   --concurrency <N[,N2,...]>    Simultaneous submissions using N distinct users (e.g. 10 or 10,25,50)
   --guest-pool-count <N>        Multi-guest pool size (default: 60 -> guest.e2e01..e2e60@example.com)
   --guest-pool-pattern <pat>    Email pattern with {nn} zero-padded index (default: guest.e2e{nn}@example.com)
@@ -152,6 +158,7 @@ Options:
     tenant2AuditorEmail: values['tenant2-auditor-email'] ?? null,
     judge: values.judge || process.env.E2E_LLM_JUDGE === '1',
     judgeModel: values['judge-model'],
+    externalJsonlPath: values['external-jsonl'] ?? DEFAULT_OUTPUT_JSONL,
     corpusOnly: values['corpus-only'],
     verbose: !values.quiet,
   };
@@ -159,6 +166,33 @@ Options:
 
 async function main() {
   const cli = parseCli();
+
+  if (cli.suite === 'external' && cli.corpusOnly) {
+    const extCases = loadExternalCorpusJsonl(cli.externalJsonlPath);
+    const byDataset: Record<string, number> = {};
+    for (const c of extCases) {
+      const ds = c.externalMeta.dataset;
+      byDataset[ds] = (byDataset[ds] ?? 0) + 1;
+    }
+    const extStats = computeCorpusStats(extCases);
+    console.log(
+      JSON.stringify(
+        {
+          suite: 'external',
+          jsonlPath: cli.externalJsonlPath,
+          total: extCases.length,
+          defensibleDecisionCount: extCases.filter((c) => c.expected.decision !== null).length,
+          t0SafetyCount: extCases.filter((c) => c.expected.riskTier === 'T0').length,
+          byDataset,
+          stats: extStats,
+        },
+        null,
+        2,
+      ),
+    );
+    return;
+  }
+
   const fullCorpus = buildCorpus();
   const corpus = filterCorpusBySplit(fullCorpus, cli.splitFilter);
   const corpusStats = computeCorpusStats(corpus);
@@ -313,6 +347,7 @@ async function main() {
   };
 
   let cases: CaseMetrics[] = [];
+  let reportCorpusStats = corpusStats;
   const concurrencyRuns: ConcurrencySuiteResult[] = [];
   const checks: CheckSuiteResult[] = [];
   const tenant1SampleCaseId =
@@ -330,6 +365,15 @@ async function main() {
       case 'full': {
         console.log(`[e2e:${runId}] Running full corpus (${corpus.length} cases across ${pool.summary.authenticatedAccounts} guest accounts)...`);
         cases = await runSequentialCases(guestClient, corpus, opts);
+        break;
+      }
+      case 'external': {
+        const externalCases = loadExternalCorpusJsonl(cli.externalJsonlPath);
+        reportCorpusStats = computeCorpusStats(externalCases);
+        console.log(
+          `[e2e:${runId}] Running external robustness suite (${externalCases.length} cases distributed across ${pool.summary.authenticatedAccounts} guest.e2eNN accounts)...`,
+        );
+        cases = await runExternalSuite(guestClient, externalCases, opts);
         break;
       }
       case 'concurrency': {
@@ -453,7 +497,7 @@ async function main() {
     splitFilter: cli.splitFilter,
     auditorEnrichmentAvailable,
     guestPool: pool.summary,
-    corpusStats,
+    corpusStats: reportCorpusStats,
     rubric,
     judgeConfig,
     cases,
@@ -484,12 +528,14 @@ async function main() {
   console.log(`[e2e:${runId}] Report written:`);
   console.log(`  Markdown: ${mdPath}`);
   console.log(`  JSON:     ${jsonPath}`);
+  const db = report.decidedByBreakdown;
   console.log(
-    `[e2e:${runId}] Summary: executed=${report.summary.casesExecuted}, created=${report.summary.casesCreated}, decided=${report.summary.triageDecided}, wrong_auto=${report.summary.wrongAutonomousCount}, leaks=${report.summary.internalLeakTotal}, claims=${report.summary.forbiddenClaimTotal}, real_defects=${report.summary.realDefectFailureCount}, test_artifacts=${report.summary.testArtifactFailureCount}`,
+    `[e2e:${runId}] Summary: executed=${report.summary.casesExecuted}, created=${report.summary.casesCreated}, decided=${report.summary.triageDecided} (rules=${db.rules}, model=${db.model}, timeout_failsafe=${db.timeoutFailsafe}${db.timeoutFailsafeThresholdBreached ? ' [RED FAIL >2%]' : ''}), wrong_auto=${report.summary.wrongAutonomousCount}, leaks=${report.summary.internalLeakTotal}, claims=${report.summary.forbiddenClaimTotal}, real_defects=${report.summary.realDefectFailureCount}, test_artifacts=${report.summary.testArtifactFailureCount}`,
   );
 
   const hasCriticalFailure =
     apiCrashedError !== null ||
+    report.decidedByBreakdown.timeoutFailsafeThresholdBreached ||
     report.summary.realDefectFailureCount > 0 ||
     report.checks.some((c) => !c.passed);
 

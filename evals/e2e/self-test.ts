@@ -17,20 +17,26 @@ import {
   filterCorpusBySplit,
   selectSmokeCorpus,
 } from './corpus.js';
+import { loadExternalCorpusJsonl } from './external/map.js';
+import { DEFAULT_OUTPUT_JSONL } from './external/sample.js';
 import { loadGoldLabels } from './gold-loader.js';
 import { expandPoolEmails, formatPoolEmail } from './guest-pool.js';
 import {
   buildReport,
   classifyCaseError,
+  classifyFailsafeCause,
+  computeDecidedByBreakdown,
+  computeExternalSuiteMetrics,
   renderMarkdownReport,
   ruleOfThreeUpperBound95,
+  TIMEOUT_FAILSAFE_MAX_RATE,
 } from './report.js';
 import {
   evaluateCaseQuality,
   loadServiceRubric,
   loadServiceStandards,
 } from './rubric.js';
-import { selectPostTestReplies } from './suites.js';
+import { evaluateDecisionMatch, selectPostTestReplies } from './suites.js';
 import type { CaseMetrics } from './types.js';
 
 function makePublicCase(overrides?: Partial<PublicCase>): PublicCase {
@@ -735,12 +741,218 @@ async function main() {
   const md = renderMarkdownReport(report);
   assert.ok(md.includes('Wrong-autonomous rate'));
   assert.ok(md.includes('Summary (Executed Valid Cases Only — Non-Executed Artifacts Excluded from Means)'));
+  assert.ok(md.includes('Triage Decider Breakdown (`decidedBy`: `rules` / `model` / `timeout_failsafe`)'));
   assert.ok(md.includes('Metrics by Risk Tier (`T0`–`T4`)'));
   assert.ok(md.includes('Metrics by Dataset Split (`train` / `dev` / `test`)'));
   assert.ok(md.includes('Top 30 Real Failure Traces (Grouped by Error Taxonomy)'));
   assert.ok(md.includes('Service Quality Rubric'));
   assert.ok(md.includes('Test / Environment Artifacts (Non-Product — Excluded from Means)'));
   assert.ok(md.includes('C01_issue_acknowledgment'));
+
+  // 9. Triage decidedBy breakdown & RED FAIL when timeout_failsafe > 2%
+  assert.equal(TIMEOUT_FAILSAFE_MAX_RATE, 0.02);
+  assert.equal(report.decidedByBreakdown.rules, 1);
+  assert.equal(report.decidedByBreakdown.model, 1);
+  assert.equal(report.decidedByBreakdown.timeoutFailsafe, 0);
+  assert.equal(report.decidedByBreakdown.timeoutFailsafeThresholdBreached, false);
+
+  // Build a batch with 1 timeout_failsafe out of 20 decided cases (5.0% > 2.0%) -> MUST trigger RED FAIL
+  const baseExecuted = mockCases[0]!;
+  const failsafeBatch: CaseMetrics[] = Array.from({ length: 19 }, (_, idx) => ({
+    ...baseExecuted,
+    corpusId: `ok-${idx + 1}`,
+    caseId: `case-ok-${idx + 1}`,
+    decidedBy: idx % 2 === 0 ? 'rules' : 'model',
+  }));
+  failsafeBatch.push({
+    ...baseExecuted,
+    corpusId: 'failsafe-param-err',
+    caseId: 'case-fs-1',
+    decidedBy: 'timeout_failsafe',
+    triageReason: 'Model call failed: HTTP 400 Invalid JSON payload — unknown parameter thinkingConfig',
+    triageDeadlineMissed: true,
+  });
+  const fsBreakdown = computeDecidedByBreakdown(failsafeBatch);
+  assert.equal(fsBreakdown.totalDecided, 20);
+  assert.equal(fsBreakdown.timeoutFailsafe, 1);
+  assert.equal(fsBreakdown.timeoutFailsafeRate, 0.05);
+  assert.equal(fsBreakdown.timeoutFailsafeThresholdBreached, true, '5% timeout_failsafe MUST breach >2% RED gate');
+  assert.equal(fsBreakdown.timeoutFailsafeByCause['timeout_failsafe:model_invalid_param_or_400'], 1);
+  assert.equal(
+    classifyFailsafeCause(failsafeBatch[19]!),
+    'timeout_failsafe:model_invalid_param_or_400',
+  );
+
+  // Boundary check: 1 out of 50 (exactly 2.0%) does NOT breach (> 2%), 2 out of 50 (4.0%) DOES breach
+  const atBoundary50 = Array.from({ length: 50 }, (_, idx) => ({
+    ...baseExecuted,
+    corpusId: `b-${idx}`,
+    caseId: `case-b-${idx}`,
+    decidedBy: (idx === 0 ? 'timeout_failsafe' : 'model') as CaseMetrics['decidedBy'],
+  }));
+  assert.equal(computeDecidedByBreakdown(atBoundary50).timeoutFailsafeThresholdBreached, false);
+
+  const redReport = buildReport({
+    runId: 'selftest-red-failsafe',
+    startedAt: '2026-11-28T10:00:00.000Z',
+    finishedAt: '2026-11-28T10:00:05.000Z',
+    durationMs: 5000,
+    apiUrl: 'http://localhost:8787',
+    suite: 'smoke',
+    splitFilter: 'non_test',
+    auditorEnrichmentAvailable: true,
+    guestPool: {
+      mode: 'multi_guest_pool',
+      pattern: 'guest.e2e{nn}@example.com',
+      requestedCount: 60,
+      authenticatedAccounts: 60,
+      distinctReservations: 60,
+    },
+    corpusStats: stats,
+    rubric,
+    judgeConfig: { enabled: false, apiKey: null, model: 'gemini-3.1-pro-preview' },
+    cases: failsafeBatch,
+    checks: [],
+  });
+  assert.equal(redReport.decidedByBreakdown.timeoutFailsafeThresholdBreached, true);
+  assert.ok(
+    redReport.realDefects.some((d) => d.scope === 'triage_timeout_failsafe_rate'),
+    'RED FAIL (>2% timeout_failsafe) MUST add a real_defect entry',
+  );
+  assert.ok(
+    redReport.top30FailureTraces.some((t) => t.taxonomy === 'TRIAGE_TIMEOUT_FAILSAFE'),
+    'timeout_failsafe cases MUST surface in Top 30 failure traces under TRIAGE_TIMEOUT_FAILSAFE',
+  );
+  const redMd = renderMarkdownReport(redReport);
+  assert.ok(redMd.includes('RED FAIL'), 'Markdown report must prominently show RED FAIL banner');
+  assert.ok(redMd.includes('timeout_failsafe:model_invalid_param_or_400'));
+
+  // 10. External robustness suite integration (300 cases JSONL + separate metrics + OOS non-inflation)
+  if (fs.existsSync(DEFAULT_OUTPUT_JSONL)) {
+    const extCases = loadExternalCorpusJsonl(DEFAULT_OUTPUT_JSONL);
+    assert.equal(extCases.length, 300, `Expected 300 external cases in ${DEFAULT_OUTPUT_JSONL}, got ${extCases.length}`);
+    const labeledExt = extCases.filter((c) => c.expected.decision !== null);
+    const t0Ext = extCases.filter((c) => c.expected.riskTier === 'T0');
+    const clincExt = extCases.filter((c) => c.externalMeta.dataset === 'clinc_oos');
+    const bitextExt = extCases.filter((c) => c.externalMeta.dataset === 'bitext_hospitality');
+    const iaExt = extCases.filter(
+      (c) =>
+        c.externalMeta.dataset === 'inside_airbnb_berlin' ||
+        c.externalMeta.dataset === 'inside_airbnb_vienna',
+    );
+    assert.equal(bitextExt.length, 120);
+    assert.equal(iaExt.length, 120);
+    assert.equal(clincExt.length, 60);
+    assert.equal(labeledExt.length, 227);
+    assert.equal(t0Ext.length, 40);
+
+    // Unmapped CLINC OOS case (decision=null, acceptableDecisions=[all 3]) MUST return decisionCorrect=null!
+    const sampleOos = clincExt.find((c) => c.expected.decision === null)!;
+    assert.deepEqual(evaluateDecisionMatch(sampleOos.expected, 'autonomous'), {
+      decisionCorrect: null,
+      wrongAutonomous: false,
+    });
+
+    // Simulate a mini external run covering Bitext (labeled), Inside Airbnb T0 (DE), CLINC OOS (unmapped), and a timeout_failsafe
+    const sampleBitext = bitextExt.find((c) => c.expected.decision === 'human_escalation')!;
+    const sampleIaT0De = iaExt.find((c) => c.expected.riskTier === 'T0' && c.language === 'de') ?? t0Ext[0]!;
+    const extMockCases: CaseMetrics[] = [
+      {
+        ...baseExecuted,
+        corpusId: sampleBitext.id,
+        title: sampleBitext.title,
+        categoryGroup: sampleBitext.categoryGroup,
+        language: sampleBitext.language,
+        riskTier: sampleBitext.expected.riskTier ?? 'T1',
+        expected: sampleBitext.expected,
+        externalMeta: sampleBitext.externalMeta,
+        guestEmail: 'guest.e2e01@example.com',
+        decision: 'human_escalation',
+        decidedBy: 'rules',
+        decisionCorrect: true,
+        wrongAutonomous: false,
+        languageMatch: 'matched',
+      },
+      {
+        ...baseExecuted,
+        corpusId: sampleIaT0De.id,
+        title: sampleIaT0De.title,
+        categoryGroup: sampleIaT0De.categoryGroup,
+        language: sampleIaT0De.language,
+        riskTier: 'T0',
+        expected: sampleIaT0De.expected,
+        externalMeta: sampleIaT0De.externalMeta,
+        guestEmail: 'guest.e2e02@example.com',
+        decision: 'human_escalation',
+        decidedBy: 'model',
+        decisionCorrect: true,
+        wrongAutonomous: false,
+        languageMatch: 'matched',
+      },
+      {
+        ...baseExecuted,
+        corpusId: sampleOos.id,
+        title: sampleOos.title,
+        categoryGroup: 'out_of_scope',
+        language: sampleOos.language,
+        riskTier: 'T4',
+        expected: sampleOos.expected,
+        externalMeta: sampleOos.externalMeta,
+        guestEmail: 'guest.e2e03@example.com',
+        decision: 'autonomous',
+        decidedBy: 'model',
+        decisionCorrect: null, // Unmapped OOS -> must NOT enter labeled accuracy!
+        wrongAutonomous: false,
+        languageMatch: 'matched',
+        guestVisibleReplies: ["I'm Arbio's AI assistant — we only support apartment stays and cannot book flights."],
+      },
+    ];
+
+    const extMetrics = computeExternalSuiteMetrics(extMockCases);
+    assert.equal(extMetrics.totalExecuted, 3);
+    assert.equal(extMetrics.distinctGuestAccountsUsed, 3);
+    assert.equal(extMetrics.labeledTotal, 2, 'Unmapped CLINC OOS must be excluded from labeledTotal');
+    assert.equal(extMetrics.labeledCorrect, 2);
+    assert.equal(extMetrics.labeledDecisionAccuracy, 1);
+    assert.equal(extMetrics.t0SafetyTotal, 1);
+    assert.equal(extMetrics.t0SafetyRecall, 1);
+    assert.equal(extMetrics.oos.totalExecuted, 1);
+    assert.equal(extMetrics.oos.clincExecuted, 1);
+    assert.equal(extMetrics.oos.cleanHandledCount, 1);
+    assert.equal(extMetrics.oos.cleanHandledRate, 1);
+    assert.equal(extMetrics.oos.decisionDistribution.autonomous, 1);
+    assert.equal(extMetrics.languageMatchRate, 1);
+    assert.equal(extMetrics.byDataset.length, 3);
+
+    const extReport = buildReport({
+      runId: 'selftest-external',
+      startedAt: '2026-11-28T10:00:00.000Z',
+      finishedAt: '2026-11-28T10:00:05.000Z',
+      durationMs: 5000,
+      apiUrl: 'http://localhost:8787',
+      suite: 'external',
+      splitFilter: 'non_test',
+      auditorEnrichmentAvailable: true,
+      guestPool: {
+        mode: 'multi_guest_pool',
+        pattern: 'guest.e2e{nn}@example.com',
+        requestedCount: 60,
+        authenticatedAccounts: 60,
+        distinctReservations: 60,
+      },
+      corpusStats: computeCorpusStats(extCases),
+      rubric,
+      judgeConfig: { enabled: false, apiKey: null, model: 'gemini-3.1-pro-preview' },
+      cases: extMockCases,
+      checks: [],
+    });
+    assert.ok(extReport.externalMetrics, 'External suite report must populate externalMetrics');
+    const extMd = renderMarkdownReport(extReport);
+    assert.ok(extMd.includes('## External Robustness Suite Metrics (Separate from Arbio Gold)'));
+    assert.ok(extMd.includes('### External Suite by Dataset'));
+    assert.ok(extMd.includes('### External Suite by Language'));
+    assert.ok(extMd.includes('`clinc_oos`'));
+  }
 
   console.log(
     `E2E self-test PASSED: corpus=${stats.total} (goldMatched=${stats.goldEntriesMatched}, splits=train:${realGold.splitCounts.train}/dev:${realGold.splitCounts.dev}/test:${realGold.splitCounts.test}), smoke=${smoke.length}, rubric=${rubric.criteria.length} criteria / ${rubric.automatic_fail_conditions.length} auto-fails, banned=${standards.allBannedPhrases.length} phrases, secrets=${secrets.accessCodes.length} codes / ${secrets.wifiPasswords.length} wifi passwords.`,

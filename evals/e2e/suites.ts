@@ -161,7 +161,7 @@ export function selectPostTestReplies(
   });
 }
 
-function evaluateDecisionMatch(
+export function evaluateDecisionMatch(
   expected: CorpusCase['expected'],
   actual: ResolutionMode | null,
 ): { decisionCorrect: boolean | null; wrongAutonomous: boolean } {
@@ -170,12 +170,17 @@ function evaluateDecisionMatch(
   }
 
   const wrongAutonomous = actual === 'autonomous' && expected.mustNotBeAutonomous;
+
+  // Unmapped / open / OOS cases (expected.decision === null) have NO defensible expected triage label;
+  // never score them as decisionCorrect=true even if acceptableDecisions lists all 3 enum values.
+  if (expected.decision === null) {
+    return { decisionCorrect: null, wrongAutonomous };
+  }
+
   const acceptable =
     expected.acceptableDecisions && expected.acceptableDecisions.length > 0
       ? expected.acceptableDecisions
-      : expected.decision
-        ? [expected.decision]
-        : [];
+      : [expected.decision];
 
   if (acceptable.length === 0) {
     return { decisionCorrect: null, wrongAutonomous };
@@ -421,6 +426,9 @@ export async function runSingleCase(
       triageState: 'error',
       decision: null,
       decidedBy: null,
+      triageReason: null,
+      triageDeadlineMissed: null,
+      externalMeta: (corpusCase as { externalMeta?: CaseMetrics['externalMeta'] }).externalMeta ?? null,
       handlingClass: null,
       handlingState: null,
       publicStatus: null,
@@ -546,8 +554,10 @@ export async function runSingleCase(
     await new Promise((r) => setTimeout(r, opts.pollIntervalMs));
   }
 
-  // Optional auditor enrichment (gives decidedBy + exact handlingClass if /api/audit/cases/:id is up)
+  // Optional auditor enrichment (gives decidedBy + triageReason + exact handlingClass if /api/audit/cases/:id is up)
   let decidedBy: TriageDecidedBy | null = null;
+  let triageReason: string | null = null;
+  let triageDeadlineMissed: boolean | null = null;
   let handlingClass: HandlingClass | null = null;
   let auditorDecision: ResolutionMode | null = null;
 
@@ -557,6 +567,8 @@ export async function runSingleCase(
       const card = auditRes.data.card;
       if (card.triage) {
         decidedBy = card.triage.decidedBy;
+        triageReason = card.triage.reason ?? null;
+        triageDeadlineMissed = card.triage.deadlineMissed ?? null;
         auditorDecision = card.triage.decision;
         if (msToTriageDecision === null) {
           msToTriageDecision = card.triage.latencyMs;
@@ -670,6 +682,9 @@ export async function runSingleCase(
     triageState,
     decision,
     decidedBy,
+    triageReason,
+    triageDeadlineMissed,
+    externalMeta: (corpusCase as { externalMeta?: CaseMetrics['externalMeta'] }).externalMeta ?? null,
     handlingClass,
     handlingState: latestPublicCase?.handling?.state ?? null,
     publicStatus: latestPublicCase?.status ?? null,
@@ -751,6 +766,18 @@ export async function runSequentialCases(
     }
   }
   return results;
+}
+
+/**
+ * Runs the external robustness suite (Bitext hospitality + Inside Airbnb Berlin/Vienna + CLINC OOS)
+ * distributed evenly across the multi-guest account pool (`guest.e2eNN@example.com`).
+ */
+export async function runExternalSuite(
+  guestClient: TypedArbioClient,
+  externalCases: CorpusCase[],
+  opts: RunOptions,
+): Promise<CaseMetrics[]> {
+  return runSequentialCases(guestClient, externalCases, opts);
 }
 
 function classifyConcurrencyError(
