@@ -6,7 +6,7 @@
  * The importer (scripts/import-arbio) validates raw files and emits `ArbioFixtures` (see below).
  */
 import { z } from 'zod';
-import { IsoDate, IsoDateTime, LanguageCode, LocalTime, Money, Uuid } from './common.js';
+import { CaseReferencePrefix, CountryCode, IanaTimezone, IsoDate, IsoDateTime, LanguageCode, LocalTime, Money, Uuid } from './common.js';
 
 // ---------- Hierarchy: city → property → building → unit ----------
 
@@ -22,7 +22,9 @@ export const PropertyNode = z.object({
   parentPmsId: z.string().nullable(),
   name: z.string().min(1),
   city: z.string().nullable(),
-  country: z.string().length(2).nullable(),
+  country: CountryCode.nullable(),
+  /** v2.1: IANA timezone (e.g. "Europe/Berlin", "Europe/Madrid"), inherited down the hierarchy. */
+  timezone: IanaTimezone.nullable().optional(),
   fullAddress: z.string().nullable(),
   /** Free-text ops notes (may be stale; agents must treat as unverified). */
   operationalNotes: z.string().nullable(),
@@ -70,6 +72,11 @@ export const Unit = z.object({
     .nullable(),
   operationalNotes: z.string().nullable(),
   checkInSteps: z.array(CheckInStep),
+  // --- v2.1 (additive): resolved geo / clock fields ---
+  /** IANA timezone (inherited from building/property/city when omitted). */
+  timezone: IanaTimezone.nullable().optional(),
+  /** ISO-3166-1 alpha-2 country code (inherited from property/city when omitted). */
+  country: CountryCode.nullable().optional(),
 });
 export type Unit = z.infer<typeof Unit>;
 
@@ -196,9 +203,14 @@ export type ImportedReservation = z.infer<typeof ImportedReservation>;
 export const ArbioFixtures = z.object({
   source: z.object({
     repo: z.string(),
-    commit: z.string().min(7),
+    commit: z.string().min(1),
     snapshotAt: IsoDateTime,
     organisationId: z.string(),
+    // --- v2.1 (additive): multi-tenant / generic fixture metadata ---
+    defaultTimezone: IanaTimezone.optional(),
+    defaultCountry: CountryCode.optional(),
+    caseReferencePrefix: CaseReferencePrefix.optional(),
+    sourceMode: z.enum(['arbio_pack', 'generic']).optional(),
   }),
   properties: z.array(PropertyNode),
   units: z.array(Unit),
@@ -207,3 +219,34 @@ export const ArbioFixtures = z.object({
   jobs: z.array(ServiceJob),
 });
 export type ArbioFixtures = z.infer<typeof ArbioFixtures>;
+
+/** v2.1: generic alias for multi-organisation ingestion (identical schema to ArbioFixtures). */
+export const TenantFixtures = ArbioFixtures;
+export type TenantFixtures = ArbioFixtures;
+
+/**
+ * Pure helper: resolves the first non-empty IANA timezone along a unit → building → property → city
+ * → org default chain. Returns `fallback` (default "UTC") when none is configured.
+ */
+export function resolveTimezone(
+  chain: ReadonlyArray<{ timezone?: string | null } | null | undefined>,
+  fallback: IanaTimezone = 'UTC',
+): string {
+  for (const node of chain) {
+    if (node?.timezone && node.timezone.trim().length > 0) return node.timezone;
+  }
+  return fallback;
+}
+
+/**
+ * Pure helper: resolves the first non-empty ISO-3166-1 alpha-2 country code along a hierarchy chain.
+ */
+export function resolveCountry(
+  chain: ReadonlyArray<{ country?: string | null } | null | undefined>,
+  fallback: CountryCode | null = null,
+): string | null {
+  for (const node of chain) {
+    if (node?.country && node.country.trim().length === 2) return node.country.toUpperCase();
+  }
+  return fallback;
+}

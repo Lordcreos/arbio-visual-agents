@@ -20,9 +20,42 @@ export const UI_LOCALES = ['en', 'es', 'de'] as const;
 export const UiLocale = z.enum(UI_LOCALES);
 export type UiLocale = z.infer<typeof UiLocale>;
 
-/** Any ISO-639-1 language the guest may speak (dataset has en, de, it, fr, es). */
-export const LanguageCode = z.string().regex(/^[a-z]{2}$/);
+/** Any ISO-639 / BCP-47 language code the guest may speak (not limited to 5 languages). */
+export const LanguageCode = z
+  .string()
+  .regex(/^[a-z]{2,3}(?:-[A-Z][a-z]{3})?(?:-[A-Z]{2})?$/, 'expected ISO-639 / BCP-47 language code');
 export type LanguageCode = z.infer<typeof LanguageCode>;
+
+/** ISO-3166-1 alpha-2 country code (e.g. "DE", "AT", "ES", "PT"). */
+export const CountryCode = z.string().regex(/^[A-Z]{2}$/, 'expected ISO-3166-1 alpha-2 country code');
+export type CountryCode = z.infer<typeof CountryCode>;
+
+/** Valid IANA timezone identifier (e.g. "Europe/Berlin", "Europe/Madrid", "UTC"). */
+export const IanaTimezone = z
+  .string()
+  .min(1)
+  .max(64)
+  .refine(
+    (tz) => {
+      try {
+        new Intl.DateTimeFormat('en-US', { timeZone: tz });
+        return true;
+      } catch {
+        return false;
+      }
+    },
+    { message: 'expected valid IANA timezone identifier' },
+  );
+export type IanaTimezone = z.infer<typeof IanaTimezone>;
+
+/** Organisation-configurable prefix for human-readable case references (2–6 uppercase letters). */
+export const DEFAULT_CASE_REFERENCE_PREFIX = 'ARB' as const;
+export const CaseReferencePrefix = z.string().regex(/^[A-Z]{2,6}$/, 'expected 2-6 uppercase ASCII letters');
+export type CaseReferencePrefix = z.infer<typeof CaseReferencePrefix>;
+
+/** Human-readable case reference with per-organisation prefix, e.g. "ARB-1042", "SOL-0001". */
+export const CaseReference = z.string().regex(/^[A-Z]{2,6}-\d{4,}$/, 'expected <PREFIX>-<4+ digits>');
+export type CaseReference = z.infer<typeof CaseReference>;
 
 export const CurrencyCode = z.string().regex(/^[A-Z]{3}$/);
 

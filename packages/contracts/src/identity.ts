@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { IsoDateTime, LanguageCode, UiLocale, Uuid } from './common.js';
+import { CaseReferencePrefix, CountryCode, IanaTimezone, IsoDateTime, LanguageCode, UiLocale, Uuid } from './common.js';
 
 /** Human roles. Stored in organization_memberships (never in user_metadata). */
 export const ROLES = ['guest', 'auditor', 'admin'] as const;
@@ -12,6 +12,13 @@ export const Organization = z.object({
   /** Arbio dataset organisationId, kept for traceability of imported fixtures. */
   externalRef: z.string().nullable(),
   createdAt: IsoDateTime,
+  // --- v2.1 (additive): multi-tenant defaults ---
+  /** Prefix for human-readable case references (defaults to "ARB" for legacy orgs). */
+  caseReferencePrefix: CaseReferencePrefix.optional(),
+  /** Default IANA timezone when a property/unit does not specify one. */
+  defaultTimezone: IanaTimezone.optional(),
+  /** Default ISO-3166-1 alpha-2 country code for emergency numbers and defaults. */
+  defaultCountry: CountryCode.optional(),
 });
 export type Organization = z.infer<typeof Organization>;
 
