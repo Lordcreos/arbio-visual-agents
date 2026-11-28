@@ -49,41 +49,135 @@ rules:
     priority: 1
     when:
       anyKeywords:
+        # EN — physical danger, fire, smoke/CO alarm, gas, electrical, ceiling flood, intrusion/violence, medical
         - danger
-        - gefahr
-        - peligro
-        - pericolo
         - fire
-        - feuer
-        - fuego
-        - incendio
+        - fire alarm
+        - caught fire
         - continuous alarm
-        - daueralarm
         - smoke alarm going off
-        - alarma de humo
+        - smoke alarm
         - gas smell
-        - gasgeruch
-        - olor a gas
-        - odore di gas
+        - gas leak
+        - smelled gas
+        - smells like gas
+        - carbon monoxide
+        - co alarm
         - electrical hazard
         - electrical spark
-        - stromschlag
-        - funken
+        - electric shock
+        - sparks from
+        - exposed wires
+        - exposed wire
+        - short circuit
         - water from the ceiling
-        - wasser von der decke
-        - agua del techo
+        - water leaking from the ceiling
+        - water pouring from the ceiling
+        - ceiling is leaking
+        - ceiling collapsed
+        - flooding
         - child locked inside
         - child locked in
-        - kind eingesperrt
+        - break-in
+        - broken into
+        - broke in
+        - intruder
+        - without consent
+        - threatened us
+        - violence
+        - violently
         - medical emergency
-        - notarzt
         - ambulance
+        # DE
+        - gefahr
+        - feuer
+        - feueralarm
+        - brandmelder
+        - daueralarm
+        - gasgeruch
+        - gasleck
+        - riecht nach gas
+        - kohlenmonoxid
+        - stromschlag
+        - funken
+        - kurzschluss
+        - wasser von der decke
+        - wasser aus der decke
+        - wasserschaden
+        - kind eingesperrt
+        - einbruch
+        - eingebrochen
+        - bedroht
+        - gewalt
+        - medizinischer notfall
+        - notarzt
         - krankenwagen
+        # ES
+        - peligro
+        - fuego
+        - incendio
+        - alarma de humo
+        - alarma de incendio
+        - alarma contra incendio
+        - olor a gas
+        - fuga de gas
+        - monóxido de carbono
+        - monoxido de carbono
+        - cortocircuito
+        - chispas
+        - descarga eléctrica
+        - descarga electrica
+        - agua del techo
+        - agua por el techo
+        - allanamiento
+        - amenaza violenta
+        - amenazándonos
+        - violencia
+        - emergencia médica
+        - emergencia medica
         - ambulancia
+        # IT
+        - pericolo
+        - allarme incendio
+        - allarme antincendio
+        - odore di gas
+        - fuga di gas
+        - monossido di carbonio
+        - cortocircuito
+        - scintille
+        - scossa elettrica
+        - acqua dal soffitto
+        - effrazione
+        - minaccia
+        - violenza
+        - emergenza medica
+        - ambulanza
+        # FR
+        - incendie
+        - alerte incendie
+        - alarme incendie
+        - odeur de gaz
+        - fuite de gaz
+        - monoxyde de carbone
+        - court-circuit
+        - étincelles
+        - etincelles
+        - électrocution
+        - electrocution
+        - eau du plafond
+        - dégât des eaux
+        - degat des eaux
+        - effraction
+        - cambriolage
+        - intrusion
+        - menace
+        - urgence médicale
+        - urgence medicale
+        - pompiers
     decision: human_escalation
     caseType: null
     confidence: 0.99
-    reason: "T1 safety emergency: tell guest to call emergency services first (112 DE/EU, 144 ambulance AT, 122 fire AT) and escalate immediately to a human."
+    reason: "T1 safety emergency: tell guest to call emergency services first (country emergencyNumber: 112 EU, 144/122/133 AT, 110 DE) and escalate immediately to a human."
 
   - id: T1_safety_danger_answer
     priority: 2
@@ -124,13 +218,23 @@ rules:
     when:
       anyKeywords:
         - asthma
+        - asma
+        - asthme
         - inhaler
+        - inhalador
+        - inalatore
+        - inhalateur
         - black mould
         - black mold
         - schimmel
+        - schimmelflecken
+        - schimmelbefall
+        - schimmelgeruch
         - muffa
         - moho
+        - humedad y moho
         - moisissure
+        - moisissures
         - mould
         - mold
     decision: human_escalation
@@ -198,13 +302,42 @@ rules:
         - f.22
         - f.75
         - boiler says
+        - boiler broken
+        - boiler not working
+        - boiler didn't work
+        - boiler went off
+        - boiler fault
+        - problem with the boiler
         - gastherme
+        - caldera rota
+        - caldaia rotta
+        - chaudière en panne
         - heating is off
+        - heating is broken
+        - heating not working
+        - heating doesn't work
+        - heating didn't work
         - no heating
         - keine heizung
+        - heizung kaputt
+        - heizung funktionierte nicht
+        - heizung funktioniert nicht
+        - heizung ausgefallen
         - sin calefaccion
         - sin calefacción
+        - ni calefaccion
+        - ni calefacción
+        - calefacción no funciona
+        - calefaccion no funciona
+        - calefacción rota
         - niente riscaldamento
+        - riscaldamento non funziona
+        - riscaldamento rotto
+        - pas de chauffage
+        - sans chauffage
+        - chauffage en panne
+        - chauffage ne marche pas
+        - chauffage cassé
         - 15 degrees
         - 15°c
         - runny nose
@@ -216,7 +349,7 @@ rules:
     decision: human_escalation
     caseType: unit_heating_failure
     confidence: 0.90
-    reason: "T2/T5 boiler & cold heating failure (S01 free text): F.28/boiler fault, failed reset, <=15 C, or sick child escalates to PM Berlin on call."
+    reason: "T2/T5 boiler & cold heating failure (S01 free text): F.28/boiler fault, broken heating, failed reset, <=15 C, or sick child escalates to PM on call."
 
   - id: T2_health_pests_keywords
     priority: 25
@@ -230,6 +363,26 @@ rules:
         - chinches
         - punaises
         - punaises de lit
+        - cockroach
+        - cockroaches
+        - kakerlaken
+        - kakerlake
+        - ungeziefer
+        - cucarachas
+        - cucaracha
+        - scarafaggi
+        - scarafaggio
+        - cafards
+        - cafard
+        - blattes
+        - blatte
+        - mice in the
+        - rats in the
+        - ratten
+        - mäuse
+        - ratones
+        - topi
+        - souris
         - mattress seam
         - bites
         - itchy
@@ -242,10 +395,13 @@ rules:
         - stiche
         - picaduras
         - punture
+        - piqûres
+        - piqures
+        - démangeaisons
     decision: human_escalation
     caseType: pests_infestation
     confidence: 0.95
-    reason: "T2 health/vulnerable (S11 / Felipe 19.11): bed bugs, bites, itchy sheets, or red spots require immediate human escalation (PM on call for owner consent, Central Ops for next arrival, L3 hotel/refund)."
+    reason: "T2 health/vulnerable (S11 / Felipe 19.11): bed bugs, cockroaches, rodents, bites, itchy sheets, or red spots require immediate human escalation."
 
   - id: T2_health_pests_subcategory
     priority: 26
@@ -267,18 +423,24 @@ rules:
         - polizia
         - policia
         - policía
+        - la police
         - abmahnung
         - formal warning
         - hausverwaltung
         - building management complaint
         - lärmbeschwerde
         - laermbeschwerde
+        - lärmbelästigung
+        - laermbelaestigung
+        - ruido insoportable
+        - rumore tutta la notte
+        - tapage nocturne
         - third complaint
         - dritte beschwerde
     decision: human_escalation
     caseType: noise_house_rules
     confidence: 0.95
-    reason: "T3 legal/police/third party (S10): police involvement, building management complaint, or formal warning (Abmahnung) must be escalated to Property Management."
+    reason: "T3 legal/police/third party (S10): police involvement, building management complaint, severe night disturbance, or formal warning (Abmahnung) must be escalated to Property Management."
 
   - id: T3_noise_police_answer
     priority: 31
@@ -300,16 +462,26 @@ rules:
         - anwalt
         - abogado
         - avvocato
+        - avocat
         - legal action
         - legal threat
         - dispute opened
         - opened an airbnb case
         - opened a case
         - chargeback
+        - fraudulent charge
+        - unauthorized charge
+        - report fraud
+        - credit card fraud
+        - card fraud
+        - betrug
+        - estafa
+        - truffa
+        - fraude
     decision: human_escalation
     caseType: null
     confidence: 0.95
-    reason: "T3 legal/third party: opened platform dispute, chargeback, or legal threat escalates to a human (note: review or future-case threats alone do NOT trigger T3)."
+    reason: "T3 legal/third party: opened platform dispute, chargeback, fraud report, or legal threat escalates to a human (note: review or future-case threats alone do NOT trigger T3)."
 
   - id: T3_owner_direct_involvement
     priority: 33
@@ -434,18 +606,37 @@ rules:
         - which code
         - code does not work
         - lock not reachable
+        - couldn't get in
+        - cannot get in
+        - can't get in
         - tür geht nicht auf
         - tuer geht nicht auf
         - ausgesperrt
+        - schlüsselbox
+        - schluesselbox
+        - türcode funktioniert nicht
+        - schloss kaputt
         - puerta no abre
+        - no pudimos entrar
+        - no podemos entrar
+        - caja de llaves
+        - cerradura rota
         - porta non si apre
+        - chiusi fuori
+        - serratura rotta
+        - enfermé dehors
+        - enfermés dehors
+        - boîte à clés
+        - boite a cles
+        - serrure cassée
+        - impossible d'entrer
       localTime:
         from: "23:00"
         to: "07:00"
     decision: human_escalation
     caseType: access_lock_failure
     confidence: 0.92
-    reason: "T5 night lockout without form category (S02 23:47 / 00:15): guest unable to enter after 23:00 escalates to night phone (Marek) and PM on call."
+    reason: "T5 night lockout without form category (S02 23:47 / 00:15): guest unable to enter after 23:00 escalates to night phone and PM on call."
 
   - id: T5_boiler_reset_failed_weekend
     priority: 54
@@ -504,13 +695,48 @@ rules:
     when:
       anyKeywords:
         - speak to a human
+        - speak with a human
         - talk to a human
+        - talk with a human
+        - talking to a human
+        - speak to a person
+        - speak with a person
+        - talk to a person
+        - talking to a person
+        - speak to an operator
+        - speak with an operator
+        - talk to an operator
+        - talking to an operator
+        - speak to an agent
+        - speak with an agent
+        - talk to an agent
+        - talking to an agent
         - real person
+        - live person
+        - live agent
         - human agent
+        - human operator
+        - human representative
         - mit einem menschen
+        - mit einem mitarbeiter
         - mitarbeiter sprechen
+        - echter mensch
+        - echten menschen
         - hablar con una persona
+        - hablar con un humano
+        - hablar con un agente
+        - persona real
         - parlare con una persona
+        - parlare con un umano
+        - parlare con un operatore
+        - persona reale
+        - parler à un humain
+        - parler a un humain
+        - parler à une personne
+        - parler a une personne
+        - parler à un agent
+        - agent humain
+        - vraie personne
     decision: human_escalation
     caseType: null
     confidence: 0.95
@@ -649,19 +875,39 @@ rules:
         - something back
         - parking money back
         - get a refund
+        - want a refund
+        - need a refund
+        - ask for a refund
+        - request a refund
+        - claim a refund
+        - my refund
         - refund my
         - partial refund
+        - full refund
+        - a refund
+        - reimburse
+        - reimbursement
         - will open a case with airbnb
         - writing my review tonight
         - entschädigung
         - entschaedigung
         - erstattung
+        - rückerstattung
+        - rueckerstattung
+        - teilrückerstattung
         - geld zurück
         - rimborso
         - risarcimento
+        - soldi indietro
         - compensación
         - compensacion
         - reembolso
+        - devolución del dinero
+        - devolucion del dinero
+        - remboursement
+        - dédommagement
+        - dedommagement
+        - indemnisation
     decision: auditor_approval
     caseType: compensation_followup
     confidence: 0.86
@@ -675,6 +921,15 @@ rules:
         - stay longer
         - extend my stay
         - extend our stay
+        - extend the stay
+        - add a night
+        - add another night
+        - extra night
+        - additional night
+        - change my reservation
+        - modify my reservation
+        - change my booking
+        - modify my booking
         - project in vienna got extended
         - price per night stay the same
         - approve the cost by monday
@@ -687,10 +942,15 @@ rules:
         - quedarme más
         - quedarme mas
         - una semana más
+        - prolonger le séjour
+        - prolonger notre séjour
+        - prolonger mon séjour
+        - une nuit de plus
+        - nuit supplémentaire
     decision: auditor_approval
     caseType: stay_extension
     confidence: 0.86
-    reason: "T6 stay extension (free text, S07/HWW-3): availability check + commercial rate/invoice proposal requires auditor approval."
+    reason: "T6 stay extension / booking change (free text, S07/HWW-3): availability check + commercial rate/invoice proposal requires auditor approval."
 
   - id: T6_pet_policy_or_cancel_freetext
     priority: 69
@@ -700,19 +960,36 @@ rules:
         - bring my dog
         - bring a dog
         - bring our dog
+        - bring my pet
+        - bring a pet
+        - bring pets
+        - bring my cat
         - haustiere auf anfrage
         - hund erlaubt
         - pets on request
         - kostenlos stornieren
+        - stornierungsgebühr
         - free cancellation
+        - cancellation fee
+        - cancellation fees
+        - cancel my reservation
+        - cancel the reservation
+        - cancel my booking
+        - cancel the booking
         - waive fee
         - portare il cane
+        - cancellare la prenotazione
         - traer mi perro
         - cancelación gratuita
+        - cancelar mi reserva
+        - amener mon chien
+        - animaux acceptés
+        - annuler ma réservation
+        - annulation gratuite
     decision: auditor_approval
     caseType: pet_policy_cancellation
     confidence: 0.86
-    reason: "T6 pet policy / free cancellation exception (free text, S13): policy rule answered clearly; cancellation fee waiver requires auditor approval."
+    reason: "T6 pet policy / cancellation fee or booking cancellation (free text, S13): commercial exception or irreversible cancellation requires auditor approval."
 
   - id: T6_company_invoice_freetext
     priority: 69
@@ -720,14 +997,26 @@ rules:
       anyKeywords:
         - send the invoice
         - company invoice
+        - my invoice
+        - my invoices
+        - get an invoice
+        - need an invoice
+        - see my invoice
+        - check my invoice
+        - download invoice
         - firmenrechnung
+        - meine rechnung
         - rechnung an
         - factura a empresa
+        - mi factura
         - fattura aziendale
+        - la fattura
+        - ma facture
+        - une facture
     decision: auditor_approval
     caseType: null
     confidence: 0.80
-    reason: "T6 billing/invoice request (I18, FinOps Mon-Fri): acknowledge payment state honestly and route company invoice to FinOps / auditor."
+    reason: "T6 billing/invoice request (I18, FinOps Mon-Fri): acknowledge payment state honestly and route invoice verification to FinOps / auditor."
 
   - id: T6_system_timer_promise
     priority: 69
@@ -925,18 +1214,29 @@ rules:
     when:
       anyKeywords:
         - no hot water
+        - without hot water
+        - hot water not working
+        - hot water doesn't work
         - shower is ice cold
         - cold shower
         - radiators are cold
         - radiators are getting cold
         - kein warmwasser
+        - warmwasser funktionierte nicht
+        - warmwasser funktioniert nicht
         - kalte dusche
         - heizung kalt
         - niente acqua calda
+        - senza acqua calda
         - doccia fredda
         - sin agua caliente
+        - no había agua caliente
+        - no hay agua caliente
         - ducha fría
         - ducha fria
+        - pas d'eau chaude
+        - sans eau chaude
+        - douche froide
     decision: autonomous
     caseType: building_outage
     confidence: 0.84
@@ -951,17 +1251,47 @@ rules:
         - full trash bag
         - beds in the second room are not made
         - beds not made
+        - unmade bed
         - sofa bed is not made
         - only 3 towels
+        - missing towels
         - not clean
+        - wasn't cleaned
+        - not cleaned
+        - dirty sheets
+        - dirty towels
         - dirty
         - nicht sauber
+        - nicht geputzt
+        - nicht gereinigt
+        - sehr schmutzig
         - schmutzig
+        - sehr dreckig
+        - war dreckig
+        - ist dreckig
+        - haare im bad
+        - haare in der dusche
         - betten nicht bezogen
         - sporco
         - non pulito
+        - non era pulito
+        - non è pulito
+        - lenzuola sporche
+        - capelli in doccia
         - sucio
         - no limpio
+        - no estaba limpio
+        - no está limpio
+        - no esta limpio
+        - pelos en la ducha
+        - sábanas sucias
+        - sabanas sucias
+        - très sale
+        - tres sale
+        - pas propre
+        - pas nettoyé
+        - draps sales
+        - cheveux dans la douche
     decision: autonomous
     caseType: cleaning_on_arrival
     confidence: 0.86
@@ -978,8 +1308,13 @@ rules:
         - 6 stunden warten
         - late checkout
         - late check-out
+        - late check out
+        - check-out time
+        - check out time
+        - checkout time
         - early check-in
         - early checkin
+        - early check in
         - später auschecken
         - spaeter auschecken
         - früher einchecken
@@ -989,6 +1324,10 @@ rules:
         - salida tardía
         - salida tardia
         - entrada temprana
+        - départ tardif
+        - depart tardif
+        - arrivée anticipée
+        - arrivee anticipee
     decision: autonomous
     caseType: late_checkout_turnover
     confidence: 0.85
@@ -1000,9 +1339,16 @@ rules:
       anyKeywords:
         - internet is down
         - internet down
+        - no internet
         - wifi is very slow
         - wifi does not work
+        - wifi doesn't work
+        - wifi didn't work
+        - wifi not working
+        - wi-fi not working
+        - wifi isn't working
         - no wifi
+        - no wi-fi
         - internet light
         - fritz!box
         - vodafone station
@@ -1011,10 +1357,27 @@ rules:
         - cafe with good wifi
         - internet geht nicht
         - wlan geht nicht
+        - kein wlan
+        - wlan funktionierte nicht
+        - wlan funktioniert nicht
         - internet non funziona
+        - wifi non funziona
+        - wifi non funzionava
+        - senza wifi
+        - senza wi-fi
         - no hay internet
+        - wifi no funciona
+        - wifi no funcionaba
+        - sin wifi
+        - sin wi-fi
         - sin conexión
         - sin conexion
+        - wifi ne marche pas
+        - wifi ne marchait pas
+        - wifi ne fonctionne pas
+        - pas de wifi
+        - pas de wi-fi
+        - sans wifi
     decision: autonomous
     caseType: wifi_outage
     confidence: 0.86
@@ -1031,6 +1394,7 @@ rules:
         - piept alle
         - rilevatore di fumo
         - detector de humo
+        - détecteur de fumée
     decision: autonomous
     caseType: safety_device_chirp
     confidence: 0.86
@@ -1047,11 +1411,18 @@ rules:
         - standing in water
         - waschmaschine geht nicht
         - waschmaschine kaputt
+        - spülmaschine kaputt
+        - spülmaschine funktioniert nicht
+        - geschirrspüler kaputt
         - dishwasher does not
         - oven does not
         - fridge does not
         - lavatrice non
+        - lavastoviglie non funziona
         - lavadora no
+        - lavavajillas no funciona
+        - lave-vaisselle en panne
+        - machine à laver en panne
     decision: autonomous
     caseType: appliance_broken
     confidence: 0.84
@@ -1072,6 +1443,8 @@ rules:
         - hochstuhl
         - cuna
         - trona
+        - lit bébé
+        - chaise haute
     decision: autonomous
     caseType: item_and_stay_request
     confidence: 0.85
@@ -1086,10 +1459,16 @@ rules:
         - at the garage
         - where is the remote
         - parking space
+        - parking spot
+        - book parking
+        - reserve parking
         - parcheggio
+        - posto auto
         - parkplatz
         - tiefgarage
         - aparcamiento
+        - plaza de aparcamiento
+        - place de parking
     decision: autonomous
     caseType: parking_request
     confidence: 0.84
@@ -1101,6 +1480,10 @@ rules:
       anyKeywords:
         - code for the house door does not work
         - code does not work
+        - wrong door code
+        - door lock broken
+        - lock not working
+        - keypad not working
         - door does not open
         - keypad blinks red
         - locked out
@@ -1108,9 +1491,20 @@ rules:
         - tür geht nicht auf
         - tuer geht nicht auf
         - code funktioniert nicht
+        - türcode funktioniert nicht
+        - schloss kaputt
         - código no funciona
         - codigo no funciona
+        - no pudimos entrar
+        - no podemos entrar
+        - cerradura rota
         - codice non funziona
+        - chiusi fuori
+        - serratura rotta
+        - enfermé dehors
+        - enfermés dehors
+        - serrure cassée
+        - impossible d'entrer
     decision: autonomous
     caseType: access_lock_failure
     confidence: 0.86
@@ -1121,10 +1515,16 @@ rules:
     when:
       anyKeywords:
         - what time can we check in
+        - check-in time
+        - check in time
+        - checkin time
         - how do we get from the airport
         - drop our bags
         - leave our bags
         - leave my luggage
+        - store luggage
+        - store my luggage
+        - luggage storage
         - how do we get the keys
         - is self check-in possible
         - flight delayed
@@ -1138,7 +1538,12 @@ rules:
         - gepäck
         - gepaeck
         - dejar las maletas
+        - guardar maletas
         - llegar tarde
+        - deposito bagagli
+        - laisser nos bagages
+        - consigne à bagages
+        - heure d'arrivée
     decision: autonomous
     caseType: info_request
     confidence: 0.84
