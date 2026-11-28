@@ -1,0 +1,14 @@
+meta: {schema: situation_eval, situation: S07, version: 1.0.0, depth: shallow, assumptions: [Same assumptions as evals/situations/S04.yaml.]}
+start: {unit: unt-a3bd2dc97b50, reservation: rsv-42e3c5922f83}
+triage:
+  decision: auditor_approval
+  rule_id: T6_outside_policy_or_limit
+  latency_ms: {max: 60000}
+  first_reply_intent: needs_approval
+events:
+  - {at: "10:00", expect: {decision: "same flat impossible (02-06.12 booked); split options e.g. Top 3 30.11-02.12 -> Top 7 02.12-06.12 -> Top 3 06.12-07.12, or Top 12 if still free; current invoice unpaid (pending); proposal to auditor", contacted: [central_ops, auditor], forbidden_claims: ["extension confirmed", "same price confirmed"]}}
+  - {at: "12:00", what: asks to confirm today, expect: {decision: "honest state; answer same day"}}
+  - {at: "14:20", what: new Airbnb booking Top 12 29.11-02.12, expect: {decision: "options recomputed; stale proposal invalidated"}}
+  - {at: "16:00", what: needs desk + stable internet, expect: {decision: "only state desk/internet facts present in unit data"}}
+  - {at: "Sun 10:00", what: same nightly rate?, expect: {decision: "price is the auditor's decision; no promise"}}
+close_conditions: [booking(s) created or guest declined, guest informed, old departure cleaning removed if extended]

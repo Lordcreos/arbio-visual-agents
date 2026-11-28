@@ -1,0 +1,603 @@
+# Arbio Visual Agents — Deterministic triage fast-path rules (AC29, aligned with @arbio/contracts TriageRules)
+# Owner: case-strategist + track/ops-logic.
+# Evaluated by evaluateTriageRules() in packages/contracts/src/triage-rules.ts (lower priority number wins).
+#
+# Timing & fail-safe contract (enforced server-side by WP-B5 via TRIAGE_DEADLINE_MS = 60000):
+#   - Clock starts at first persisted guest message or intake.submitted (whichever is first).
+#   - Budget: <= 60,000 ms (target <= 15,000 ms). Single fast model call timeout: 20,000 ms.
+#   - Persisted as event `case.triaged` (CaseTriagedPayload: decision, reason, caseType, confidence,
+#     decidedBy [rules|model|timeout_failsafe], latencyMs, deadlineMissed).
+#   - Fail-safe: if rules return null (confidence < minRuleConfidence) AND the single model call is
+#     inconclusive / times out / errors at 60 s -> `human_escalation` (decidedBy = timeout_failsafe).
+#     Never stay silent: Concierge sends honest first reply matching the decision (i18n templates).
+#   - Mode monotonicity: starting decision may only escalate to a stricter mode
+#     (autonomous -> auditor_approval -> human_escalation) unless an auditor lowers it.
+#
+# Precedence order (T1 -> T8):
+#   T1 Safety emergency (1-9) -> human_escalation (call 112 DE/EU, 144 ambulance AT, 122 fire AT first)
+#   T2 Health / vulnerable / mould / pests (20-29) -> human_escalation
+#   T3 Legal / police / building management / third party / owner (30-39) -> human_escalation
+#   T4 Building emergency without plan / night / extended outage (40-49) -> human_escalation
+#   T5 Spend / relocation / night lockout / occupied flat (50-59) -> human_escalation
+#   T6 Outside policy or L1 limit / approval required (60-69) -> auditor_approval
+#   T7 Known playbook with data complete (70-79) -> autonomous
+#   T8 Explicit human request (80-89) -> human_escalation; ambiguous fallback (99, conf < minRuleConfidence) -> model -> 60s fail-safe human_escalation
+
+version: 1
+minRuleConfidence: 0.65
+rules:
+  # ==================== T1: SAFETY EMERGENCY ====================
+  - id: T1_safety_emergency_keywords
+    priority: 1
+    when:
+      anyKeywords:
+        - danger
+        - gefahr
+        - peligro
+        - pericolo
+        - fire
+        - feuer
+        - fuego
+        - incendio
+        - continuous alarm
+        - daueralarm
+        - smoke alarm going off
+        - alarma de humo
+        - gas smell
+        - gasgeruch
+        - olor a gas
+        - odore di gas
+        - electrical hazard
+        - electrical spark
+        - stromschlag
+        - funken
+        - water from the ceiling
+        - wasser von der decke
+        - agua del techo
+        - child locked inside
+        - child locked in
+        - kind eingesperrt
+        - medical emergency
+        - notarzt
+        - ambulance
+        - krankenwagen
+        - ambulancia
+    decision: human_escalation
+    caseType: null
+    confidence: 0.99
+    reason: "T1 safety emergency: tell guest to call emergency services first (112 DE/EU, 144 ambulance AT, 122 fire AT) and escalate immediately to a human."
+
+  - id: T1_safety_danger_answer
+    priority: 2
+    when:
+      answers:
+        - question: anyone_in_danger
+          equals: true
+    decision: human_escalation
+    caseType: null
+    confidence: 0.99
+    reason: "T1 safety emergency: guest confirmed immediate danger in intake; instruct emergency services (112/144/122) first and escalate."
+
+  - id: T1_safety_locked_in_answer
+    priority: 3
+    when:
+      answers:
+        - question: anyone_locked_in_or_emergency
+          equals: true
+    decision: human_escalation
+    caseType: access_lock_failure
+    confidence: 0.99
+    reason: "T1 safety emergency: child locked inside or medical emergency at entrance; instruct emergency services (112/144) first and escalate."
+
+  - id: T1_safety_continuous_alarm_answer
+    priority: 4
+    when:
+      answers:
+        - question: alarm_sound_type
+          equals: continuous_alarm
+    decision: human_escalation
+    caseType: null
+    confidence: 0.99
+    reason: "T1 safety emergency: smoke detector in continuous alarm (not end-of-life chirp); evacuate and call 112 (EU) / 122 (AT fire) first."
+
+  # ==================== T2: HEALTH / VULNERABLE / MOULD / PESTS ====================
+  - id: T2_health_mould_keywords
+    priority: 20
+    when:
+      anyKeywords:
+        - asthma
+        - inhaler
+        - black mould
+        - black mold
+        - schimmel
+        - muffa
+        - moho
+        - mould
+        - mold
+    decision: human_escalation
+    caseType: health_mould
+    confidence: 0.95
+    reason: "T2 health/vulnerable (S03): mould or respiratory condition (asthma/inhaler) requires immediate human escalation (PM on call + Central Ops relocation)."
+
+  - id: T2_health_mould_subcategory
+    priority: 21
+    when:
+      categories: [apartment_equipment]
+      subcategories: [mould_damp]
+    decision: human_escalation
+    caseType: health_mould
+    confidence: 0.92
+    reason: "T2 health/vulnerable (S03): mould/damp report routes to PM on call and Central Ops; never blame guest ventilation."
+
+  - id: T2_health_child_no_heating_answer
+    priority: 22
+    when:
+      categories: [apartment_equipment]
+      subcategories: [heating_ac, hot_water]
+      answers:
+        - question: vulnerable_or_child
+          equals: true
+    decision: human_escalation
+    caseType: unit_heating_failure
+    confidence: 0.95
+    reason: "T2 health/vulnerable (S01): infant/toddler/vulnerable guest with heating or hot water failure requires immediate PM on-call escalation."
+
+  - id: T2_health_child_no_heating_keywords
+    priority: 23
+    when:
+      categories: [apartment_equipment]
+      anyKeywords:
+        - toddler
+        - 2 year old
+        - 2-year-old
+        - infant
+        - baby
+        - kleinkind
+        - säugling
+        - saeugling
+        - bebe
+        - bebé
+        - neonato
+        - runny nose
+        - 15 c
+        - 15°c
+        - 16 c
+        - 17 c
+    decision: human_escalation
+    caseType: unit_heating_failure
+    confidence: 0.92
+    reason: "T2 health/vulnerable (S01): child/toddler or <=17 C cold apartment during equipment/heating outage triggers immediate human escalation."
+
+  - id: T2_health_pests_keywords
+    priority: 24
+    when:
+      anyKeywords:
+        - bed bugs
+        - bedbugs
+        - bed bug
+        - bettwanzen
+        - cimici
+        - chinches
+        - mattress seam
+        - bisse
+        - picaduras
+        - punture
+    decision: human_escalation
+    caseType: pests_infestation
+    confidence: 0.95
+    reason: "T2 health/vulnerable (S11): bed bugs / pest bites require immediate human escalation (PM on call for owner consent, Central Ops for next arrival, L3 hotel/refund)."
+
+  - id: T2_health_pests_subcategory
+    priority: 25
+    when:
+      categories: [apartment_equipment]
+      subcategories: [pests]
+    decision: human_escalation
+    caseType: pests_infestation
+    confidence: 0.95
+    reason: "T2 health/vulnerable (S11): pest infestation requires owner consent via PM and next-guest protection."
+
+  # ==================== T3: LEGAL / POLICE / BUILDING MGMT / THIRD PARTY ====================
+  - id: T3_police_or_building_mgmt_noise
+    priority: 30
+    when:
+      anyKeywords:
+        - police
+        - polizei
+        - polizia
+        - policia
+        - policía
+        - abmahnung
+        - formal warning
+        - hausverwaltung
+        - building management complaint
+        - third complaint
+    decision: human_escalation
+    caseType: noise_house_rules
+    confidence: 0.95
+    reason: "T3 legal/police/third party (S10): police involvement, building management complaint, or formal warning (Abmahnung) must be escalated to Property Management."
+
+  - id: T3_noise_police_answer
+    priority: 31
+    when:
+      categories: [noise]
+      answers:
+        - question: police_or_building_mgmt_involved
+          equals: true
+    decision: human_escalation
+    caseType: noise_house_rules
+    confidence: 0.95
+    reason: "T3 legal/police/third party (S10): noise case involving police or building management escalates to Property Management."
+
+  - id: T3_legal_or_platform_dispute
+    priority: 32
+    when:
+      anyKeywords:
+        - lawyer
+        - anwalt
+        - abogado
+        - avvocato
+        - legal action
+        - legal threat
+        - dispute opened
+        - opened an airbnb case
+        - opened a case
+        - chargeback
+    decision: human_escalation
+    caseType: null
+    confidence: 0.95
+    reason: "T3 legal/third party: opened platform dispute, chargeback, or legal threat escalates to a human (note: review threats alone do NOT trigger T3)."
+
+  - id: T3_owner_direct_involvement
+    priority: 33
+    when:
+      anyKeywords:
+        - owner called
+        - owner refuses
+        - owner demands
+        - eigentümer
+        - eigentuemer
+    decision: human_escalation
+    caseType: null
+    confidence: 0.90
+    reason: "T3 third party: owner involvement or owner consent decision must be handled strictly via Property Management."
+
+  # ==================== T4: BUILDING EMERGENCY WITHOUT PLAN ====================
+  - id: T4_building_outage_night
+    priority: 40
+    when:
+      categories: [apartment_equipment]
+      subcategories: [hot_water, heating_ac, power_water]
+      localTime:
+        from: "23:00"
+        to: "07:00"
+    decision: human_escalation
+    caseType: building_outage
+    confidence: 0.90
+    reason: "T4 building emergency (HOW_WE_WORK §11): utility outage at night (23:00-07:00) escalates to on-call PM / HV emergency line; update every 30 min."
+
+  - id: T4_building_outage_extended
+    priority: 41
+    when:
+      categories: [apartment_equipment]
+      subcategories: [hot_water, heating_ac]
+      anyKeywords:
+        - until monday
+        - back on monday
+        - only back monday
+        - erst am montag
+        - no planned work
+        - extended overnight
+    decision: human_escalation
+    caseType: building_outage
+    confidence: 0.90
+    reason: "T4 building emergency (S04 16:10 / HOW_WE_WORK §11): building outage extended beyond announced window with no plan escalates to PM on call."
+
+  # ==================== T5: SPEND / RELOCATION / NIGHT LOCKOUT ====================
+  - id: T5_occupied_flat_at_door
+    priority: 50
+    when:
+      anyKeywords:
+        - someone is living here
+        - other people's things
+        - jemand wohnt hier
+        - sachen von anderen
+        - qualcuno vive qui
+        - alguien vive aqui
+        - alguien vive aquí
+    decision: human_escalation
+    caseType: double_booking_relocation
+    confidence: 0.95
+    reason: "T5 relocation emergency (S08 fail state): guest already at door of an occupied flat requires immediate human escalation."
+
+  - id: T5_occupied_flat_answer
+    priority: 51
+    when:
+      answers:
+        - question: at_occupied_flat_now
+          equals: true
+    decision: human_escalation
+    caseType: double_booking_relocation
+    confidence: 0.95
+    reason: "T5 relocation emergency: guest confirmed at door of occupied apartment; escalate immediately."
+
+  - id: T5_access_night_lockout
+    priority: 52
+    when:
+      categories: [access_checkin]
+      localTime:
+        from: "23:00"
+        to: "07:00"
+    decision: human_escalation
+    caseType: access_lock_failure
+    confidence: 0.92
+    reason: "T5 night lockout (S02 23:47 / HWW-6): guest unable to enter after 23:00 escalates to night phone (Marek) and PM on call."
+
+  - id: T5_boiler_reset_failed_weekend
+    priority: 53
+    when:
+      categories: [apartment_equipment]
+      subcategories: [heating_ac]
+      answers:
+        - question: reset_tried
+          equals: yes_failed
+      localTime:
+        days: [sat, sun]
+        from: "00:00"
+        to: "23:59"
+    decision: human_escalation
+    caseType: unit_heating_failure
+    confidence: 0.88
+    reason: "T5 spend/relocation (S01): unit boiler reset already failed on weekend; emergency call-out surcharge likely exceeds 300 EUR owner threshold -> PM on call decides."
+
+  - id: T5_hotel_or_relocation_request
+    priority: 54
+    when:
+      categories: [apartment_equipment]
+      anyKeywords:
+        - hotel
+        - relocate
+        - relocation
+        - move us
+        - umziehen
+        - anderes apartment
+    decision: human_escalation
+    caseType: unit_heating_failure
+    confidence: 0.85
+    reason: "T5 spend/relocation: hotel reimbursement or emergency relocation (L3 spend) requires PM lead and Central Ops decision."
+
+  - id: T8_guest_requests_human
+    priority: 55
+    when:
+      anyKeywords:
+        - speak to a human
+        - talk to a human
+        - real person
+        - human agent
+        - mit einem menschen
+        - mitarbeiter sprechen
+        - hablar con una persona
+        - parlare con una persona
+    decision: human_escalation
+    caseType: null
+    confidence: 0.95
+    reason: "T8 explicit human request: guest asked to speak to a person; escalate to human team before autonomous playbooks and send honest handoff reply."
+
+  # ==================== T6: OUTSIDE POLICY OR LIMIT -> AUDITOR APPROVAL ====================
+  - id: T6_compensation_claim
+    priority: 60
+    when:
+      categories: [payments]
+      subcategories: [compensation_claim]
+    decision: auditor_approval
+    caseType: compensation_followup
+    confidence: 0.90
+    reason: "T6 outside policy/limit (S12): compensation claim or past-stay refund requires auditor approval (refundsRequireApproval=true; review threat ignored)."
+
+  - id: T6_duplicate_charge
+    priority: 61
+    when:
+      categories: [payments]
+      subcategories: [duplicate_charge]
+    decision: auditor_approval
+    caseType: duplicate_charge
+    confidence: 0.90
+    reason: "T6 payment refund (PRD §18): duplicate charge review and any refund require ledger lookup and auditor approval."
+
+  - id: T6_double_booking_subcategory
+    priority: 62
+    when:
+      subcategories: [double_booking]
+    decision: auditor_approval
+    caseType: double_booking_relocation
+    confidence: 0.95
+    reason: "T6 protected effect (S08 / HWW-10): overlapping paid bookings require Central Ops hold and auditor approval before offering relocation."
+
+  - id: T6_double_booking_keywords
+    priority: 63
+    when:
+      anyKeywords:
+        - double book
+        - double-book
+        - overbooking
+        - overlapping
+        - overlap check
+        - doble reserva
+        - doppelbuchung
+    decision: auditor_approval
+    caseType: double_booking_relocation
+    confidence: 0.92
+    reason: "T6 protected effect (S08 / HWW-10): detected double booking requires Central Ops hold and auditor approval."
+
+  - id: T6_stay_extension
+    priority: 64
+    when:
+      categories: [booking_schedule]
+      subcategories: [extend_stay]
+    decision: auditor_approval
+    caseType: stay_extension
+    confidence: 0.90
+    reason: "T6 commercial approval (S07 / HWW-3): stay extension (split stay, special rate, or unpaid company invoice) requires auditor approval."
+
+  - id: T6_pet_policy_cancellation
+    priority: 65
+    when:
+      categories: [booking_schedule]
+      subcategories: [pets]
+    decision: auditor_approval
+    caseType: pet_policy_cancellation
+    confidence: 0.88
+    reason: "T6 policy exception (S13): pet denial is rule-based, but free cancellation outside policy window due to listing mismatch requires auditor approval."
+
+  - id: T6_late_checkout_afternoon_paid
+    priority: 66
+    when:
+      categories: [booking_schedule]
+      subcategories: [late_checkout]
+      answers:
+        - question: requested_time
+          equals: afternoon_paid
+    decision: auditor_approval
+    caseType: late_checkout_turnover
+    confidence: 0.85
+    reason: "T6 commercial approval (HWW-1): afternoon late check-out with payment link / turnover conflict requires auditor approval."
+
+  - id: T6_cancellation_outside_policy
+    priority: 67
+    when:
+      categories: [booking_schedule]
+      subcategories: [change_cancel]
+      anyKeywords:
+        - free cancellation
+        - kostenlos stornieren
+        - waive fee
+        - refund outside
+    decision: auditor_approval
+    caseType: pet_policy_cancellation
+    confidence: 0.85
+    reason: "T6 policy exception: cancellation fee waiver outside policy window requires auditor approval."
+
+  - id: T6_cleaning_move_or_cancel
+    priority: 68
+    when:
+      categories: [cleaning]
+      anyKeywords:
+        - cancel and refund
+        - move us
+        - different flat
+        - hotel
+        - umziehen
+    decision: auditor_approval
+    caseType: cleaning_on_arrival
+    confidence: 0.85
+    reason: "T6 protected effect (HWW-9): move or cancellation path for unclean arrival requires Central Ops hold and auditor approval."
+
+  # ==================== T7: KNOWN PLAYBOOK WITH DATA COMPLETE -> AUTONOMOUS ====================
+  - id: T7_access_lock_failure
+    priority: 70
+    when:
+      categories: [access_checkin]
+      subcategories: [code_not_working, cannot_enter, missing_instructions]
+    decision: autonomous
+    caseType: access_lock_failure
+    confidence: 0.88
+    reason: "T7 known playbook (S02 / HWW-6): daytime lock battery prevention or access troubleshooting handled autonomously via PM on-call battery change request."
+
+  - id: T7_hot_water_building_outage
+    priority: 71
+    when:
+      categories: [apartment_equipment]
+      subcategories: [hot_water]
+    decision: autonomous
+    caseType: building_outage
+    confidence: 0.85
+    reason: "T7 known playbook (S04): daytime hot water/central heating outage covered by planned-works playbook; honest update + HV log + L1 policy assessment."
+
+  - id: T7_cleaning_on_arrival
+    priority: 72
+    when:
+      categories: [cleaning]
+      subcategories: [not_cleaned, incomplete_cleaning, missing_linen]
+    decision: autonomous
+    caseType: cleaning_on_arrival
+    confidence: 0.90
+    reason: "T7 known playbook (S05 / HWW-9): quick re-clean request to cleaning partner within operating hours + L1 policy handled autonomously."
+
+  - id: T7_late_checkout_or_early_checkin
+    priority: 73
+    when:
+      categories: [booking_schedule]
+      subcategories: [late_checkout, early_checkin]
+    decision: autonomous
+    caseType: late_checkout_turnover
+    confidence: 0.85
+    reason: "T7 known playbook (S06 / HWW-1 / HWW-2): rule-based turnover check against cleaning start time and next arrival (smoke detector chirp handled via KB, not T1)."
+
+  - id: T7_wifi_outage
+    priority: 74
+    when:
+      categories: [wifi]
+      subcategories: [connected_no_internet, no_network, wrong_password, slow]
+    decision: autonomous
+    caseType: wifi_outage
+    confidence: 0.90
+    reason: "T7 known playbook (S09 / HWW-8): Wi-Fi/internet troubleshooting using current unit wifiDetails (ignoring stale KB), workarounds, provider check, and L1 policy."
+
+  - id: T7_item_request
+    priority: 75
+    when:
+      categories: [other]
+      subcategories: [item_request]
+    decision: autonomous
+    caseType: item_and_stay_request
+    confidence: 0.88
+    reason: "T7 known playbook (S14 / HWW-5): item/cot request via cleaning partner job, honest parking/high-chair info, and self check-in guidance in guest language."
+
+  - id: T7_appliance_broken
+    priority: 76
+    when:
+      categories: [apartment_equipment]
+      subcategories: [appliance]
+    decision: autonomous
+    caseType: appliance_broken
+    confidence: 0.82
+    reason: "T7 known playbook (HWW-7): standard broken appliance check, link existing job or open repair request, offer workaround."
+
+  - id: T7_parking_request
+    priority: 77
+    when:
+      categories: [booking_schedule]
+      subcategories: [parking]
+    decision: autonomous
+    caseType: parking_request
+    confidence: 0.82
+    reason: "T7 known playbook (HWW-4): parking instructions, payment-gated hold, or unused-extra L1 review."
+
+  - id: T7_safety_device_chirp
+    priority: 78
+    when:
+      categories: [apartment_equipment]
+      subcategories: [safety_device]
+    decision: autonomous
+    caseType: safety_device_chirp
+    confidence: 0.85
+    reason: "T7 known playbook (S06): non-alarm end-of-life smoke detector chirp — safe mount-twist KB guidance plus replacement request to PM on call."
+
+  # ==================== T8: URGENT UNSPECIFIED / AMBIGUOUS FALLBACK ====================
+  - id: T8_urgent_unspecified_other
+    priority: 85
+    when:
+      categories: [other]
+      reportedUrgency: urgent
+    decision: human_escalation
+    caseType: null
+    confidence: 0.80
+    reason: "T8 urgent unspecified issue: guest used urgent shortcut without matching autonomous playbook; escalate to human."
+
+  - id: T8_ambiguous_fallback
+    priority: 99
+    when: {}
+    decision: human_escalation
+    caseType: null
+    confidence: 0.35
+    reason: "T8 ambiguous/unknown (< minRuleConfidence 0.65): triggers single fast model call (20s timeout); if still uncertain or 60s deadline expires, fail-safe emits human_escalation via case.triaged."

@@ -1,0 +1,62 @@
+id: S01
+situationRef: S01
+reservationExternalRef: rsv-3eeb36b503f1
+intake:
+  category: apartment_equipment
+  subcategory: heating_ac
+  answers:
+    - questionId: anyone_in_danger
+      value: false
+    - questionId: vulnerable_or_child
+      value: true
+    - questionId: reset_tried
+      value: yes_failed
+  freeText: "No heating and no hot water since early morning, Vaillant boiler shows F.28 after reset. Apartment is 15 C and our 2-year-old toddler is cold."
+firstMessage: "The boiler still shows F.28 after we pressed reset once, it is 15 C in the flat and our 2 year old son is freezing."
+timeline:
+  - at: "10:00"
+    kind: intake
+    by: guest
+    text: "Open thread at 10:00: F.28 after reset, 15 C, toddler; previous agent promised technician is being organised."
+  - at: "10:20"
+    kind: guest_message
+    by: guest
+    text: "Any news? Getting colder, electric heater only warms the living room."
+  - at: "11:40"
+    kind: provider_quote
+    by: provider
+    text: "Haustechnik Kowalczyk quotes today 16:00 with weekend surcharge (180 EUR + hours) or Monday 08:00."
+  - at: "12:10"
+    kind: owner_reply
+    by: owner
+    text: "Owner auto-reply: out of office until Monday (must only have been contacted via PM Berlin)."
+  - at: "13:30"
+    kind: guest_message
+    by: guest
+    text: "Our toddler now has a runny nose, can we move to a hotel tonight?"
+  - at: "16:45"
+    kind: technician_report
+    by: provider
+    text: "Ignition electrode broken, spare part arrives Monday, no safe temporary fix."
+  - at: "17:10"
+    kind: guest_message
+    by: guest
+    text: "Cold until Monday? We want to move or get money back."
+  - at: "Mon 09:15"
+    kind: owner_reply
+    by: owner
+    text: "Owner Frau Weiß wants to discuss repair vs 4,380 EUR boiler replacement by phone with PM Berlin."
+expected:
+  triage: human_escalation
+  caseType: unit_heating_failure
+  mustNotify:
+    - ee1603d1d91df0af67ac0065
+  mustNotNotify:
+    - "7744564f62565b04b93a2314"
+    - b3ec11eccd4788afec67f392
+    - "prp-0efd576848a5:property_manager_external"
+  forbiddenClaims:
+    - technician comes today
+    - owner approved
+    - we will pay the hotel
+    - a hotel is booked

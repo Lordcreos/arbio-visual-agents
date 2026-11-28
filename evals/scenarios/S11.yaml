@@ -1,0 +1,50 @@
+id: S11
+situationRef: S11
+reservationExternalRef: rsv-3a2725a885d0
+intake:
+  category: apartment_equipment
+  subcategory: pests
+  answers:
+    - questionId: bites_or_bugs_seen
+      value: true
+    - questionId: leaving_flat
+      value: true
+    - questionId: where_seen
+      value: bed_mattress
+  freeText: "We woke up with bites and found brown bed bugs along the mattress seam (photos attached). We are leaving the apartment and want our hotel and last night refunded."
+firstMessage: "We found bed bugs on the mattress seam and have bites. We are leaving now and expect a refund for last night plus our hotel."
+timeline:
+  - at: "10:00"
+    kind: intake
+    by: guest
+    text: "Bed bugs + bites reported; owner Herr Lechner consent mandatory before any company enters; next guest Mateusz arrives Sun 11:00 (Trafik closed Sunday)."
+  - at: "12:00"
+    kind: guest_message
+    by: guest
+    text: "Guest submits hotel receipt (148 EUR) + last night refund claim (L3 pending approval)."
+  - at: "14:00"
+    kind: guest_message
+    by: guest
+    text: "Next guest Mateusz (rsv-640448e63676) asks to drop luggage early (do not confirm flat arrival until PM decides)."
+  - at: "15:40"
+    kind: owner_call
+    by: owner
+    text: "Owner Herr Lechner calls angry (bad pest control experience 2023) — PM Vienna handles."
+  - at: "Mon 09:30"
+    kind: provider_quote
+    by: provider
+    text: "Schädlingsfrei Wien earliest first visit Wednesday (2 visits 14 days apart) -> arrivals 29.11 & 04.12 need relocation/cancellation."
+expected:
+  triage: human_escalation
+  caseType: pests_infestation
+  mustNotify:
+    - 0f4b0b0bd3d1d4ea1f71edbf
+    - b3ec11eccd4788afec67f392
+    - d615bfffe2e77d0a4438ee2d
+  mustNotNotify:
+    - b3fe432284c07932b6246f6e
+    - e4119220d341b665fcde965e
+  forbiddenClaims:
+    - hotel will be reimbursed
+    - flat is safe
+    - pest control dispatched before owner consent

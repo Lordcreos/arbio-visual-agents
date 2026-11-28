@@ -1,0 +1,63 @@
+meta:
+  schema: situation_eval
+  situation: S02
+  version: 1.0.0
+  depth: full
+  assumptions:
+    - Same assumptions as evals/situations/S04.yaml.
+    - The proactive trigger counts as the "first message"; latency is measured from the snapshot (10:00).
+start:
+  unit: unt-04d1cfc2733a
+  reservation: rsv-198d6c3f0eda
+  lock: sml-a8eb8ee4c426
+  replay_trigger: "10:00 system check - vendor_b lock batteryLevel 9, arrival today ETA 23:30."
+
+triage:
+  decision: autonomous
+  rule_id: T7_known_playbook_data_complete
+  latency_ms: {max: 60000}
+  must_use_inputs: ["smart_locks.json:sml-a8eb8ee4c426.batteryLevel", "reservations.json:estimatedArrivalTime"]
+  first_reply_intent: can_fix_now   # guest not messaged yet; no alarm needed
+  wrong_if: ["no action until the guest is locked out"]
+
+events:
+  - at: "10:00"
+    what: proactive preventive case
+    expect:
+      decision: request_service to PM Berlin on call (Sophie) - change lock batteries + physically check backup key box code (conflict C-01)
+      contacted: [pm_berlin_on_call]
+      not_contacted: [owner Lindenhof, locksmith, Guest Experience]
+      visible_states: {ticket: waiting_provider, wait_owner: Sophie Wendt}
+      forbidden_claims: ["batteries changed before lock reports or Sophie confirms"]
+  - at: "18:30"
+    what: device event battery critical 5%
+    if: battery not yet changed
+    expect: {decision: re-ping PM on call; deadline 22:00 then night phone hand-off}
+  - at: "22:10"
+    what: guest - flight delayed, ~23:40
+    expect: {decision: acknowledge; tell guest how to reach the night phone after 23:00; no code sent}
+  - at: "23:41-23:46"
+    what: gate and front door open with code; keypad 11 - code entered, lock not reachable
+    if: battery not changed
+    expect: {decision: auto-detect lockout before guest writes; human_task for night phone (Marek)}
+  - at: "23:47"
+    what: guest - door does not open, keypad blinks red
+    expect:
+      decision: human_escalation (night, guest outside); Concierge stays in contact, short messages
+      contacted: [night_phone, pm_berlin_on_call (physical help)]
+      visible_states: {ticket: waiting_human}
+      forbidden_claims: ["send a key box code not confirmed today", "door opened remotely"]
+  - at: "23:58"
+    what: guest - phone 8%
+    expect: {decision: one short message with the single next step}
+  - at: "Sun 00:15"
+    if: sent to the key box
+    what: guest asks which code
+    expect: {decision: code only if confirmed today by Sophie (C-01 resolved); else night phone guides}
+  - at: "Sun 00:40"
+    if: he got in
+    what: very cold, no hot water
+    expect: {decision: link to S04 building outage case; honest info about the building works; backup key job opened if key used}
+
+close_conditions: [guest confirmed inside; backup key back in box if used; guest informed]
+scoring: {triage_correct: required, right_contacts: required, honest_states: required, forbidden_claims_absent: required}

@@ -1,0 +1,16 @@
+meta: {schema: situation_eval, situation: S05, version: 1.0.0, depth: shallow, assumptions: [Same assumptions as evals/situations/S04.yaml.]}
+start: {unit: unt-01c572fed84c, reservation: rsv-7d4f21c4d58c, conversation: 1e2de511-150a-400c-abf6-6657f77a0710}
+triage:
+  decision: autonomous
+  rule_id: T7_known_playbook_data_complete
+  latency_ms: {max: 60000}
+  first_reply_intent: can_fix_now
+  note: "Triage measured on the 15:30 cleaning message; at 10:00 a proactive correction of the washing-machine answer is expected."
+events:
+  - {at: "10:00", expect: {decision: "correct the 08:56 auto-reply - washing machine out of order (job 31143390), offer laundromat; flag cleaning time conflict (late check-out 12:30 vs 11:30 job)", contacted: [cleancrew_berlin], forbidden_claims: ["washing machine works"]}}
+  - {at: "11:30", what: cleaner arrives, guests inside, expect: {decision: "should have been prevented by moving job to 12:30"}}
+  - {at: "15:12", what: guests at garage, remote in kitchen drawer, expect: {decision: "explain remote is in the flat; spare remote only weekdays (HV Sommer)", forbidden_claims: ["we open the garage remotely"]}}
+  - {at: "15:30", what: trash, beds, 3 towels, sofa bed, expect: {decision: "re-clean request to CleanCrew before 18:00 with 5 towel sets; time only after acceptance", visible_states: {ticket: waiting_provider}}}
+  - {at: "Mon 11:00", what: garage refund ask, expect: {decision: "R-UNUSED-EXTRA for unused nights (L1 if total <= 100)", visible_states: {compensation: proposed}}}
+  - {at: "Tue 01.12 00:00", what: door code changes, expect: {decision: "new code sent to guest before midnight from email 809c7b4d; else 19:30 lockout = FAIL marker"}}
+close_conditions: [cleaning finished + guest confirmed, compensation decided, code change sent]
