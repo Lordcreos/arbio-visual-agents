@@ -1,0 +1,124 @@
+import type { TranslationDictionary } from './en';
+
+export const de: TranslationDictionary = {
+  // App & shell
+  'app.name': 'Arbio Visual Agents',
+  'app.skip_to_content': 'Zum Hauptinhalt springen',
+  'app.loading': 'Wird geladen…',
+  'app.sign_out': 'Abmelden',
+  'app.language_label': 'Sprache',
+  'app.theme_label': 'Design',
+  'app.theme_light': 'Hell',
+  'app.theme_dark': 'Dunkel',
+  'app.theme_system': 'System',
+  'app.not_found_title': 'Seite nicht gefunden',
+  'app.not_found_description': 'Die angeforderte Seite existiert nicht.',
+  'app.back_home': 'Zurück zur Startseite',
+  'app.signed_in_as': 'Angemeldet als {{name}} ({{role}})',
+
+  // Locales
+  'locales.en': 'English',
+  'locales.es': 'Español',
+  'locales.de': 'Deutsch',
+
+  // Roles
+  'roles.guest': 'Gast',
+  'roles.auditor': 'Prüfer',
+  'roles.admin': 'Administrator',
+
+  // Navigation
+  'nav.primary_label': 'Hauptnavigation',
+  'nav.guest_home': 'Gästeportal',
+  'nav.audit_board': 'Prüfkonsole',
+
+  // Login
+  'login.title': 'Anmelden',
+  'login.subtitle': 'Melde dich mit deinem Gäste- oder Prüferkonto an.',
+  'login.email_label': 'E-Mail',
+  'login.email_placeholder': 'du@beispiel.de',
+  'login.password_label': 'Passwort',
+  'login.password_placeholder': 'Passwort eingeben',
+  'login.submit': 'Anmelden',
+  'login.submitting': 'Anmeldung läuft…',
+
+  // Agents
+  'agents.concierge.name': 'Concierge',
+  'agents.concierge.role': 'Gästekoordination und Hauptansprechpartner',
+  'agents.operations.name': 'Betrieb',
+  'agents.operations.role': 'Wartung, Reinigung und Koordination vor Ort',
+  'agents.compensation.name': 'Kulanz',
+  'agents.compensation.role': 'Richtliniengeprüfte Gutscheine, Rabatte und Erstattungsvorschläge',
+  'agents.verifier.name': 'Prüfagent',
+  'agents.verifier.role': 'Prüfung von Nachweisen, Richtlinien und Abschlusskriterien',
+
+  // Agent statuses
+  'agents.status.idle': 'Bereit',
+  'agents.status.working': 'Aktiv',
+  'agents.status.waiting': 'Wartend',
+  'agents.status.awaiting_review': 'Prüfung ausstehend',
+  'agents.status.human_control': 'Menschliche Kontrolle',
+  'agents.status.blocked': 'Blockiert',
+  'agents.status.error': 'Fehler',
+  'agents.status.done': 'Erledigt',
+
+  // Guest public case statuses
+  'guest.status.received': 'Eingegangen',
+  'guest.status.triaging': 'Anfrage wird geprüft',
+  'guest.status.being_handled': 'In Bearbeitung',
+  'guest.status.awaiting_staff_review': 'Wartet auf Teamprüfung',
+  'guest.status.escalated_to_team': 'An unser Team weitergeleitet',
+  'guest.status.human_agent': 'Ein Teammitglied hilft dir weiter',
+  'guest.status.waiting_on_you': 'Wartet auf deine Antwort',
+  'guest.status.service_requested': 'Service angefragt',
+  'guest.status.service_confirmed': 'Service bestätigt',
+  'guest.status.verifying': 'Lösung wird geprüft',
+  'guest.status.resolved': 'Gelöst',
+  'guest.status.reopened': 'Wieder geöffnet',
+
+  // Guest triage labels
+  'guest.triage.pending': 'Schnellster Lösungsweg wird ermittelt',
+  'guest.triage.assistant': 'Bearbeitet durch unser virtuelles Assistententeam',
+  'guest.triage.assistant_with_staff_review': 'Bearbeitet durch unser Assistententeam mit Teamprüfung',
+  'guest.triage.staff_team': 'Direkt bearbeitet durch unser Team',
+
+  // Placeholder pages
+  'guest.home.title': 'Gästeportal',
+  'guest.home.placeholder': 'Die geführte Problemmeldung wird hier in WP-P2 eingebunden.',
+  'guest.case.title': 'Fall {{id}}',
+  'guest.case.placeholder': 'Fallstatus, Chat und Kulanzleistungen für Gäste werden hier in WP-P3 eingebunden.',
+  'guest.case.back_to_portal': 'Zurück zum Gästeportal',
+  'audit.board.title': 'Prüfkonsole',
+  'audit.board.placeholder': 'Die vier Agentenkarten, das Kanban-Board und die Entscheidungsliste werden hier in WP-P4 eingebunden.',
+  'audit.board.agents_heading': 'Agenten',
+  'audit.case.title': 'Prüffall {{id}}',
+  'audit.case.placeholder': 'Zeitachse, Freigabeentscheidungen und Übernahmesteuerung werden hier in WP-P5 eingebunden.',
+  'audit.case.back_to_board': 'Zurück zur Prüfkonsole',
+
+  // Live feed status
+  'feed.status.idle': 'Live-Updates inaktiv',
+  'feed.status.connecting': 'Verbindung zu Live-Updates wird hergestellt…',
+  'feed.status.live': 'Live-Updates verbunden',
+  'feed.status.reconnecting': 'Verbindung zu Live-Updates wird wiederhergestellt…',
+  'feed.status.error': 'Live-Updates nicht verfügbar',
+  'feed.reconnect': 'Erneut verbinden',
+
+  // Errors
+  'errors.unauthorized': 'Deine Sitzung fehlt oder ist abgelaufen. Bitte melde dich erneut an.',
+  'errors.forbidden': 'Du hast keine Berechtigung für diese Ressource.',
+  'errors.not_found': 'Die angeforderte Ressource wurde nicht gefunden.',
+  'errors.conflict': 'Dieser Eintrag wurde anderweitig geändert. Bitte neu laden und erneut versuchen.',
+  'errors.invalid': 'Die Anfrage konnte nicht verarbeitet werden. Bitte Eingaben prüfen.',
+  'errors.rate_limited': 'Zu viele Anfragen. Bitte warte kurz und versuche es erneut.',
+  'errors.config_missing': 'Erforderliche Serverkonfiguration fehlt.',
+  'errors.upstream_failed': 'Ein erforderlicher Dienst ist vorübergehend nicht erreichbar. Bitte erneut versuchen.',
+  'errors.internal': 'Auf unserer Seite ist ein Fehler aufgetreten. Bitte erneut versuchen.',
+  'errors.network': 'Server nicht erreichbar. Bitte Verbindung prüfen und erneut versuchen.',
+  'errors.invalid_response': 'Unerwartete Antwort vom Server erhalten.',
+  'errors.invalid_credentials': 'Ungültige E-Mail-Adresse oder falsches Passwort.',
+  'errors.auth_failed': 'Anmeldung fehlgeschlagen. Bitte erneut versuchen.',
+  'errors.unknown': 'Ein unerwarteter Fehler ist aufgetreten.',
+  'errors.env_missing_title': 'Anwendungskonfiguration fehlt',
+  'errors.env_missing_description': 'Diese Anwendung benötigt gültige Umgebungsvariablen und startet ohne sie nicht.',
+  'errors.env_missing_vars': 'Fehlende oder ungültige Variablen: {{vars}}',
+  'errors.env_missing_hint': 'Kopiere .env.example nach .env im Projektstamm und setze die erforderlichen VITE_*-Werte.',
+};

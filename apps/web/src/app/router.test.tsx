@@ -1,0 +1,196 @@
+import { render, screen, waitFor } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { MemoryRouter } from 'react-router';
+import { describe, expect, it, vi } from 'vitest';
+import { ROLE_HOME, type Role } from '@arbio/contracts';
+import { App } from '../App';
+import {
+  AuthProvider,
+  type AuthClientLike,
+  type AuthSessionSnapshot,
+  type MeData,
+} from '../auth/AuthProvider';
+import { WebConfigError } from '../config/env';
+import { I18nProvider } from '../i18n';
+import type { ApiClient } from '../lib/api-client';
+import { ThemeProvider } from '../theme/ThemeProvider';
+import { AppRouter } from './AppRouter';
+
+const GUEST_ME: MeData = {
+  userId: '11111111-1111-4111-8111-111111111111',
+  organizationId: '22222222-2222-4222-8222-222222222222',
+  role: 'guest',
+  displayName: 'Alex Guest',
+  uiLocale: 'en',
+  home: ROLE_HOME.guest,
+};
+
+const AUDITOR_ME: MeData = {
+  userId: '33333333-3333-4333-8333-333333333333',
+  organizationId: '22222222-2222-4222-8222-222222222222',
+  role: 'auditor',
+  displayName: 'Sam Auditor',
+  uiLocale: 'en',
+  home: ROLE_HOME.auditor,
+};
+
+function createFakeAuth(initialSession: AuthSessionSnapshot | null): AuthClientLike {
+  return {
+    auth: {
+      getSession: vi.fn().mockResolvedValue({
+        data: { session: initialSession },
+        error: null,
+      }),
+      signInWithPassword: vi.fn().mockResolvedValue({
+        data: {
+          session: {
+            access_token: 'signed-in-token',
+            user: { id: '33333333-3333-4333-8333-333333333333' },
+          },
+        },
+        error: null,
+      }),
+      signOut: vi.fn().mockResolvedValue({ error: null }),
+      onAuthStateChange: vi.fn().mockReturnValue({
+        data: { subscription: { unsubscribe: vi.fn() } },
+      }),
+    },
+  };
+}
+
+function createFakeApi(me: MeData): ApiClient {
+  return {
+    getMe: vi.fn().mockResolvedValue(me),
+  } as unknown as ApiClient;
+}
+
+function renderWithRouter(
+  initialPath: string,
+  options: {
+    session: AuthSessionSnapshot | null;
+    me: MeData;
+  },
+) {
+  const authClient = createFakeAuth(options.session);
+  const apiClient = createFakeApi(options.me);
+
+  render(
+    <ThemeProvider initialTheme="light">
+      <I18nProvider initialLocale="en">
+        <AuthProvider authClient={authClient} apiClient={apiClient}>
+          <MemoryRouter initialEntries={[initialPath]}>
+            <AppRouter />
+          </MemoryRouter>
+        </AuthProvider>
+      </I18nProvider>
+    </ThemeProvider>,
+  );
+
+  return { authClient, apiClient };
+}
+
+describe('AppRouter auth & route guards', () => {
+  it('redirects unauthenticated users from protected routes to /login', async () => {
+    renderWithRouter('/audit', { session: null, me: AUDITOR_ME });
+
+    expect(await screen.findByRole('heading', { name: 'Sign in' })).toBeInTheDocument();
+  });
+
+  it('redirects authenticated users across mismatched role routes using ROLE_HOME', async () => {
+    const guestSession: AuthSessionSnapshot = {
+      access_token: 'guest-token',
+      user: { id: GUEST_ME.userId },
+    };
+
+    renderWithRouter('/audit', { session: guestSession, me: GUEST_ME });
+    expect(await screen.findByRole('heading', { name: 'Guest portal' })).toBeInTheDocument();
+  });
+
+  it('allows auditors into /audit and renders all four contract agents', async () => {
+    const auditorSession: AuthSessionSnapshot = {
+      access_token: 'auditor-token',
+      user: { id: AUDITOR_ME.userId },
+    };
+
+    renderWithRouter('/audit', { session: auditorSession, me: AUDITOR_ME });
+
+    expect(await screen.findByRole('heading', { name: 'Auditor console' })).toBeInTheDocument();
+    expect(screen.getByText('Concierge')).toBeInTheDocument();
+    expect(screen.getByText('Operations')).toBeInTheDocument();
+    expect(screen.getByText('Compensation')).toBeInTheDocument();
+    expect(screen.getByText('Verifier')).toBeInTheDocument();
+  });
+
+  it('signs in with email/password, calls GET /api/me, and navigates to ROLE_HOME', async () => {
+    const user = userEvent.setup();
+    const { authClient, apiClient } = renderWithRouter('/login', {
+      session: null,
+      me: AUDITOR_ME,
+    });
+
+    await screen.findByRole('heading', { name: 'Sign in' });
+
+    await user.type(screen.getByLabelText('Email'), 'auditor@arbio.test');
+    await user.type(screen.getByLabelText('Password'), 'secret-pass');
+    await user.click(screen.getByRole('button', { name: 'Sign in' }));
+
+    await waitFor(() => {
+      expect(screen.getByRole('heading', { name: 'Auditor console' })).toBeInTheDocument();
+    });
+
+    expect(authClient.auth.signInWithPassword).toHaveBeenCalledWith({
+      email: 'auditor@arbio.test',
+      password: 'secret-pass',
+    });
+    expect(apiClient.getMe).toHaveBeenCalledTimes(1);
+  });
+
+  it('renders parameterized case placeholder routes for authorized roles', async () => {
+    const cases: Array<{ path: string; me: MeData; heading: string; role: Role }> = [
+      { path: '/guest/case/ARB-1042', me: GUEST_ME, heading: 'Case ARB-1042', role: 'guest' },
+      { path: '/audit/case/ARB-2099', me: AUDITOR_ME, heading: 'Audit case ARB-2099', role: 'auditor' },
+    ];
+
+    for (const entry of cases) {
+      const { unmount } = render(
+        <ThemeProvider initialTheme="light">
+          <I18nProvider initialLocale="en">
+            <AuthProvider
+              authClient={createFakeAuth({
+                access_token: `${entry.role}-token`,
+                user: { id: entry.me.userId },
+              })}
+              apiClient={createFakeApi(entry.me)}
+            >
+              <MemoryRouter initialEntries={[entry.path]}>
+                <AppRouter />
+              </MemoryRouter>
+            </AuthProvider>
+          </I18nProvider>
+        </ThemeProvider>,
+      );
+
+      expect(await screen.findByRole('heading', { name: entry.heading })).toBeInTheDocument();
+      unmount();
+    }
+  });
+
+  it('fails loudly in the UI when required VITE_* configuration is missing', () => {
+    const consoleSpy = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+
+    render(
+      <App
+        envResult={{
+          ok: false,
+          error: new WebConfigError(['VITE_SUPABASE_URL', 'VITE_SUPABASE_ANON_KEY']),
+        }}
+      />,
+    );
+
+    expect(screen.getByRole('alert')).toHaveTextContent('Application configuration is missing');
+    expect(screen.getByRole('alert')).toHaveTextContent(
+      'VITE_SUPABASE_URL, VITE_SUPABASE_ANON_KEY',
+    );
+    expect(consoleSpy).toHaveBeenCalledTimes(1);
+  });
+});

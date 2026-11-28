@@ -1,0 +1,57 @@
+@import "tailwindcss";
+@import "./tokens.css";
+
+@theme {
+  --color-bg: #f8f9fa;
+  --color-surface: #ffffff;
+  --color-surface-elevated: #ffffff;
+  --color-surface-subtle: #f1f3f5;
+  --color-text: #111827;
+  --color-text-muted: #4b5563;
+  --color-text-inverse: #ffffff;
+  --color-border: #d1d5db;
+  --color-border-strong: #9ca3af;
+  --color-accent: #1f2937;
+  --color-accent-hover: #111827;
+  --color-accent-text: #ffffff;
+  --color-accent-subtle: #e5e7eb;
+  --color-focus-ring: #2563eb;
+
+  --color-status-ok: #15803d;
+  --color-status-ok-bg: #dcfce7;
+  --color-status-warn: #854d0e;
+  --color-status-warn-bg: #fef9c3;
+  --color-status-error: #b91c1c;
+  --color-status-error-bg: #fee2e2;
+  --color-status-info: #1d4ed8;
+  --color-status-info-bg: #dbeafe;
+
+  --color-agent-concierge: #1d4ed8;
+  --color-agent-operations: #0f766e;
+  --color-agent-compensation: #9a3412;
+  --color-agent-verifier: #6d28d9;
+
+  --font-sans: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  --font-mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+}
+
+@layer base {
+  html {
+    font-family: var(--font-sans);
+    background-color: var(--color-bg);
+    color: var(--color-text);
+    -webkit-font-smoothing: antialiased;
+  }
+
+  body {
+    margin: 0;
+    min-height: 100dvh;
+    background-color: var(--color-bg);
+    color: var(--color-text);
+  }
+
+  :where(a, button, input, select, textarea, [tabindex]:not([tabindex="-1"])):focus-visible {
+    outline: 2px solid var(--color-focus-ring);
+    outline-offset: 2px;
+  }
+}

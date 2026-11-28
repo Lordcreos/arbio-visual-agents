@@ -1,0 +1,472 @@
+import {
+  ApiError,
+  AuditBoardResponse,
+  AuditCaseResponse,
+  ConversationControl,
+  EscalateRequest,
+  EventsPageResponse,
+  GuestCaseResponse,
+  GuestCatalog,
+  GuestReservationsResponse,
+  HumanTask,
+  MeResponse,
+  PublicCase,
+  ReleaseRequest,
+  ReviewDecision,
+  ReviewDecisionInput,
+  SaveIntakeDraftRequest,
+  SaveIntakeDraftResponse,
+  SendMessageRequest,
+  SendMessageResponse,
+  ServiceAcceptanceRequest,
+  ServiceRequest,
+  SubmitIntakeRequest,
+  SubmitIntakeResponse,
+  TakeoverRequest,
+  VoiceSessionResponse,
+  type ApiError as ApiErrorPayload,
+  type AuditBoardResponse as AuditBoardResponseType,
+  type ConversationControl as ConversationControlType,
+  type GuestCatalog as GuestCatalogType,
+  type HumanTask as HumanTaskType,
+  type ReviewDecision as ReviewDecisionType,
+  type ReviewDecisionInput as ReviewDecisionInputType,
+  type ServiceRequest as ServiceRequestType,
+} from '@arbio/contracts';
+import { z } from 'zod';
+
+export type MeResponseType = z.infer<typeof MeResponse>;
+export type GuestReservationsResponseType = z.infer<typeof GuestReservationsResponse>;
+export type SaveIntakeDraftRequestType = z.infer<typeof SaveIntakeDraftRequest>;
+export type SaveIntakeDraftResponseType = z.infer<typeof SaveIntakeDraftResponse>;
+export type SubmitIntakeRequestType = z.infer<typeof SubmitIntakeRequest>;
+export type SubmitIntakeResponseType = z.infer<typeof SubmitIntakeResponse>;
+export type GuestCaseResponseType = z.infer<typeof GuestCaseResponse>;
+export type SendMessageRequestType = z.infer<typeof SendMessageRequest>;
+export type SendMessageResponseType = z.infer<typeof SendMessageResponse>;
+export type EventsPageResponseType = z.infer<typeof EventsPageResponse>;
+export type VoiceSessionResponseType = z.infer<typeof VoiceSessionResponse>;
+export type AuditCaseResponseType = z.infer<typeof AuditCaseResponse>;
+export type EscalateRequestType = z.infer<typeof EscalateRequest>;
+export type TakeoverRequestType = z.infer<typeof TakeoverRequest>;
+export type ReleaseRequestType = z.infer<typeof ReleaseRequest>;
+export type ServiceAcceptanceRequestType = z.infer<typeof ServiceAcceptanceRequest>;
+
+export type ApiErrorCode = ApiErrorPayload['error']['code'];
+
+const GuestCasesResponse = z.object({
+  cases: z.array(PublicCase),
+});
+export type GuestCasesResponseType = z.infer<typeof GuestCasesResponse>;
+
+export interface ApiClientErrorInit {
+  readonly status: number;
+  readonly code: ApiErrorCode;
+  readonly messageKey: string;
+  readonly detail: string | null;
+  readonly currentVersion?: number | null;
+}
+
+export class ApiClientError extends Error {
+  readonly status: number;
+  readonly code: ApiErrorCode;
+  readonly messageKey: string;
+  readonly detail: string | null;
+  readonly currentVersion: number | null;
+
+  constructor(init: ApiClientErrorInit) {
+    super(init.detail ?? init.messageKey);
+    this.name = 'ApiClientError';
+    this.status = init.status;
+    this.code = init.code;
+    this.messageKey = init.messageKey;
+    this.detail = init.detail;
+    this.currentVersion = init.currentVersion ?? null;
+  }
+}
+
+export interface ApiClientConfig {
+  readonly baseUrl: string;
+  readonly getAccessToken: () => Promise<string | null> | string | null;
+  readonly fetchImpl?: typeof fetch;
+}
+
+const HTTP_METHOD = {
+  GET: 'GET',
+  POST: 'POST',
+  PUT: 'PUT',
+} as const;
+type HttpMethod = (typeof HTTP_METHOD)[keyof typeof HTTP_METHOD];
+
+interface RequestOptions<TResponse> {
+  readonly method: HttpMethod;
+  readonly path: string;
+  readonly query?: Record<string, string | number | undefined>;
+  readonly body?: unknown;
+  readonly responseSchema: z.ZodType<TResponse>;
+  readonly signal?: AbortSignal;
+}
+
+function mapStatusToError(status: number): { code: ApiErrorCode; messageKey: string } {
+  switch (status) {
+    case 401:
+      return { code: 'unauthorized', messageKey: 'errors.unauthorized' };
+    case 403:
+      return { code: 'forbidden', messageKey: 'errors.forbidden' };
+    case 404:
+      return { code: 'not_found', messageKey: 'errors.not_found' };
+    case 409:
+      return { code: 'conflict', messageKey: 'errors.conflict' };
+    case 429:
+      return { code: 'rate_limited', messageKey: 'errors.rate_limited' };
+    case 400:
+    case 422:
+      return { code: 'invalid', messageKey: 'errors.invalid' };
+    case 502:
+    case 503:
+    case 504:
+      return { code: 'upstream_failed', messageKey: 'errors.upstream_failed' };
+    default:
+      return { code: 'internal', messageKey: 'errors.internal' };
+  }
+}
+
+function isAbortError(err: unknown): boolean {
+  return err instanceof DOMException
+    ? err.name === 'AbortError'
+    : err instanceof Error && err.name === 'AbortError';
+}
+
+function encodeSegment(segment: string): string {
+  return encodeURIComponent(segment);
+}
+
+export interface ApiClient {
+  getMe: (signal?: AbortSignal) => Promise<MeResponseType>;
+  getGuestReservations: (signal?: AbortSignal) => Promise<GuestReservationsResponseType>;
+  getGuestCatalog: (signal?: AbortSignal) => Promise<GuestCatalogType>;
+  saveIntakeDraft: (
+    intakeId: string,
+    body: SaveIntakeDraftRequestType,
+    signal?: AbortSignal,
+  ) => Promise<SaveIntakeDraftResponseType>;
+  submitIntake: (
+    intakeId: string,
+    body: SubmitIntakeRequestType,
+    signal?: AbortSignal,
+  ) => Promise<SubmitIntakeResponseType>;
+  getGuestCases: (signal?: AbortSignal) => Promise<GuestCasesResponseType>;
+  getGuestCase: (caseId: string, signal?: AbortSignal) => Promise<GuestCaseResponseType>;
+  sendGuestMessage: (
+    conversationId: string,
+    body: SendMessageRequestType,
+    signal?: AbortSignal,
+  ) => Promise<SendMessageResponseType>;
+  getGuestUpdates: (
+    caseId: string,
+    afterSeq: number,
+    signal?: AbortSignal,
+  ) => Promise<EventsPageResponseType>;
+  createVoiceSession: (
+    conversationId: string,
+    signal?: AbortSignal,
+  ) => Promise<VoiceSessionResponseType>;
+  getAuditBoard: (signal?: AbortSignal) => Promise<AuditBoardResponseType>;
+  getAuditCase: (caseId: string, signal?: AbortSignal) => Promise<AuditCaseResponseType>;
+  getAuditEvents: (afterSeq: number, signal?: AbortSignal) => Promise<EventsPageResponseType>;
+  submitReviewDecision: (
+    requestId: string,
+    body: ReviewDecisionInputType,
+    signal?: AbortSignal,
+  ) => Promise<ReviewDecisionType>;
+  escalateCase: (
+    caseId: string,
+    body: EscalateRequestType,
+    signal?: AbortSignal,
+  ) => Promise<HumanTaskType>;
+  takeoverConversation: (
+    conversationId: string,
+    body: TakeoverRequestType,
+    signal?: AbortSignal,
+  ) => Promise<ConversationControlType>;
+  releaseConversation: (
+    conversationId: string,
+    body: ReleaseRequestType,
+    signal?: AbortSignal,
+  ) => Promise<ConversationControlType>;
+  sendAuditorMessage: (
+    conversationId: string,
+    body: SendMessageRequestType,
+    signal?: AbortSignal,
+  ) => Promise<SendMessageResponseType>;
+  recordServiceAcceptance: (
+    serviceRequestId: string,
+    body: ServiceAcceptanceRequestType,
+    signal?: AbortSignal,
+  ) => Promise<ServiceRequestType>;
+}
+
+/**
+ * Typed HTTP client for API_ROUTES.
+ * Attaches Supabase Bearer token and validates every response against @arbio/contracts zod schemas.
+ */
+export function createApiClient(config: ApiClientConfig): ApiClient {
+  const baseUrl = config.baseUrl.replace(/\/+$/, '');
+  const fetchFn = config.fetchImpl ?? globalThis.fetch.bind(globalThis);
+
+  async function request<TResponse>(options: RequestOptions<TResponse>): Promise<TResponse> {
+    const token = await config.getAccessToken();
+    if (!token) {
+      throw new ApiClientError({
+        status: 401,
+        code: 'unauthorized',
+        messageKey: 'errors.unauthorized',
+        detail: 'Missing access token',
+      });
+    }
+
+    const url = new URL(`${baseUrl}${options.path}`);
+    if (options.query) {
+      for (const [key, value] of Object.entries(options.query)) {
+        if (value !== undefined) {
+          url.searchParams.set(key, String(value));
+        }
+      }
+    }
+
+    const headers: Record<string, string> = {
+      Accept: 'application/json',
+      Authorization: `Bearer ${token}`,
+    };
+
+    let serializedBody: string | undefined;
+    if (options.body !== undefined) {
+      headers['Content-Type'] = 'application/json';
+      serializedBody = JSON.stringify(options.body);
+    }
+
+    let response: Response;
+    try {
+      response = await fetchFn(url.toString(), {
+        method: options.method,
+        headers,
+        body: serializedBody,
+        signal: options.signal,
+      });
+    } catch (err) {
+      if (isAbortError(err)) {
+        throw err;
+      }
+      throw new ApiClientError({
+        status: 0,
+        code: 'upstream_failed',
+        messageKey: 'errors.network',
+        detail: err instanceof Error ? err.message : 'Network error',
+      });
+    }
+
+    let rawJson: unknown = null;
+    try {
+      rawJson = await response.json();
+    } catch {
+      rawJson = null;
+    }
+
+    if (!response.ok) {
+      const parsedError = ApiError.safeParse(rawJson);
+      if (parsedError.success) {
+        throw new ApiClientError({
+          status: response.status,
+          code: parsedError.data.error.code,
+          messageKey: parsedError.data.error.messageKey,
+          detail: parsedError.data.error.detail,
+          currentVersion: parsedError.data.error.currentVersion ?? null,
+        });
+      }
+      const mapped = mapStatusToError(response.status);
+      throw new ApiClientError({
+        status: response.status,
+        code: mapped.code,
+        messageKey: mapped.messageKey,
+        detail: `HTTP ${response.status}`,
+      });
+    }
+
+    const validated = options.responseSchema.safeParse(rawJson);
+    if (!validated.success) {
+      throw new ApiClientError({
+        status: response.status,
+        code: 'invalid',
+        messageKey: 'errors.invalid_response',
+        detail: validated.error.message,
+      });
+    }
+
+    return validated.data;
+  }
+
+  return {
+    getMe: (signal) =>
+      request({
+        method: HTTP_METHOD.GET,
+        path: '/api/me',
+        responseSchema: MeResponse,
+        signal,
+      }),
+
+    getGuestReservations: (signal) =>
+      request({
+        method: HTTP_METHOD.GET,
+        path: '/api/guest/reservations',
+        responseSchema: GuestReservationsResponse,
+        signal,
+      }),
+
+    getGuestCatalog: (signal) =>
+      request({
+        method: HTTP_METHOD.GET,
+        path: '/api/guest/catalog',
+        responseSchema: GuestCatalog,
+        signal,
+      }),
+
+    saveIntakeDraft: (intakeId, body, signal) =>
+      request({
+        method: HTTP_METHOD.PUT,
+        path: `/api/guest/intakes/${encodeSegment(intakeId)}`,
+        body: SaveIntakeDraftRequest.parse(body),
+        responseSchema: SaveIntakeDraftResponse,
+        signal,
+      }),
+
+    submitIntake: (intakeId, body, signal) =>
+      request({
+        method: HTTP_METHOD.POST,
+        path: `/api/guest/intakes/${encodeSegment(intakeId)}/submit`,
+        body: SubmitIntakeRequest.parse(body),
+        responseSchema: SubmitIntakeResponse,
+        signal,
+      }),
+
+    getGuestCases: (signal) =>
+      request({
+        method: HTTP_METHOD.GET,
+        path: '/api/guest/cases',
+        responseSchema: GuestCasesResponse,
+        signal,
+      }),
+
+    getGuestCase: (caseId, signal) =>
+      request({
+        method: HTTP_METHOD.GET,
+        path: `/api/guest/cases/${encodeSegment(caseId)}`,
+        responseSchema: GuestCaseResponse,
+        signal,
+      }),
+
+    sendGuestMessage: (conversationId, body, signal) =>
+      request({
+        method: HTTP_METHOD.POST,
+        path: `/api/guest/conversations/${encodeSegment(conversationId)}/messages`,
+        body: SendMessageRequest.parse(body),
+        responseSchema: SendMessageResponse,
+        signal,
+      }),
+
+    getGuestUpdates: (caseId, afterSeq, signal) =>
+      request({
+        method: HTTP_METHOD.GET,
+        path: `/api/guest/cases/${encodeSegment(caseId)}/updates`,
+        query: { afterSeq },
+        responseSchema: EventsPageResponse,
+        signal,
+      }),
+
+    createVoiceSession: (conversationId, signal) =>
+      request({
+        method: HTTP_METHOD.POST,
+        path: `/api/guest/conversations/${encodeSegment(conversationId)}/voice-session`,
+        responseSchema: VoiceSessionResponse,
+        signal,
+      }),
+
+    getAuditBoard: (signal) =>
+      request({
+        method: HTTP_METHOD.GET,
+        path: '/api/audit/board',
+        responseSchema: AuditBoardResponse,
+        signal,
+      }),
+
+    getAuditCase: (caseId, signal) =>
+      request({
+        method: HTTP_METHOD.GET,
+        path: `/api/audit/cases/${encodeSegment(caseId)}`,
+        responseSchema: AuditCaseResponse,
+        signal,
+      }),
+
+    getAuditEvents: (afterSeq, signal) =>
+      request({
+        method: HTTP_METHOD.GET,
+        path: '/api/audit/events',
+        query: { afterSeq },
+        responseSchema: EventsPageResponse,
+        signal,
+      }),
+
+    submitReviewDecision: (requestId, body, signal) =>
+      request({
+        method: HTTP_METHOD.POST,
+        path: `/api/audit/reviews/${encodeSegment(requestId)}/decision`,
+        body: ReviewDecisionInput.parse(body),
+        responseSchema: ReviewDecision,
+        signal,
+      }),
+
+    escalateCase: (caseId, body, signal) =>
+      request({
+        method: HTTP_METHOD.POST,
+        path: `/api/audit/cases/${encodeSegment(caseId)}/escalate`,
+        body: EscalateRequest.parse(body),
+        responseSchema: HumanTask,
+        signal,
+      }),
+
+    takeoverConversation: (conversationId, body, signal) =>
+      request({
+        method: HTTP_METHOD.POST,
+        path: `/api/audit/conversations/${encodeSegment(conversationId)}/takeover`,
+        body: TakeoverRequest.parse(body),
+        responseSchema: ConversationControl,
+        signal,
+      }),
+
+    releaseConversation: (conversationId, body, signal) =>
+      request({
+        method: HTTP_METHOD.POST,
+        path: `/api/audit/conversations/${encodeSegment(conversationId)}/release`,
+        body: ReleaseRequest.parse(body),
+        responseSchema: ConversationControl,
+        signal,
+      }),
+
+    sendAuditorMessage: (conversationId, body, signal) =>
+      request({
+        method: HTTP_METHOD.POST,
+        path: `/api/audit/conversations/${encodeSegment(conversationId)}/messages`,
+        body: SendMessageRequest.parse(body),
+        responseSchema: SendMessageResponse,
+        signal,
+      }),
+
+    recordServiceAcceptance: (serviceRequestId, body, signal) =>
+      request({
+        method: HTTP_METHOD.POST,
+        path: `/api/audit/service-requests/${encodeSegment(serviceRequestId)}/acceptance`,
+        body: ServiceAcceptanceRequest.parse(body),
+        responseSchema: ServiceRequest,
+        signal,
+      }),
+  };
+}
