@@ -114,7 +114,8 @@ export const submitGuestIntakeHandler: ToolHandler<'submit_guest_intake'> = asyn
 
   const reused = await tx<{ id: string }[]>`
     select id from public.guest_intakes
-    where customer_user_id = ${userId}::uuid
+    where organization_id = ${org}::uuid
+      and customer_user_id = ${userId}::uuid
       and client_request_id = ${extras.data.clientRequestId}
       and id <> ${input.intakeId}::uuid
     limit 1

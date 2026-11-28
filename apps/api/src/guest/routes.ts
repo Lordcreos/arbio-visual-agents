@@ -205,6 +205,7 @@ export function createGuestRoutes(deps: GuestRouteDeps): Hono<{ Variables: AppVa
         select organization_id, customer_user_id, status, intake_version
         from public.guest_intakes
         where id = ${intakeId}::uuid
+          and organization_id = ${scope.organizationId}::uuid
         for update
       `;
       const existing = existingRows[0];
@@ -223,10 +224,23 @@ export function createGuestRoutes(deps: GuestRouteDeps): Hono<{ Variables: AppVa
           returning intake_version
         `;
         const row = inserted[0];
-        if (!row) throw new AppError({ code: 'conflict', messageKey: 'errors.conflict', currentVersion: null });
+        if (!row) {
+          // Differentiate a same-user concurrent insert (409) from a foreign-org UUID collision (404).
+          const ownRace = await tx<{ id: string }[]>`
+            select id from public.guest_intakes
+            where id = ${intakeId}::uuid
+              and organization_id = ${scope.organizationId}::uuid
+              and customer_user_id = ${scope.userId}::uuid
+            limit 1
+          `;
+          if (ownRace.length > 0) {
+            throw new AppError({ code: 'conflict', messageKey: 'errors.conflict', currentVersion: null });
+          }
+          throw notFound();
+        }
         return Number(row.intake_version);
       }
-      if (existing.organization_id !== scope.organizationId || existing.customer_user_id !== scope.userId) {
+      if (existing.customer_user_id !== scope.userId) {
         throw notFound();
       }
       if (existing.status === 'submitted') {

@@ -18,13 +18,25 @@ import { detectV2Schema } from './schema-caps.js';
 type SimulatedMarkerValue = z.infer<typeof SimulatedMarker>;
 
 const TAKEOVER_LEASE_MINUTES = 30;
-const SHA256_HEX = /^[0-9a-f]{64}$/i;
 
 const SIMULATED_PAYMENT_MARKER: SimulatedMarkerValue = {
   simulated: true,
   kind: 'payment_provider',
   label: 'Simulated Payment Provider (Test Only — No Real Money)',
 };
+
+/** Verifies that `proposalHash` is the SHA-256 hex digest of `params` (canonical or raw JSON). */
+export function verifyProposalHash(
+  proposalHash: string,
+  params: Record<string, unknown> | null | undefined,
+): boolean {
+  if (!/^[0-9a-f]{64}$/i.test(proposalHash)) return false;
+  const obj = params ?? {};
+  const canonicalDigest = createHash('sha256').update(canonicalJson(obj)).digest('hex');
+  const rawDigest = createHash('sha256').update(JSON.stringify(obj)).digest('hex');
+  const stored = proposalHash.toLowerCase();
+  return stored === canonicalDigest || stored === rawDigest;
+}
 
 function generateCouponCode(): string {
   const token = randomBytes(6).toString('hex').toUpperCase();
@@ -148,7 +160,7 @@ export const recordReviewDecisionHandler: ToolHandler<'record_review_decision'> 
     };
   }
 
-  // Stale proposal version check (AC25).
+  // Stale proposal version check (AC25): must match expectedProposalVersion AND be the latest version for this (case, action).
   if (currentProposalVersion !== input.expectedProposalVersion) {
     return {
       kind: 'conflict',
@@ -157,18 +169,29 @@ export const recordReviewDecisionHandler: ToolHandler<'record_review_decision'> 
     };
   }
 
-  // Proposal hash integrity check when stored as a SHA-256 hex digest (AC25).
-  if (SHA256_HEX.test(req.proposal_hash)) {
-    const canonicalDigest = createHash('sha256').update(canonicalJson(req.params ?? {})).digest('hex');
-    const rawDigest = createHash('sha256').update(JSON.stringify(req.params ?? {})).digest('hex');
-    const stored = req.proposal_hash.toLowerCase();
-    if (stored !== canonicalDigest && stored !== rawDigest) {
-      return {
-        kind: 'conflict',
-        currentCaseVersion,
-        reason: 'Proposal parameters no longer match proposalHash; refresh and re-review',
-      };
-    }
+  const latestVerRows = await tx<{ max_ver: number | null }[]>`
+    select max(proposal_version) as max_ver
+    from public.approval_requests
+    where case_id = ${caseRow.id}::uuid
+      and organization_id = ${org}::uuid
+      and action = ${req.action}
+  `;
+  const latestVersion = Number(latestVerRows[0]?.max_ver ?? currentProposalVersion);
+  if (currentProposalVersion < latestVersion) {
+    return {
+      kind: 'conflict',
+      currentCaseVersion,
+      reason: `Superseded proposal version ${currentProposalVersion}: latest proposal for ${req.action} is v${latestVersion}`,
+    };
+  }
+
+  // Strict proposal_hash integrity check against stored params (AC25, ARCH_VALIDATION B3).
+  if (!verifyProposalHash(req.proposal_hash, req.params)) {
+    return {
+      kind: 'conflict',
+      currentCaseVersion,
+      reason: 'Proposal parameters no longer match proposalHash; refresh and re-review',
+    };
   }
 
   // Policy staleness check when approving a commercial action bound to a policy version.
@@ -291,7 +314,34 @@ export const recordReviewDecisionHandler: ToolHandler<'record_review_decision'> 
           `;
 
       const comp = compRows[0];
-      if (comp && !['issued', 'delivered', 'redeemed', 'expired'].includes(comp.status)) {
+      if (!comp) {
+        return {
+          kind: 'conflict',
+          currentCaseVersion,
+          reason: 'Approved compensation record no longer exists on this case',
+        };
+      }
+      if (
+        typeof req.params['amountMinor'] === 'number' &&
+        Number(comp.value_minor) !== req.params['amountMinor']
+      ) {
+        return {
+          kind: 'conflict',
+          currentCaseVersion,
+          reason: `Compensation amount mismatch: proposal has ${req.params['amountMinor']}, record has ${comp.value_minor}`,
+        };
+      }
+      if (
+        typeof req.params['currency'] === 'string' &&
+        comp.value_currency !== req.params['currency']
+      ) {
+        return {
+          kind: 'conflict',
+          currentCaseVersion,
+          reason: `Compensation currency mismatch: proposal has ${req.params['currency']}, record has ${comp.value_currency}`,
+        };
+      }
+      if (!['issued', 'delivered', 'redeemed', 'expired'].includes(comp.status)) {
         const validityDays =
           typeof req.params['validityDays'] === 'number' && req.params['validityDays'] > 0
             ? req.params['validityDays']
@@ -345,18 +395,58 @@ export const recordReviewDecisionHandler: ToolHandler<'record_review_decision'> 
         typeof req.params['refundRequestId'] === 'string' ? req.params['refundRequestId'] : null;
       const paymentRecordIdParam =
         typeof req.params['paymentRecordId'] === 'string' ? req.params['paymentRecordId'] : null;
+      const amountMinorParam =
+        typeof req.params['amountMinor'] === 'number' && Number.isInteger(req.params['amountMinor'])
+          ? req.params['amountMinor']
+          : null;
+      const currencyParam =
+        typeof req.params['currency'] === 'string' ? req.params['currency'] : null;
+
+      if (!paymentRecordIdParam || amountMinorParam === null || amountMinorParam <= 0 || !currencyParam) {
+        return {
+          kind: 'conflict',
+          currentCaseVersion,
+          reason: 'Refund approval proposal is missing exact amountMinor, currency, or paymentRecordId',
+        };
+      }
+
+      // Verify the target payment record belongs to this reservation and covers the approved refund amount/currency.
+      const payRows = await tx<{ amount_minor: string; amount_currency: string }[]>`
+        select amount_minor::text, amount_currency
+        from public.payment_records
+        where id = ${paymentRecordIdParam}::uuid
+          and reservation_id = ${caseRow.reservation_id}::uuid
+          and organization_id = ${org}::uuid
+        limit 1
+      `;
+      const payRec = payRows[0];
+      if (!payRec) {
+        return {
+          kind: 'conflict',
+          currentCaseVersion,
+          reason: 'Approved paymentRecordId does not belong to this case reservation',
+        };
+      }
+      if (payRec.amount_currency !== currencyParam || amountMinorParam > Number(payRec.amount_minor)) {
+        return {
+          kind: 'conflict',
+          currentCaseVersion,
+          reason: 'Approved refund amount/currency exceeds or disagrees with the payment record',
+        };
+      }
 
       const existingRefunds = refundIdParam
         ? await tx<
             {
               id: string;
+              payment_record_id: string;
               amount_minor: string;
               amount_currency: string;
               status: string;
               provider_refund_ref: string | null;
             }[]
           >`
-            select id, amount_minor::text, amount_currency, status, provider_refund_ref
+            select id, payment_record_id, amount_minor::text, amount_currency, status, provider_refund_ref
             from public.refund_requests
             where id = ${refundIdParam}::uuid
               and case_id = ${caseRow.id}::uuid
@@ -366,19 +456,20 @@ export const recordReviewDecisionHandler: ToolHandler<'record_review_decision'> 
         : await tx<
             {
               id: string;
+              payment_record_id: string;
               amount_minor: string;
               amount_currency: string;
               status: string;
               provider_refund_ref: string | null;
             }[]
           >`
-            select id, amount_minor::text, amount_currency, status, provider_refund_ref
+            select id, payment_record_id, amount_minor::text, amount_currency, status, provider_refund_ref
             from public.refund_requests
             where case_id = ${caseRow.id}::uuid
               and organization_id = ${org}::uuid
               and (
                 approval_request_id = ${req.id}::uuid
-                or (${paymentRecordIdParam}::uuid is not null and payment_record_id = ${paymentRecordIdParam}::uuid)
+                or payment_record_id = ${paymentRecordIdParam}::uuid
               )
             order by created_at asc
             limit 1
@@ -386,17 +477,26 @@ export const recordReviewDecisionHandler: ToolHandler<'record_review_decision'> 
           `;
 
       let refund = existingRefunds[0];
-      if (
-        !refund &&
-        paymentRecordIdParam &&
-        typeof req.params['amountMinor'] === 'number' &&
-        typeof req.params['currency'] === 'string'
-      ) {
+      if (refund) {
+        // Exact binding check (ARCH_VALIDATION B3): stored refund_request must match approved params.
+        if (
+          refund.payment_record_id !== paymentRecordIdParam ||
+          Number(refund.amount_minor) !== amountMinorParam ||
+          refund.amount_currency !== currencyParam
+        ) {
+          return {
+            kind: 'conflict',
+            currentCaseVersion,
+            reason: `Refund record (${refund.payment_record_id}, ${refund.amount_minor} ${refund.amount_currency}) does not match approved proposal (${paymentRecordIdParam}, ${amountMinorParam} ${currencyParam})`,
+          };
+        }
+      } else {
         const simJson = tx.json(SIMULATED_PAYMENT_MARKER as unknown as postgres.JSONValue);
         const uniquenessKey = `${caseRow.id}:${paymentRecordIdParam}`;
         const inserted = await tx<
           {
             id: string;
+            payment_record_id: string;
             amount_minor: string;
             amount_currency: string;
             status: string;
@@ -412,15 +512,15 @@ export const recordReviewDecisionHandler: ToolHandler<'record_review_decision'> 
             ${caseRow.id}::uuid,
             ${caseRow.reservation_id}::uuid,
             ${paymentRecordIdParam}::uuid,
-            ${Math.round(req.params['amountMinor'])},
-            ${req.params['currency']},
+            ${amountMinorParam},
+            ${currencyParam},
             'pending_approval',
             ${req.id}::uuid,
             ${uniquenessKey},
             ${simJson}
           )
           on conflict (organization_id, uniqueness_key) do nothing
-          returning id, amount_minor::text, amount_currency, status, provider_refund_ref
+          returning id, payment_record_id, amount_minor::text, amount_currency, status, provider_refund_ref
         `;
         refund = inserted[0];
       }
@@ -501,6 +601,53 @@ export const recordReviewDecisionHandler: ToolHandler<'record_review_decision'> 
         payload: { approvalRequestId: req.id, evidenceIds: req.evidence_ids },
       });
       executed = true;
+    } else if (req.action === 'apply_stay_change') {
+      const caps = await detectV2Schema(tx);
+      const stayChangeId =
+        typeof req.params['stayChangeId'] === 'string' ? req.params['stayChangeId'] : null;
+      if (caps.hasStayChangeProposals && stayChangeId) {
+        const scRows = await tx<{ id: string; kind: string; status: string; target_unit_external_ref: string | null }[]>`
+          select id, kind, status, target_unit_external_ref
+          from public.stay_change_proposals
+          where id = ${stayChangeId}::uuid
+            and case_id = ${caseRow.id}::uuid
+            and organization_id = ${org}::uuid
+          for update
+        `;
+        const sc = scRows[0];
+        if (!sc) {
+          return {
+            kind: 'conflict',
+            currentCaseVersion,
+            reason: 'Approved stay change proposal no longer exists on this case',
+          };
+        }
+        if (typeof req.params['kind'] === 'string' && sc.kind !== req.params['kind']) {
+          return {
+            kind: 'conflict',
+            currentCaseVersion,
+            reason: `Stay change kind mismatch: proposal has ${req.params['kind']}, record has ${sc.kind}`,
+          };
+        }
+        if (
+          typeof req.params['targetUnitExternalRef'] === 'string' &&
+          sc.target_unit_external_ref !== req.params['targetUnitExternalRef']
+        ) {
+          return {
+            kind: 'conflict',
+            currentCaseVersion,
+            reason: 'Stay change target unit no longer matches approved proposal',
+          };
+        }
+      }
+      await tx`
+        update public.cases
+        set operational_status = case when operational_status = 'awaiting_review' then 'in_progress' else operational_status end,
+            waiting_reason = case when operational_status = 'awaiting_review' then null else waiting_reason end,
+            waiting_on = case when operational_status = 'awaiting_review' then null else waiting_on end
+        where id = ${caseRow.id}::uuid
+          and organization_id = ${org}::uuid
+      `;
     } else {
       await tx`
         update public.cases

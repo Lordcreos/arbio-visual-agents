@@ -38,6 +38,7 @@ import {
 import { createApp } from '../app.js';
 import type { AuthClient } from '../auth/supabase-auth.js';
 import { createDatabase, type Database } from '../db.js';
+import { requestRefundHandler } from '../engine/tool-handlers.js';
 import { createLogger } from '../logger.js';
 import { canonicalJson, createPostgresTransactionRunner, createToolExecutor } from '../tools/executor.js';
 import { createToolRegistry } from '../tools/registry.js';
@@ -341,6 +342,7 @@ describe.skipIf(!probe.reachable)('WP-B7 auditor endpoints against local Postgre
 
     const registry = createToolRegistry();
     registerAuditTools(registry);
+    registry.register('request_refund', requestRefundHandler);
     // Register a lightweight publish_customer_update guard stub to verify AC16 suspension during takeover
     registry.register('publish_customer_update', async (ctx) => {
       const ctrlRows = await ctx.tx<{ mode: string }[]>`
@@ -744,4 +746,146 @@ describe.skipIf(!probe.reachable)('WP-B7 auditor endpoints against local Postgre
       expect(listB.signals).toEqual([]);
     },
   );
+
+  it('enforces B3 exact approval binding on request_refund and record_review_decision (hash, version, amount, currency, paymentRecordId)', async () => {
+    // Dedicated case + two payment records + agent_run so this test exercises refund binding cleanly
+    const caseB3 = randomUUID();
+    const pay1 = randomUUID();
+    const pay2 = randomUUID();
+    const apprTampered = randomUUID();
+    const apprValid = randomUUID();
+    const compRunId = randomUUID();
+
+    await db.sql`
+      insert into public.cases (
+        id, organization_id, conversation_id, reservation_id, category, priority,
+        operational_status, commercial_status
+      ) values (
+        ${caseB3}::uuid, ${orgA}::uuid, ${conversationA}::uuid, ${reservationA}::uuid,
+        'payments', 'high', 'awaiting_review', 'pending_approval'
+      )
+    `;
+    await db.sql`
+      insert into public.agent_runs (id, organization_id, case_id, agent_id, status)
+      values (${compRunId}::uuid, ${orgA}::uuid, ${caseB3}::uuid, 'compensation', 'running')
+    `;
+    for (const [pid, ref, amt] of [
+      [pay1, `pay1-b3-${tag}`, 15000],
+      [pay2, `pay2-b3-${tag}`, 15000],
+    ] as const) {
+      await db.sql`
+        insert into public.payment_records (
+          id, organization_id, reservation_id, kind, amount_minor, amount_currency,
+          provider_ref, instrument_masked, status, occurred_at, simulation
+        ) values (
+          ${pid}::uuid, ${orgA}::uuid, ${reservationA}::uuid, 'capture', ${amt}, 'EUR',
+          ${ref}, '**** 4242', 'succeeded', now() - interval '2 hours',
+          ${db.sql.json({ simulated: true, kind: 'payment_provider', label: 'Simulated Payments' })}
+        )
+      `;
+    }
+
+    // 1. Approval with tampered proposal_hash => record_review_decision rejects with 409 conflict
+    const tamperedParams = { paymentRecordId: pay1, amountMinor: 10000, currency: 'EUR' };
+    await db.sql`
+      insert into public.approval_requests (
+        id, organization_id, case_id, requested_by_agent, action, params,
+        summary, proposal_hash, proposal_version, status
+      ) values (
+        ${apprTampered}::uuid, ${orgA}::uuid, ${caseB3}::uuid, 'compensation', 'request_refund',
+        ${db.sql.json(tamperedParams)}, 'Tampered refund proposal',
+        ${'0'.repeat(64)}, 1, 'pending'
+      )
+    `;
+    const tamperedRes = await call('auditor-a1', 'POST', `/api/audit/reviews/${apprTampered}/decision`, {
+      decision: 'approve',
+      reason: null,
+      expectedProposalVersion: 1,
+      idempotencyKey: `b3-tampered-${tag}`,
+    });
+    expect(tamperedRes.status).toBe(409);
+
+    // 2. Valid approved refund proposal v2 for pay1 / 10000 EUR
+    const validParams = { paymentRecordId: pay1, amountMinor: 10000, currency: 'EUR' };
+    const validHash = createHash('sha256').update(canonicalJson(validParams)).digest('hex');
+    await db.sql`
+      insert into public.approval_requests (
+        id, organization_id, case_id, requested_by_agent, action, params,
+        summary, proposal_hash, proposal_version, status, decided_at
+      ) values (
+        ${apprValid}::uuid, ${orgA}::uuid, ${caseB3}::uuid, 'compensation', 'request_refund',
+        ${db.sql.json(validParams)}, 'Approved 100 EUR refund on pay1',
+        ${validHash}, 2, 'approved', now()
+      )
+    `;
+
+    // 2a. Mismatched amountMinor => conflict (never executes)
+    const wrongAmt = await executor.executeTool({
+      tool: 'request_refund',
+      idempotencyKey: `b3-wrong-amt-${tag}`,
+      organizationId: orgA,
+      caseId: caseB3,
+      expectedCaseVersion: 0,
+      actor: { type: 'agent', agentId: 'compensation', runId: compRunId },
+      input: { caseId: caseB3, paymentRecordId: pay1, amountMinor: 12000, currency: 'EUR' },
+    });
+    expect(wrongAmt.status).toBe('conflict');
+
+    // 2b. Mismatched paymentRecordId => conflict (never executes)
+    const wrongPay = await executor.executeTool({
+      tool: 'request_refund',
+      idempotencyKey: `b3-wrong-pay-${tag}`,
+      organizationId: orgA,
+      caseId: caseB3,
+      expectedCaseVersion: 0,
+      actor: { type: 'agent', agentId: 'compensation', runId: compRunId },
+      input: { caseId: caseB3, paymentRecordId: pay2, amountMinor: 10000, currency: 'EUR' },
+    });
+    expect(wrongPay.status).toBe('conflict');
+
+    // 2c. Exact match (pay1, 10000, EUR) => succeeds once
+    const exactOk = await executor.executeTool({
+      tool: 'request_refund',
+      idempotencyKey: `b3-exact-ok-${tag}`,
+      organizationId: orgA,
+      caseId: caseB3,
+      expectedCaseVersion: 0,
+      actor: { type: 'agent', agentId: 'compensation', runId: compRunId },
+      input: { caseId: caseB3, paymentRecordId: pay1, amountMinor: 10000, currency: 'EUR' },
+    });
+    expect(exactOk.status).toBe('ok');
+    if (exactOk.status === 'ok') {
+      expect(exactOk.output).toMatchObject({ status: 'provider_accepted' });
+    }
+
+    // 2d. Verify only 1 refund row exists on caseB3
+    const [refCount] = await db.sql<{ cnt: string }[]>`
+      select count(*)::text as cnt from public.refund_requests where case_id = ${caseB3}::uuid
+    `;
+    expect(refCount?.cnt).toBe('1');
+
+    // 3. Superseded approval check: adding a rejected v3 prevents reusing approved v2 on pay2
+    const v3Params = { paymentRecordId: pay2, amountMinor: 10000, currency: 'EUR' };
+    const v3Hash = createHash('sha256').update(canonicalJson(v3Params)).digest('hex');
+    await db.sql`
+      insert into public.approval_requests (
+        organization_id, case_id, requested_by_agent, action, params,
+        summary, proposal_hash, proposal_version, status, decided_at
+      ) values (
+        ${orgA}::uuid, ${caseB3}::uuid, 'compensation', 'request_refund',
+        ${db.sql.json(v3Params)}, 'Rejected refund v3',
+        ${v3Hash}, 3, 'rejected', now()
+      )
+    `;
+    const supersededAttempt = await executor.executeTool({
+      tool: 'request_refund',
+      idempotencyKey: `b3-superseded-${tag}`,
+      organizationId: orgA,
+      caseId: caseB3,
+      expectedCaseVersion: 1,
+      actor: { type: 'agent', agentId: 'compensation', runId: compRunId },
+      input: { caseId: caseB3, paymentRecordId: pay2, amountMinor: 10000, currency: 'EUR' },
+    });
+    expect(supersededAttempt.status).toBe('conflict');
+  });
 });
