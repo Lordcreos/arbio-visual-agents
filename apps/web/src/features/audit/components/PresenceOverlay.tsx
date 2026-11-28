@@ -23,7 +23,9 @@ type SyncMode = 'initial' | 'travel' | 'snap';
 
 function observeAnchors(ro: ResizeObserver | null, container: HTMLElement) {
   if (!ro) return;
-  for (const el of container.querySelectorAll<HTMLElement>('[data-target-ref], [data-case-id]')) {
+  for (const el of container.querySelectorAll<HTMLElement>(
+    '[data-target-ref]:not([data-agent-focus-ring]), [data-case-id]',
+  )) {
     ro.observe(el);
   }
 }
@@ -51,12 +53,14 @@ function sameLayout(a: PresenceLayout, b: PresenceLayout): boolean {
 
 /**
  * Board-level multi-agent live cursor & focus ring layer (WP-P6, AC12):
- * - Sharp collaborative cursor pointers with board-colored cutout strokes + color-coded 3-letter
- *   agent badges and integrated live working dot, docked cleanly in the 28px gutter above cards.
- * - Crisp 2px agent-colored focus rings with a solid top-edge accent bar and state-bearing lift
- *   when an agent is actively working or spotlighted (zero neon glow/blur).
+ * - Figma/Apple-caliber animated collaborative cursor pointers with crisp board-colored cutout
+ *   strokes + rounded pill agent badges (`CON`, `OPS`, `CMP`, `VER`, `TRI`, `STY`, `SEN`) and
+ *   live activity dot, docked cleanly in the 28px gutter above cards on both Light and Dark boards.
+ * - Concentric 2px agent-colored focus rings with a subtle top-edge accent anchor and Apple
+ *   ambient lift when an agent is actively working or spotlighted (zero neon glow/blur).
  * - Glides smoothly across columns with SPRING_TRAVEL riding each card's FLIP animation, snaps
- *   immediately on scroll/resize/font-load, and honors prefers-reduced-motion.
+ *   immediately on scroll/resize/font-load, watches every card anchor with ResizeObserver, and
+ *   honors prefers-reduced-motion completely.
  */
 export function PresenceOverlay({
   container,
@@ -105,20 +109,17 @@ export function PresenceOverlay({
   useLayoutEffect(() => {
     if (!container) return;
     syncMeasurements(container, hasMeasuredRef.current ? 'travel' : 'initial');
-    // Second pass so newly mounted cursor badges report their exact offsetWidth without
-    // interrupting an active SPRING_TRAVEL animation.
+    // Second pass so newly mounted cursor badges report their exact offsetWidth and any
+    // first-frame CSS grid/font reflow is picked up without interrupting SPRING_TRAVEL.
     const raf = requestAnimationFrame(() => {
-      let changed = false;
       for (const [agentId, node] of tabNodeRefs.current) {
         const w = node.offsetWidth;
         if (w > 0 && tabWidthsRef.current.get(agentId) !== w) {
           tabWidthsRef.current.set(agentId, w);
-          changed = true;
         }
       }
-      if (changed) {
-        setLayout(measurePresenceLayout(container, agentsRef.current, rosterRef.current, tabWidthsRef.current));
-      }
+      const next = measurePresenceLayout(container, agentsRef.current, rosterRef.current, tabWidthsRef.current);
+      setLayout((curr) => (sameLayout(curr, next) ? curr : next));
     });
     return () => cancelAnimationFrame(raf);
   }, [container, layoutVersion]);
@@ -201,7 +202,7 @@ export function PresenceOverlay({
       data-presence-layer
       className="pointer-events-none absolute inset-0 overflow-visible"
     >
-      {/* Agent focus rings: crisp 2px perimeter + solid top-edge accent bar around targeted cards. */}
+      {/* Agent focus rings: concentric 2px perimeter + subtle top-edge anchor around targeted cards. */}
       <AnimatePresence initial={false}>
         {layout.rings.map((ring) => {
           const isSpotlightTarget = spotlightAgentId !== null && ring.agentIds.includes(spotlightAgentId);
@@ -220,10 +221,10 @@ export function PresenceOverlay({
               data-spotlight={isSpotlightTarget ? 'true' : undefined}
               initial={
                 reduceMotion || syncMode === 'initial'
-                  ? { x: ring.x, y: ring.y, opacity: isDimmed ? 0.25 : 1, scale: 1 }
+                  ? { x: ring.x, y: ring.y, opacity: isDimmed ? 0.24 : 1, scale: 1 }
                   : { x: ring.x, y: ring.y, opacity: 0, scale: 0.98 }
               }
-              animate={{ x: ring.x, y: ring.y, opacity: isDimmed ? 0.25 : 1, scale: 1 }}
+              animate={{ x: ring.x, y: ring.y, opacity: isDimmed ? 0.24 : 1, scale: 1 }}
               exit={reduceMotion ? { opacity: 0 } : { opacity: 0, scale: 0.98 }}
               transition={{
                 x: travelTransition,
@@ -242,12 +243,12 @@ export function PresenceOverlay({
                 elevated && 'audit-focus-ring-active',
               )}
             >
-              {/* Crisp top-edge accent bar: architectural anchor tying cursor pointer to card frame. */}
+              {/* Subtle top-edge anchor tying collaborative cursor pointer to the full card perimeter. */}
               <span
                 style={agentFillStyle(activeAgentId)}
                 className={cn(
-                  'absolute top-0 right-2 left-2 rounded-b-xs transition-opacity duration-[180ms] motion-reduce:transition-none',
-                  isSpotlightTarget ? 'h-[3px] opacity-100' : 'h-[2px] opacity-90',
+                  'absolute top-0 right-3 left-3 rounded-b-full transition-opacity duration-150 ease-standard motion-reduce:transition-none',
+                  isSpotlightTarget ? 'h-[3px] opacity-100' : 'h-[2px] opacity-85',
                 )}
               />
             </motion.div>
@@ -255,7 +256,7 @@ export function PresenceOverlay({
         })}
       </AnimatePresence>
 
-      {/* Multi-agent live cursors: iconic pointer vector + color-coded code badge + live dot. */}
+      {/* Multi-agent live cursors: refined collaborative pointer + rounded Apple pill badge + live dot. */}
       <AnimatePresence initial={false}>
         {layout.tabs.map((tab) => {
           const fillColor = agentColorVar(tab.agentId);
@@ -279,13 +280,13 @@ export function PresenceOverlay({
               data-spotlight={isSpotlight ? 'true' : undefined}
               initial={
                 reduceMotion || syncMode === 'initial'
-                  ? { x: tab.x, y: tab.y, opacity: isDimmed ? 0.28 : 1, scale: targetScale }
+                  ? { x: tab.x, y: tab.y, opacity: isDimmed ? 0.24 : 1, scale: targetScale }
                   : { x: tab.x, y: tab.y, opacity: 0, scale: 0.9 }
               }
               animate={{
                 x: tab.x,
                 y: tab.y,
-                opacity: isDimmed ? 0.28 : 1,
+                opacity: isDimmed ? 0.24 : 1,
                 scale: targetScale,
               }}
               exit={reduceMotion ? { opacity: 0 } : { opacity: 0, scale: 0.9, transition: exitTransition }}
@@ -296,20 +297,20 @@ export function PresenceOverlay({
                 scale: settleTransition,
               }}
               className={cn(
-                'pointer-events-none absolute top-0 left-0 inline-flex items-end gap-[2px] will-change-transform',
+                'pointer-events-none absolute top-0 left-0 inline-flex items-end gap-[1px] will-change-transform',
                 isSpotlight ? 'audit-z-presence-spotlight' : 'audit-z-presence',
               )}
             >
-              {/* Iconic collaborative cursor pointer pointing down-left cleanly to the card edge */}
+              {/* Figma/Apple collaborative cursor pointer angled cleanly toward the card top edge */}
               <svg
                 viewBox="0 0 20 20"
                 width="16"
                 height="16"
                 aria-hidden="true"
-                className="-mr-[2px] -mb-[4px] shrink-0"
+                className="audit-cursor-pointer -mr-[2px] -mb-[4px] shrink-0"
               >
                 <path
-                  d="M3.5 16.5L8.2 3.2L11.4 9.1L17.4 10.7L3.5 16.5Z"
+                  d="M3.4 16.6L8.1 3.1L11.4 9.0L17.5 10.6L3.4 16.6Z"
                   fill={fillColor}
                   stroke="var(--color-board)"
                   strokeWidth="1.9"
@@ -320,7 +321,7 @@ export function PresenceOverlay({
                 data-presence={tab.agentId}
                 style={agentFillStyle(tab.agentId)}
                 className={cn(
-                  'inline-flex h-[22px] items-center gap-1 rounded-sm px-1.5 font-code text-[11px] leading-none font-semibold tracking-[0.05em] whitespace-nowrap text-on-agent',
+                  'audit-cap-trim inline-flex h-[22px] items-center gap-1.5 rounded-full px-2 font-code text-[10.5px] leading-none font-semibold tracking-[0.04em] whitespace-nowrap text-on-agent',
                   isSpotlight ? 'audit-cursor-badge-spotlight' : 'audit-cursor-badge',
                 )}
               >

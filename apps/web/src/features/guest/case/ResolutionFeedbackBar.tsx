@@ -34,7 +34,7 @@ export function ResolutionFeedbackBar({ api, publicCase, onCase }: ResolutionFee
       <p
         role="status"
         data-resolution-feedback={result.outcome}
-        className="flex items-start gap-2.5 rounded-md border border-border bg-surface-sunken px-4 py-3 text-sm font-medium text-text"
+        className="flex items-start gap-2.5 rounded-xl border border-border/80 bg-surface-sunken/70 px-4 py-3 text-sm font-medium text-text"
       >
         <span
           aria-hidden="true"
@@ -65,8 +65,8 @@ export function ResolutionFeedbackBar({ api, publicCase, onCase }: ResolutionFee
   };
 
   return (
-    <div data-resolution-feedback="ask" className="rounded-md border border-border-strong bg-surface-sunken/40 p-4">
-      <h3 className="font-board text-base font-bold tracking-[0.05em] text-text uppercase">{t('guest.resolution.title')}</h3>
+    <div data-resolution-feedback="ask" className="rounded-xl border border-border/85 bg-surface-sunken/60 p-4">
+      <h3 className="text-[15px] font-semibold tracking-[-0.015em] text-text">{t('guest.resolution.title')}</h3>
       <div className="mt-3 flex flex-col gap-2 min-[420px]:flex-row min-[420px]:flex-wrap">
         {showConfirm && (
           <Button className="flex-1" disabled={sending !== null} onClick={() => void send('confirmed')}>
@@ -80,7 +80,7 @@ export function ResolutionFeedbackBar({ api, publicCase, onCase }: ResolutionFee
         )}
       </div>
       {failed && (
-        <p role="alert" className="mt-3 rounded-sm bg-blocked px-3 py-2 text-sm text-on-blocked">
+        <p role="alert" className="mt-3 rounded-xl bg-blocked px-3.5 py-2.5 text-sm text-on-blocked">
           {t('guest.resolution.error')}
         </p>
       )}

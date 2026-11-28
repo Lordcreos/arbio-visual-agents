@@ -19,7 +19,7 @@ export function OfflineBanner({ syncedAt, onRefresh }: OfflineBannerProps) {
     <div
       role="status"
       data-offline-banner
-      className="flex items-center justify-between gap-3 rounded-lg bg-blocked px-3 py-2 text-on-blocked shadow-raised sm:px-4 sm:py-3"
+      className="flex items-center justify-between gap-3 rounded-2xl bg-blocked px-3.5 py-2.5 text-on-blocked shadow-raised sm:px-4 sm:py-3"
     >
       <p className="flex min-w-0 items-start gap-2 text-[13px] leading-snug font-medium sm:items-center sm:text-sm">
         <AlertIcon className="mt-0.5 size-4 shrink-0 sm:mt-0" />

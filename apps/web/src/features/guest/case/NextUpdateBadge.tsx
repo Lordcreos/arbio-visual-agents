@@ -19,9 +19,9 @@ export interface NextUpdateBadgeProps {
 }
 
 /**
- * The "next update by HH:MM" promise. It never shows a frozen 00:00: after the deadline it reads
- * "Update in progress" for 2 minutes (refetching), then an honest "Update delayed" in the blocked
- * tone (never the `changed` colour) with immediate ways out.
+ * The "next update by HH:MM" promise as a calm Apple tinted ETA card. It never shows a frozen 00:00:
+ * after the deadline it reads "Update in progress" for 2 minutes (refetching), then an honest
+ * "Update delayed" in the blocked tone (never the `changed` colour) with immediate ways out.
  */
 export function NextUpdateBadge({ publicCase, clockOffsetMs, onRefresh, onTalkToPerson }: NextUpdateBadgeProps) {
   const { t, locale } = useI18n();
@@ -55,19 +55,17 @@ export function NextUpdateBadge({ publicCase, clockOffsetMs, onRefresh, onTalkTo
 
   if (phase.kind === 'hidden') return null;
 
-  const label = (
-    <p className="font-board text-xs font-bold tracking-[0.08em] uppercase">{t('guest.hero.next_update_label')}</p>
-  );
+  const label = <p className="text-xs font-semibold text-text-muted">{t('guest.hero.next_update_label')}</p>;
 
   if (phase.kind === 'calculating' || phase.kind === 'on_news') {
     const waitingOn = waitingOnOf(publicCase);
     return (
       <Box tone="neutral" phase={phase.kind}>
-        <div className="text-text-muted">{label}</div>
-        <p className="mt-1 text-[15px] font-medium text-text">
+        {label}
+        <p className="mt-1 text-[14px] font-semibold text-text">
           {t(phase.kind === 'calculating' ? 'guest.hero.next_update_calculating' : 'guest.hero.next_update_on_news')}
         </p>
-        {waitingOn && <p className="mt-1 text-sm text-text-muted">{t(WAITING_OWNED_NO_TIME_KEYS[waitingOn])}</p>}
+        {waitingOn && <p className="mt-1 text-xs leading-snug text-text-muted">{t(WAITING_OWNED_NO_TIME_KEYS[waitingOn])}</p>}
       </Box>
     );
   }
@@ -77,14 +75,14 @@ export function NextUpdateBadge({ publicCase, clockOffsetMs, onRefresh, onTalkTo
   if (phase.kind === 'overdue') {
     return (
       <Box tone="blocked" phase={phase.kind}>
-        <p className="text-[15px] font-bold">{t('guest.hero.next_update_overdue', { time })}</p>
-        <p className="mt-1 text-sm opacity-90">{t('guest.hero.next_update_overdue_body')}</p>
-        <div className="mt-3 flex flex-col gap-2 min-[420px]:flex-row min-[420px]:flex-wrap">
-          <Button variant="secondary" onClick={onRefresh} className="min-h-11">
+        <p className="text-[14px] leading-snug font-semibold">{t('guest.hero.next_update_overdue', { time })}</p>
+        <p className="mt-1 text-xs leading-relaxed opacity-85 sm:text-[13px]">{t('guest.hero.next_update_overdue_body')}</p>
+        <div className="mt-2.5 flex flex-col gap-2 min-[380px]:flex-row min-[380px]:flex-wrap">
+          <Button variant="secondary" size="sm" onClick={onRefresh}>
             {t('guest.hero.next_update_request_now')}
           </Button>
           {onTalkToPerson && (
-            <Button variant="secondary" onClick={onTalkToPerson} className="min-h-11">
+            <Button variant="secondary" size="sm" onClick={onTalkToPerson}>
               {t('guest.human.cta')}
             </Button>
           )}
@@ -95,13 +93,13 @@ export function NextUpdateBadge({ publicCase, clockOffsetMs, onRefresh, onTalkTo
 
   if (phase.kind === 'checking') {
     return (
-      <Box tone="board" phase={phase.kind}>
-        <div className="flex items-center gap-2 text-board-text-muted">
-          <span aria-hidden="true" className="size-2 shrink-0 rounded-full bg-signal" />
+      <Box tone="accent" phase={phase.kind}>
+        <div className="flex items-center gap-2">
+          <span aria-hidden="true" className="size-2 shrink-0 rounded-full bg-accent" />
           {label}
         </div>
-        <p className="mt-1 text-[15px] font-bold text-board-text">{t('guest.hero.next_update_checking')}</p>
-        <p className="mt-0.5 text-sm text-board-text-muted">{t('guest.hero.next_update_checking_body')}</p>
+        <p className="mt-1 text-[14px] font-semibold text-text">{t('guest.hero.next_update_checking')}</p>
+        <p className="mt-0.5 text-xs leading-snug text-text-muted">{t('guest.hero.next_update_checking_body')}</p>
       </Box>
     );
   }
@@ -116,27 +114,27 @@ export function NextUpdateBadge({ publicCase, clockOffsetMs, onRefresh, onTalkTo
   const [before, after] = t('guest.hero.next_update_by', { time: '\u0000' }).split('\u0000');
 
   return (
-    <Box tone="board" phase={phase.kind}>
+    <Box tone="accent" phase={phase.kind}>
       <div className="flex items-center justify-between gap-2">
-        <div className="flex items-center gap-2 text-board-text-muted">
+        <div className="flex items-center gap-2">
           <span className="relative flex size-2 shrink-0" aria-hidden="true">
-            <span className="absolute inline-flex size-full animate-ping rounded-full bg-success opacity-60 motion-reduce:hidden" />
+            <span className="absolute inline-flex size-full animate-ping rounded-full bg-success opacity-55 motion-reduce:hidden" />
             <span className="relative inline-flex size-2 rounded-full bg-success" />
           </span>
           {label}
         </div>
-        <span className="rounded-pill border border-board-border bg-board-raised px-2 py-0.5 font-code text-xs font-medium text-board-text-muted tabular-nums">
+        <span className="rounded-full border border-border/80 bg-surface-raised px-2.5 py-0.5 font-code text-xs font-medium text-text-muted tabular-nums">
           {relative}
         </span>
       </div>
-      <p className="mt-1.5 text-[15px] font-bold text-board-text">
+      <p className="mt-1.5 text-[15px] font-semibold tracking-[-0.01em] text-text">
         {before}
-        <time dateTime={phase.at} className="font-code text-base font-semibold text-signal tabular-nums">
+        <time dateTime={phase.at} className="font-code text-[15px] font-semibold text-accent-text tabular-nums">
           {time}
         </time>
         {after}
       </p>
-      <p className="mt-1 text-xs leading-relaxed text-board-text-muted sm:text-sm">
+      <p className="mt-1 text-xs leading-snug text-text-muted sm:text-[13px]">
         {waitingOn ? t(WAITING_OWNED_KEYS[waitingOn], { time }) : t('guest.hero.next_update_promise')}
       </p>
     </Box>
@@ -148,18 +146,18 @@ function Box({
   phase,
   children,
 }: {
-  readonly tone: 'board' | 'neutral' | 'blocked';
+  readonly tone: 'accent' | 'neutral' | 'blocked';
   readonly phase: string;
   readonly children: ReactNode;
 }) {
   const toneClass =
-    tone === 'board'
-      ? 'bg-board border border-board-border shadow-raised'
+    tone === 'accent'
+      ? 'border border-accent/20 bg-accent/[0.06] text-text'
       : tone === 'blocked'
         ? 'bg-blocked text-on-blocked'
-        : 'bg-surface-sunken border border-border';
+        : 'border border-border/80 bg-surface-sunken/75 text-text';
   return (
-    <div data-next-update={phase} className={`mt-4 rounded-md px-3.5 py-3 ${toneClass}`}>
+    <div data-next-update={phase} className={`mt-3 rounded-xl px-3.5 py-3 ${toneClass}`}>
       {children}
     </div>
   );

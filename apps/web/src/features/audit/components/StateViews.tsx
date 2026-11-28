@@ -28,7 +28,7 @@ export function FeedStatusLine({
     <div
       role="status"
       className={cn(
-        'inline-flex flex-wrap items-center gap-2 rounded-md border border-border bg-surface-raised px-3 py-1.5 text-sm text-text-muted',
+        'inline-flex min-h-9 flex-wrap items-center gap-2 rounded-full border border-border/80 bg-surface-raised px-3 py-1 text-[12.5px] text-text-muted',
         className,
       )}
     >
@@ -39,9 +39,11 @@ export function FeedStatusLine({
           live ? 'audit-live-dot bg-success' : 'border border-border-strong bg-transparent',
         )}
       />
-      <span className={cn('text-[13px] font-medium', live && 'text-text')}>{t(FEED_KEY[status])}</span>
+      <span className={cn('font-medium tracking-[-0.005em]', live && 'text-text')}>
+        {t(FEED_KEY[status])}
+      </span>
       {(status === 'reconnecting' || status === 'error') && (
-        <Button variant="ghost" size="sm" onClick={onReconnect}>
+        <Button variant="ghost" size="sm" onClick={onReconnect} className="rounded-full">
           {t('feed.reconnect')}
         </Button>
       )}
@@ -51,8 +53,13 @@ export function FeedStatusLine({
 
 export function LoadingBlock({ label }: { readonly label: string }) {
   return (
-    <div role="status" aria-live="polite" className="rounded-lg border border-board-border bg-board px-6 py-10 text-board-text-muted shadow-raised">
-      <p className="font-board text-[16px] font-semibold tracking-[0.08em] uppercase">{label}</p>
+    <div
+      role="status"
+      aria-live="polite"
+      className="flex items-center gap-3 rounded-2xl border border-board-border bg-board px-6 py-12 text-board-text-muted shadow-raised"
+    >
+      <span aria-hidden="true" className="audit-live-dot size-2 shrink-0 rounded-full bg-accent" />
+      <p className="text-[14.5px] font-medium tracking-[-0.01em]">{label}</p>
     </div>
   );
 }
@@ -70,12 +77,15 @@ export function ErrorBlock({
 }) {
   const { t } = useI18n();
   return (
-    <div role="alert" className="flex flex-col items-start gap-3 rounded-lg border border-border-strong bg-surface-raised p-6 shadow-raised">
-      <p className="font-board text-[22px] font-semibold tracking-[0.03em] text-text uppercase">{title}</p>
-      <p className="text-base text-text-muted">{message}</p>
+    <div
+      role="alert"
+      className="flex flex-col items-start gap-3 rounded-2xl border border-border bg-surface-raised p-6 shadow-raised"
+    >
+      <p className="text-[18px] leading-snug font-semibold tracking-[-0.015em] text-text">{title}</p>
+      <p className="text-[14px] leading-relaxed text-text-muted">{message}</p>
       {children}
       {onRetry && (
-        <Button variant="secondary" onClick={onRetry}>
+        <Button variant="secondary" size="sm" onClick={onRetry}>
           {t('audit.board.retry')}
         </Button>
       )}

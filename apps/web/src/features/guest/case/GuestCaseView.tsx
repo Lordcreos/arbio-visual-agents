@@ -4,7 +4,7 @@ import { MotionConfig, useReducedMotion } from 'motion/react';
 import type { GuestNotificationKind, PublicCase } from '@arbio/contracts';
 import { useAuth } from '../../../auth/AuthProvider';
 import { Button } from '../../../components/ui/Button';
-import { CasePass, CodeStrip, PassField, PassHead, PassSegment, Perforation } from '../../../components/ui/CasePass';
+import { CasePass, PassField, PassHead, PassSegment, Perforation } from '../../../components/ui/CasePass';
 import { Chip, SimulatedTag } from '../../../components/ui/Chip';
 import { StatePanel } from '../../../components/ui/StatePanel';
 import { StatusTrack, type TrackStep } from '../../../components/ui/StatusTrack';
@@ -66,7 +66,7 @@ function toTrackSteps(i18n: I18n, steps: readonly TrackStepModel[]): TrackStep[]
       extra: hasExtra ? (
         <>
           {extras.map((extra) => (
-            <span key={extra} className="font-code text-[13px] text-text-muted">
+            <span key={extra} className="font-code text-xs text-text-muted">
               {extra}
             </span>
           ))}
@@ -97,7 +97,7 @@ function seenSignature(publicCase: PublicCase, comp: string): string {
   return `${publicCase.status}|${comp}|${services}`;
 }
 
-/** Embedded copyable goodwill voucher ticket rendered ONLY once a benefit is actually issued. */
+/** Apple Wallet-style copyable goodwill voucher card rendered ONLY once a benefit is actually issued. */
 function IssuedVoucherTicket({ benefit }: { readonly benefit: PublicCase['benefits'][number] }) {
   const { t, locale } = useI18n();
   const [copied, setCopied] = useState(false);
@@ -120,29 +120,29 @@ function IssuedVoucherTicket({ benefit }: { readonly benefit: PublicCase['benefi
   return (
     <div
       data-voucher-ticket
-      className="mt-3 rounded-md border border-dashed border-success bg-surface-raised p-3.5 shadow-raised"
+      className="mt-3.5 overflow-hidden rounded-2xl border border-success/30 bg-surface-sunken/70 p-4 shadow-xs"
     >
-      <div className="flex items-baseline justify-between gap-2">
-        <span className="font-code text-xl font-bold text-text tabular-nums">
+      <div className="flex items-center justify-between gap-2">
+        <span className="font-code text-[24px] leading-none font-semibold tracking-[-0.025em] text-text tabular-nums">
           {formatMoney(benefit.value, locale)}
         </span>
-        <span className="font-board text-xs font-bold tracking-[0.06em] text-success uppercase">
+        <span className="inline-flex items-center rounded-full border border-success/25 bg-success-tint px-2.5 py-0.5 text-xs font-semibold text-success">
           {t(benefit.kind === 'discount' ? 'guest.track.benefit.kind.discount' : 'guest.track.benefit.kind.coupon')}
         </span>
       </div>
 
       {benefit.code && (
-        <div className="mt-2.5 flex items-center justify-between gap-2 rounded-sm border border-border bg-surface-sunken px-3 py-2">
-          <span className="min-w-0 truncate font-code text-sm font-bold tracking-[0.06em] text-text select-all">
+        <div className="mt-3 flex items-center justify-between gap-2 rounded-xl border border-border bg-surface-raised px-3.5 py-1.5">
+          <span className="min-w-0 truncate font-code text-sm font-semibold tracking-[0.04em] text-text select-all">
             {benefit.code}
           </span>
           <button
             type="button"
             onClick={() => void copyCode()}
             aria-label={t('guest.track.benefit.code', { code: benefit.code })}
-            className="inline-flex min-h-11 min-w-11 shrink-0 items-center justify-center gap-1.5 rounded-sm border border-border-strong bg-surface-raised px-2.5 text-xs font-bold text-text transition-colors duration-[180ms] hover:bg-accent hover:text-on-accent motion-reduce:transition-none"
+            className="inline-flex min-h-11 min-w-11 shrink-0 cursor-pointer items-center justify-center gap-1.5 rounded-xl bg-surface-sunken px-2.5 text-xs font-semibold text-accent-text transition-colors duration-150 ease-standard hover:bg-accent hover:text-on-accent motion-reduce:transition-none"
           >
-            {copied ? <CheckIcon className="size-3.5 text-success" /> : <CopyIcon className="size-3.5" />}
+            {copied ? <CheckIcon className="size-4 text-success" /> : <CopyIcon className="size-4" />}
             {copied && <span role="status" className="sr-only">{t('guest.track.state.done')}</span>}
           </button>
         </div>
@@ -231,7 +231,7 @@ function CaseSummaryPass({
     <CasePass label={t('guest.pass.label')} reveal>
       <PassHead title={passTitle} meta={publicCase.reference} />
 
-      <PassSegment className="pt-4">
+      <PassSegment className="px-5 py-3.5 sm:px-6 sm:py-4">
         <StatusHero
           publicCase={publicCase}
           clockOffsetMs={clockOffsetMs}
@@ -247,11 +247,11 @@ function CaseSummaryPass({
 
       <Perforation />
 
-      <PassSegment>
+      <PassSegment className="px-5 py-4 sm:px-6">
         <StatusTrack
           title={
             <span className="inline-flex items-center gap-2">
-              <WrenchIcon className="size-4 shrink-0 text-text-muted" />
+              <WrenchIcon className="size-4 shrink-0 text-accent-text" />
               {t('guest.track.repair')}
             </span>
           }
@@ -264,11 +264,11 @@ function CaseSummaryPass({
 
       <Perforation />
 
-      <PassSegment>
+      <PassSegment className="px-5 py-4 sm:px-6">
         <StatusTrack
           title={
             <span className="inline-flex items-center gap-2">
-              <GiftIcon className="size-4 shrink-0 text-text-muted" />
+              <GiftIcon className="size-4 shrink-0 text-accent-text" />
               {t('guest.track.compensation')}
             </span>
           }
@@ -287,7 +287,7 @@ function CaseSummaryPass({
       {showActions && (
         <>
           <Perforation />
-          <PassSegment className="flex flex-col gap-3">
+          <PassSegment className="flex flex-col gap-3 px-5 py-4 sm:px-6">
             <ResolutionFeedbackBar api={apiClient} publicCase={publicCase} onCase={onCase} />
             {showTalk && (
               <div ref={talkRef}>
@@ -306,18 +306,18 @@ function CaseSummaryPass({
 
       <Perforation />
 
-      <PassSegment className="bg-surface-sunken/35">
+      <PassSegment className="bg-surface-sunken/35 px-5 py-4 sm:px-6">
         <button
           type="button"
           aria-expanded={detailsOpen}
           aria-controls="guest-pass-details"
           onClick={() => setDetailsOpen((open) => !open)}
-          className="inline-flex min-h-11 items-center gap-2 text-sm font-bold text-text-muted underline underline-offset-4 hover:text-text min-[1100px]:hidden"
+          className="inline-flex min-h-11 cursor-pointer items-center gap-2 text-sm font-semibold text-accent-text hover:opacity-85 min-[1100px]:hidden"
         >
           {t(detailsOpen ? 'guest.pass.details_hide' : 'guest.pass.details_show')}
         </button>
         <div id="guest-pass-details" className={cn(detailsOpen ? 'mt-3 block' : 'hidden', 'min-[1100px]:mt-0 min-[1100px]:block')}>
-          <dl className="grid grid-cols-1 gap-y-4 min-[420px]:grid-cols-2 min-[420px]:gap-x-4">
+          <dl className="grid grid-cols-1 gap-y-3.5 min-[420px]:grid-cols-2 min-[420px]:gap-x-4">
             {publicCase.unitName && (
               <PassField className="min-[420px]:col-span-2" label={t('guest.pass.apartment')} value={publicCase.unitName} />
             )}
@@ -325,7 +325,6 @@ function CaseSummaryPass({
             <PassField label={t('guest.pass.detail')} value={subcategoryLabel(i18n, publicCase.category, publicCase.subcategory)} />
             <PassField className="min-[420px]:col-span-2" label={t('guest.pass.reference')} value={publicCase.reference} mono />
           </dl>
-          <CodeStrip value={publicCase.reference} className="mt-3 h-7 opacity-85" />
         </div>
       </PassSegment>
     </CasePass>
@@ -348,7 +347,7 @@ export function GuestCaseView({ caseId }: { readonly caseId: string }) {
   const back = (
     <Link
       to="/guest"
-      className="inline-flex min-h-11 min-w-0 items-center gap-1.5 rounded-md border border-border bg-surface-sunken px-3 text-sm font-bold text-text-muted transition-colors duration-[180ms] hover:border-border-strong hover:text-text motion-reduce:transition-none"
+      className="inline-flex min-h-11 min-w-0 items-center gap-1.5 rounded-full bg-surface-sunken/80 px-3.5 text-sm font-medium text-accent-text transition-colors duration-150 ease-standard hover:bg-surface-sunken motion-reduce:transition-none"
     >
       <ArrowLeftIcon className="size-4 shrink-0" />
       <span className="truncate">{t('guest.case.back_to_portal')}</span>
@@ -358,46 +357,58 @@ export function GuestCaseView({ caseId }: { readonly caseId: string }) {
   if (load.status === 'loading') {
     return (
       <MotionConfig reducedMotion="user">
-        <StatePanel kind="loading" title={t('guest.casepage.loading')} />
+        <div className="mx-auto w-full max-w-[1200px]">
+          <StatePanel kind="loading" title={t('guest.casepage.loading')} />
+        </div>
       </MotionConfig>
     );
   }
   if (load.status === 'not_found') {
     return (
       <MotionConfig reducedMotion="user">
-        <StatePanel kind="empty" title={t('guest.casepage.not_found_title')} body={t('guest.casepage.not_found_body')} action={back} />
+        <div className="mx-auto w-full max-w-[1200px]">
+          <StatePanel kind="empty" title={t('guest.casepage.not_found_title')} body={t('guest.casepage.not_found_body')} action={back} />
+        </div>
       </MotionConfig>
     );
   }
   if (load.status === 'error') {
     return (
       <MotionConfig reducedMotion="user">
-        <StatePanel
-          kind="error"
-          title={t('guest.casepage.error_title')}
-          body={tDynamic(load.errorKey)}
-          action={
-            <div className="flex flex-wrap items-center gap-3">
-              <Button variant="secondary" onClick={retry}>
-                {t('guest.portal.retry')}
-              </Button>
-              {back}
-            </div>
-          }
-        />
+        <div className="mx-auto w-full max-w-[1200px]">
+          <StatePanel
+            kind="error"
+            title={t('guest.casepage.error_title')}
+            body={tDynamic(load.errorKey)}
+            action={
+              <div className="flex flex-wrap items-center gap-3">
+                <Button variant="secondary" onClick={retry}>
+                  {t('guest.portal.retry')}
+                </Button>
+                {back}
+              </div>
+            }
+          />
+        </div>
       </MotionConfig>
     );
   }
 
   const { publicCase, conversationId, clockOffsetMs, syncedAt } = load;
   const waitingLine = honestWaitingLine(i18n, publicCase);
+  const lastMessage = publicCase.messages[publicCase.messages.length - 1] ?? null;
+  const activeProcessing =
+    !publicCase.humanInControl &&
+    (publicCase.triage.state === 'pending' ||
+      publicCase.status === 'triaging' ||
+      (publicCase.handling?.state === 'in_progress' && lastMessage?.author === 'guest'));
   const offline = !online || stale || feedStatus === 'reconnecting' || feedStatus === 'error';
   const firstReplyBy = publicCase.handling?.firstReplyAt ? null : (publicCase.handling?.nextUpdateBy ?? null);
   const emptyNotice = firstReplyBy
     ? t('guest.chat.empty_case_by', { reference: publicCase.reference, time: formatTime(firstReplyBy, locale) })
     : t('guest.chat.empty_case', { reference: publicCase.reference });
 
-  /** On narrow screens the chat sits below the Case Pass: bring it into view instead of hiding the pass. */
+  /** On narrow screens the chat sits below the Case Summary: bring it into view without hiding the summary. */
   const scrollToChat = () => {
     if (typeof window === 'undefined' || !window.matchMedia?.('(max-width: 1099px)').matches) return;
     requestAnimationFrame(() => chatRef.current?.scrollIntoView({ block: 'start', behavior: reduceMotion ? 'auto' : 'smooth' }));
@@ -415,36 +426,36 @@ export function GuestCaseView({ caseId }: { readonly caseId: string }) {
 
   const segmentClass = (active: boolean) =>
     cn(
-      'inline-flex min-h-11 min-w-0 items-center justify-center gap-1.5 rounded-pill px-3 text-center font-board text-[13px] leading-tight font-bold tracking-[0.02em] transition-colors duration-[180ms] motion-reduce:transition-none min-[1100px]:px-3.5 min-[1100px]:text-sm min-[1100px]:tracking-[0.05em] min-[1100px]:uppercase',
+      'inline-flex min-h-11 min-w-0 cursor-pointer items-center justify-center gap-1.5 rounded-full px-3 text-center text-[13px] leading-tight font-semibold tracking-[-0.01em] transition-[background-color,color,box-shadow] duration-150 ease-standard motion-reduce:transition-none min-[1100px]:px-4 min-[1100px]:text-sm',
       active
-        ? 'bg-accent text-on-accent shadow-raised min-[1100px]:bg-surface-raised min-[1100px]:text-text'
+        ? 'bg-segmented-active text-text shadow-xs'
         : 'text-text-muted hover:text-text',
     );
 
   return (
     <MotionConfig reducedMotion="user">
-      <div className="mx-auto flex w-full max-w-[1240px] flex-col gap-2.5 min-[1100px]:gap-4">
-        {/* Case context bar: one compact row on mobile (back + live) with the Chat | Call toggle below it, so the StatusHero lands in the first viewport (UX-AC01). */}
-        <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border bg-surface-raised px-3 py-2 shadow-raised sm:px-4 sm:py-2.5 min-[1100px]:gap-3">
+      <div className="mx-auto flex w-full max-w-[1200px] flex-col gap-2.5 min-[1100px]:gap-4">
+        {/* Compact Apple context bar: back + live status on row 1, Chat | Browser Call segmented control on row 2 on mobile so StatusHero fits inside 390x844 (UX-AC01). */}
+        <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-border/90 bg-surface-raised px-3 py-2 shadow-raised sm:px-4 sm:py-2.5 min-[1100px]:gap-3">
           <div className="flex min-w-0 flex-[1_1_0%] items-center gap-2.5 min-[1100px]:flex-initial">
             {back}
             <span aria-hidden="true" className="hidden h-5 w-px bg-border min-[1100px]:inline-block" />
-            <div className="hidden min-w-0 items-baseline gap-2 min-[1100px]:flex">
-              <span className="rounded-xs bg-surface-sunken px-2 py-0.5 font-code text-xs font-bold text-text tabular-nums sm:text-sm">
+            <div className="hidden min-w-0 items-center gap-2 min-[1100px]:flex">
+              <span className="rounded-full border border-border bg-surface-sunken px-2.5 py-0.5 font-code text-xs font-medium text-text tabular-nums">
                 {publicCase.reference}
               </span>
-              <span className="truncate font-board text-base font-semibold tracking-[0.03em] text-text-muted uppercase">
+              <span className="truncate text-sm font-medium text-text-muted">
                 {categoryLabel(i18n, publicCase.category) ?? publicCase.category}
               </span>
             </div>
           </div>
 
-          {/* Chat / Browser Call segmented switch: full-width second row on mobile, inline on desktop. */}
+          {/* Apple Segmented Control: Chat | Browser Call (never truncates in EN/ES/DE at 360px/390px). */}
           <div
             role="group"
             aria-label={t('guest.intake.step.channel')}
             data-channel-toggle
-            className="order-last grid w-full grid-cols-[minmax(0,auto)_minmax(0,1fr)] gap-1 rounded-pill border border-border bg-surface-sunken p-1 min-[1100px]:order-none min-[1100px]:inline-flex min-[1100px]:w-auto"
+            className="order-last grid w-full grid-cols-[auto_minmax(0,1fr)] gap-1 rounded-full bg-segmented-track p-1 min-[1100px]:order-none min-[1100px]:inline-flex min-[1100px]:w-auto"
           >
             <button type="button" aria-pressed={!callBarOpen} onClick={openChat} className={segmentClass(!callBarOpen)}>
               <ChatIcon className="size-3.5 shrink-0" />
@@ -459,8 +470,8 @@ export function GuestCaseView({ caseId }: { readonly caseId: string }) {
           {/* Live Feed Status Pill */}
           <p
             className={cn(
-              'inline-flex max-w-[50%] min-w-0 items-center gap-2 rounded-pill border border-border bg-surface-sunken/70 px-3 py-1.5 text-xs font-medium text-text-muted min-[1100px]:max-w-none',
-              // The offline banner already states the reconnecting status on mobile; keep the bar to one row.
+              'inline-flex max-w-[50%] min-w-0 items-center gap-2 rounded-full border border-border/80 bg-surface-sunken/80 px-3 py-1.5 text-xs font-medium text-text-muted min-[1100px]:max-w-none',
+              // The offline banner already states the reconnecting status on mobile; keep the bar compact.
               offline && 'max-[1099px]:hidden',
             )}
             title={t(offline ? 'feed.status.reconnecting' : `feed.status.${feedStatus}`)}
@@ -468,7 +479,7 @@ export function GuestCaseView({ caseId }: { readonly caseId: string }) {
           >
             <span className="relative flex size-2 shrink-0" aria-hidden="true">
               {!offline && feedStatus === 'live' && (
-                <span className="absolute inline-flex size-full animate-ping rounded-full bg-success opacity-60 motion-reduce:hidden" />
+                <span className="absolute inline-flex size-full animate-ping rounded-full bg-success opacity-55 motion-reduce:hidden" />
               )}
               <span
                 className={
@@ -484,8 +495,8 @@ export function GuestCaseView({ caseId }: { readonly caseId: string }) {
 
         {offline && <OfflineBanner syncedAt={syncedAt} onRefresh={refresh} />}
 
-        {/* Desktop: chat left, sticky 400px Case Pass right. Mobile: Case Pass (StatusHero first) stacked above the chat on one scrollable page. */}
-        <div className="grid items-start gap-4 min-[1100px]:grid-cols-[minmax(0,1fr)_400px] min-[1100px]:gap-7">
+        {/* Desktop: iMessage chat left, sticky 396px Apple Order-Tracker sheet right. Mobile: Case Summary (StatusHero first) stacked cleanly above the always-visible chat. */}
+        <div className="grid items-start gap-4 min-[1100px]:grid-cols-[minmax(0,1fr)_396px] min-[1100px]:gap-6">
           <div ref={chatRef} className="min-w-0 scroll-mt-3">
             <ConversationPanel
               key={conversationId}
@@ -494,6 +505,7 @@ export function GuestCaseView({ caseId }: { readonly caseId: string }) {
               messages={publicCase.messages}
               humanInControl={publicCase.humanInControl}
               waitingStatus={waitingLine}
+              activeProcessing={activeProcessing}
               emptyNotice={emptyNotice}
               callBar={
                 callBarOpen ? (

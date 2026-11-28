@@ -5,20 +5,20 @@ export interface OptionPillProps extends Omit<ComponentProps<'button'>, 'type'> 
   readonly pressed: boolean;
 }
 
-/** Answer option: 48px pill, 1.5px border-strong; pressed = text fill (DESIGN.md › Option pills). */
+/** Apple HIG choice pill: 48px target, rounded-full, crisp accent fill when selected. */
 export function OptionPill({ pressed, className, ...props }: OptionPillProps) {
   return (
     <button
       type="button"
       aria-pressed={pressed}
       className={cn(
-        'inline-flex min-h-12 cursor-pointer items-center justify-center gap-2 rounded-pill border-[1.5px] px-5 text-base font-bold tracking-[0.01em] select-none',
-        'transition-[background-color,border-color,color,transform] duration-150 ease-standard',
+        'inline-flex min-h-12 cursor-pointer items-center justify-center gap-2 rounded-full border px-5 text-[15px] font-medium tracking-[-0.01em] select-none',
+        'transition-[background-color,border-color,color,box-shadow,transform] duration-150 ease-standard',
         'active:scale-[0.98] motion-reduce:transition-none motion-reduce:active:scale-100',
         'disabled:cursor-not-allowed disabled:opacity-45 disabled:active:scale-100',
         pressed
-          ? 'border-text bg-text text-surface-raised shadow-xs'
-          : 'border-border-strong bg-surface-raised text-text hover:border-text/50 hover:bg-surface-sunken',
+          ? 'border-accent bg-accent text-on-accent shadow-xs'
+          : 'border-border bg-surface-raised text-text hover:border-border-strong hover:bg-surface-sunken/70',
         className,
       )}
       {...props}

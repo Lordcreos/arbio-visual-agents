@@ -78,6 +78,7 @@ export const PRESENCE_GEOMETRY = {
 function findByAttr(container: ParentNode, attr: string, value: string): HTMLElement | null {
   const candidates = container.querySelectorAll<HTMLElement>(`[${attr}]`);
   for (const el of candidates) {
+    if (el.hasAttribute('data-agent-focus-ring')) continue;
     if (el.getAttribute(attr) === value) return el;
   }
   return null;

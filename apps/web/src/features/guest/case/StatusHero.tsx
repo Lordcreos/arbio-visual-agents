@@ -54,8 +54,8 @@ export interface StatusHeroProps {
 }
 
 /**
- * Live StatusHero (GUEST_STATUS_UX §3.3): what is happening now, who has it, the last real step
- * with its time, and when we will write next.
+ * Apple Order-Tracker StatusHero (GUEST_STATUS_UX §3.3): what is happening now, who has it,
+ * the last real step with its time, and when we will write next.
  */
 export function StatusHero({
   publicCase,
@@ -96,10 +96,10 @@ export function StatusHero({
   return (
     <section aria-labelledby="status-hero-label" data-status-hero data-status={publicCase.status}>
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <p id="status-hero-label" className="font-board text-sm font-bold tracking-[0.08em] text-text-muted uppercase">
+        <p id="status-hero-label" className="text-xs font-semibold text-text-muted">
           {t('guest.hero.label')}
         </p>
-        <span className="flex flex-wrap items-center gap-2">
+        <span className="flex flex-wrap items-center gap-1.5">
           <Chip tone={changed ? 'changed' : heroTone(publicCase)}>
             {changed && <span className="sr-only">{t('guest.changed')}: </span>}
             {chipLabel}
@@ -114,7 +114,7 @@ export function StatusHero({
                 exit={reduceMotion ? { opacity: 0, transition: TRANSITION_INSTANT } : { scale: 0.9, opacity: 0, transition: TRANSITION_EXIT }}
                 transition={reduceMotion ? TRANSITION_INSTANT : SPRING_SETTLE}
                 onClick={handleSeen}
-                className="relative inline-flex h-7 items-center rounded-sm border border-border-strong bg-surface-raised px-2.5 text-xs font-bold text-text hover:bg-surface-sunken before:absolute before:-inset-y-2 before:inset-x-0 before:content-['']"
+                className="relative inline-flex h-7 cursor-pointer items-center rounded-full border border-border-strong bg-surface-raised px-3 text-xs font-semibold text-text transition-colors duration-150 hover:bg-surface-sunken before:absolute before:-inset-y-2 before:inset-x-0 before:content-['']"
               >
                 {t('guest.seen')}
               </motion.button>
@@ -126,39 +126,43 @@ export function StatusHero({
       <h3
         ref={ref}
         tabIndex={-1}
-        className="mt-2.5 text-[18px] leading-[1.32] font-bold break-words text-text outline-none focus-visible:ring-2 focus-visible:ring-focus"
+        className="mt-2 text-[17px] leading-[1.32] font-semibold tracking-[-0.015em] text-pretty break-words text-text outline-none focus-visible:ring-2 focus-visible:ring-focus sm:text-[18px]"
       >
         {sentence}
       </h3>
 
       {publicCase.status === 'waiting_on_you' && (
-        <Button variant="secondary" className="mt-3 min-h-11 w-full sm:w-auto" onClick={focusComposer}>
+        <Button variant="primary" size="sm" className="mt-2.5 w-full sm:w-auto" onClick={focusComposer}>
           {t('guest.hero.answer_in_chat')}
         </Button>
       )}
 
-      <dl className="mt-3.5 flex flex-col gap-2.5 rounded-md border border-border bg-surface-sunken/60 p-3">
-        <div className="flex flex-wrap items-baseline gap-x-3 gap-y-0.5">
-          <dt className="w-24 shrink-0 text-xs font-bold tracking-[0.06em] text-text-muted uppercase">{t('guest.hero.owner_label')}</dt>
-          <dd className="flex min-w-0 flex-1 items-center gap-2 text-sm font-medium text-text">
-            <span
-              aria-hidden="true"
-              className={cn(
-                'size-2.5 shrink-0 rounded-full',
-                owner.mark === 'assistant' && 'bg-agent-concierge',
-                owner.mark === 'person' && 'bg-human',
-                owner.mark === 'pending' && 'border-[1.5px] border-border-strong',
+      <dl className="mt-3 divide-y divide-border/70 rounded-xl border border-border/75 bg-surface-sunken/70 px-3.5 py-2">
+        <div className="flex flex-wrap items-baseline gap-x-3 gap-y-0.5 py-1.5">
+          <dt className="w-24 shrink-0 text-xs font-medium text-text-muted">{t('guest.hero.owner_label')}</dt>
+          <dd className="flex min-w-0 flex-1 items-center gap-2 text-[13px] font-medium text-text">
+            <span className="relative flex size-2 shrink-0" aria-hidden="true">
+              {owner.mark === 'assistant' && publicCase.status !== 'resolved' && (
+                <span className="absolute inline-flex size-full animate-ping rounded-full bg-agent-concierge opacity-50 motion-reduce:hidden" />
               )}
-            />
+              <span
+                className={cn(
+                  'relative inline-flex size-2 rounded-full',
+                  owner.mark === 'assistant' && 'bg-agent-concierge',
+                  owner.mark === 'person' && 'bg-human',
+                  owner.mark === 'pending' && 'border-[1.5px] border-border-strong',
+                )}
+              />
+            </span>
             <span className="min-w-0 break-words">{t(owner.key, { name: owner.name ?? '' })}</span>
           </dd>
         </div>
-        <div className="flex flex-wrap items-baseline gap-x-3 gap-y-0.5 border-t border-border/70 pt-2">
-          <dt className="w-24 shrink-0 text-xs font-bold tracking-[0.06em] text-text-muted uppercase">{t('guest.hero.last_action_label')}</dt>
-          <dd className="min-w-0 flex-1 text-sm text-text">
+        <div className="flex flex-wrap items-baseline gap-x-3 gap-y-0.5 py-1.5">
+          <dt className="w-24 shrink-0 text-xs font-medium text-text-muted">{t('guest.hero.last_action_label')}</dt>
+          <dd className="min-w-0 flex-1 text-[13px] text-text">
             {lastAction ? (
               <>
-                <time dateTime={lastAction.at} className="font-code text-xs font-semibold text-text-muted tabular-nums">
+                <time dateTime={lastAction.at} className="font-code text-xs font-medium text-text-muted tabular-nums">
                   {formatTime(lastAction.at, locale)}
                 </time>
                 <span aria-hidden="true" className="px-1.5 text-text-subtle">

@@ -45,13 +45,12 @@ export interface ActivityFeedProps {
 }
 
 /**
- * Operational audit trail from `action_events` (newest first). New rows print in with 2-keyframe
- * transform + opacity and a GPU-composited one-shot `changed-tint` opacity wash (zero
- * background-color paint animations; instant under prefers-reduced-motion).
+ * Operational audit trail from `action_events` (newest first), styled as a quiet macOS
+ * Notification Center grouped chronological timeline with subtle colored agent dots, crisp mono
+ * tool tags, and a soft bottom mask fade.
  */
 export function ActivityFeed({ events, caseRefs }: ActivityFeedProps) {
   const { t, locale } = useI18n();
-  const { code } = useAgentLabels();
   const reduceMotion = useReducedMotion();
   const actorLabel = useActorLabel();
   const seenIds = useRef<Set<string> | null>(null);
@@ -66,26 +65,34 @@ export function ActivityFeed({ events, caseRefs }: ActivityFeedProps) {
   return (
     <section
       aria-labelledby="audit-feed-heading"
-      className="flex min-h-0 flex-col gap-3 rounded-lg border border-border bg-surface-raised p-4 shadow-raised"
+      className="flex min-h-0 flex-col gap-3 rounded-2xl border border-border bg-surface-raised p-4 shadow-raised"
     >
-      <div className="flex items-center justify-between gap-2 border-b border-border pb-2.5">
+      <div className="flex items-center justify-between gap-2 pb-1">
         <h2
           id="audit-feed-heading"
-          className="flex items-center gap-2 font-board text-[16px] font-bold tracking-[0.08em] text-text uppercase"
+          className="flex min-w-0 items-center gap-2 text-[15px] leading-snug font-semibold tracking-[-0.015em] text-text"
         >
-          <span aria-hidden="true" className="size-2 shrink-0 rounded-full bg-text-muted" />
-          {t('audit.feed.heading')}
+          <span
+            aria-hidden="true"
+            className={cn(
+              'size-2 shrink-0 rounded-full',
+              rows.length > 0 ? 'bg-success audit-live-dot' : 'bg-text-subtle',
+            )}
+          />
+          <span className="truncate">{t('audit.feed.heading')}</span>
         </h2>
-        <span className="rounded-xs bg-surface-sunken px-2 py-0.5 font-code text-[11.5px] font-semibold text-text-muted tabular-nums">
+        <span className="audit-cap-trim inline-flex min-w-[24px] shrink-0 items-center justify-center rounded-full bg-surface-sunken px-2 py-1 font-code text-[11.5px] leading-none font-semibold text-text-muted tabular-nums">
           {rows.length}
         </span>
       </div>
 
       {rows.length === 0 ? (
-        <p className="py-1 text-sm text-text-muted">{t('audit.feed.empty')}</p>
+        <p className="rounded-xl bg-surface-sunken/60 px-3.5 py-3 text-[13px] leading-relaxed text-text-muted">
+          {t('audit.feed.empty')}
+        </p>
       ) : (
         <ol
-          className="audit-feed-mask flex max-h-[34rem] flex-col gap-1.5 overflow-y-auto pr-0.5 pb-10"
+          className="audit-feed-mask flex max-h-[34rem] flex-col divide-y divide-border/60 overflow-y-auto pr-0.5 pb-10"
           aria-live="polite"
           aria-relevant="additions"
         >
@@ -102,7 +109,7 @@ export function ActivityFeed({ events, caseRefs }: ActivityFeedProps) {
                 initial={reduceMotion || !isFresh ? false : { opacity: 0, y: -8 }}
                 animate={{ opacity: 1, y: 0 }}
                 transition={reduceMotion ? INSTANT : ENTER}
-                className="relative grid grid-cols-[44px_1fr] gap-x-2.5 rounded-sm border border-border/60 bg-surface-sunken/45 px-2.5 py-2 text-sm"
+                className="relative grid grid-cols-[44px_1fr] gap-x-2.5 py-2.5 text-sm first:pt-1"
               >
                 {isFresh && !reduceMotion && (
                   <motion.span
@@ -110,42 +117,47 @@ export function ActivityFeed({ events, caseRefs }: ActivityFeedProps) {
                     initial={{ opacity: 1 }}
                     animate={{ opacity: 0 }}
                     transition={{ duration: DURATION_FLASH_S, ease: EASE_STANDARD }}
-                    className="pointer-events-none absolute inset-0 rounded-sm bg-changed-tint"
+                    className="pointer-events-none absolute -inset-x-1.5 inset-y-0.5 rounded-xl bg-changed-tint"
                   />
                 )}
                 <time
                   dateTime={event.createdAt}
-                  className="relative pt-0.5 font-code text-[11.5px] font-semibold text-text-muted tabular-nums"
+                  className="relative pt-[2px] font-code text-[11px] font-medium text-text-subtle tabular-nums"
                 >
                   {formatTime(event.createdAt, locale)}
                 </time>
                 <div className="relative flex min-w-0 flex-col gap-0.5">
                   <p className="flex flex-wrap items-center gap-1.5">
-                    {agentId && (
+                    {agentId ? (
                       <span
                         aria-hidden="true"
                         style={agentFillStyle(agentId)}
-                        className="inline-flex h-[18px] items-center rounded-xs px-1 font-code text-[10px] leading-none font-semibold text-on-agent"
-                      >
-                        {code(agentId)}
-                      </span>
+                        className="size-2 shrink-0 rounded-full"
+                      />
+                    ) : (
+                      <span aria-hidden="true" className="size-1.5 shrink-0 rounded-full bg-border-strong" />
                     )}
-                    <span className={cn('text-[13px] font-bold', actor.className)} style={actor.style}>
+                    <span
+                      className={cn('text-[12.5px] leading-snug font-semibold tracking-[-0.01em]', actor.className)}
+                      style={actor.style}
+                    >
                       {actor.label}
                     </span>
                     {event.tool && (
-                      <span className="truncate rounded-xs bg-surface-raised px-1.5 py-0.5 font-code text-[11px] text-text-muted">
+                      <span className="max-w-full truncate rounded-md bg-surface-sunken px-1.5 py-0.5 font-code text-[10.5px] leading-tight text-text-muted">
                         {event.tool}
                       </span>
                     )}
                   </p>
-                  <p className="text-[13.5px] leading-[1.35] text-text">
+                  <p className="text-[13px] leading-[1.38] text-text">
                     {ref && (
-                      <span className="mr-1.5 font-code text-[11.5px] font-semibold text-text-muted">{ref}</span>
+                      <span className="mr-1.5 font-code text-[11.5px] font-semibold text-text-muted">
+                        {ref}
+                      </span>
                     )}
                     {t(keys.event(event.type))}
                     {event.status !== 'ok' && (
-                      <span className="ml-1.5 text-[12px] font-bold text-text-muted">
+                      <span className="ml-1.5 text-[12px] font-medium text-text-muted">
                         · {t(keys.eventStatus(event.status))}
                       </span>
                     )}

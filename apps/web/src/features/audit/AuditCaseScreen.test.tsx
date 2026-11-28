@@ -1,9 +1,10 @@
 import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { ConversationControl, ReviewDecision } from '@arbio/contracts';
+import { ReviewDecision } from '@arbio/contracts';
 import { ApiClientError } from '../../lib/api-client';
 import { AuditCaseScreen } from './AuditCaseScreen';
+import { CONFLICT_KIND, classifyConflict } from './hooks/use-case-actions';
 import {
   AUDITOR,
   ORG,
@@ -149,33 +150,108 @@ describe('AuditCaseScreen (WP-P5)', () => {
 
     await user.click(await screen.findByRole('button', { name: 'Approve €25.00' }));
     const alert = await screen.findByRole('alert');
-    expect(alert).toHaveTextContent('This proposal changed or was already decided elsewhere.');
+    expect(alert).toHaveTextContent('This proposal changed elsewhere.');
     expect(alert).toHaveTextContent('Version on the server: v3.');
     expect(await screen.findByRole('button', { name: 'Approve €15.00' })).toBeEnabled();
     expect(getAuditCase).toHaveBeenCalledTimes(2);
   });
 
-  it('takes control, shows the unequivocal banner + composer, and hands back only with a summary', async () => {
+  it('distinguishes an incomplete proposal 409 from a version conflict and shows the honest reason (F-01)', async () => {
+    const user = userEvent.setup();
+    const card = buildCard();
+    const review = buildReview(card.case.id);
+    const getAuditCase = vi
+      .fn()
+      .mockResolvedValue(buildCaseResponse({ card, reviews: [review] }));
+    const submitReviewDecision = vi.fn().mockRejectedValue(
+      new ApiClientError({
+        status: 409,
+        code: 'conflict',
+        messageKey: 'errors.conflict',
+        detail: 'Refund approval proposal is missing exact amountMinor, currency, or paymentRecordId',
+        currentVersion: 13,
+      }),
+    );
+    await renderCase({ getAuditCase, submitReviewDecision }, card.case.id);
+
+    await user.click(await screen.findByRole('button', { name: 'Approve €25.00' }));
+    const alert = await screen.findByRole('alert');
+    expect(alert).toHaveAttribute('data-notice', 'error');
+    expect(alert).toHaveTextContent(
+      'This proposal cannot be approved because required execution data is missing or inconsistent. Request changes so the agent can fix it.',
+    );
+    expect(alert).toHaveTextContent(
+      'Refund approval proposal is missing exact amountMinor, currency, or paymentRecordId',
+    );
+    expect(alert).not.toHaveTextContent('changed elsewhere');
+    expect(alert).not.toHaveTextContent('Version on the server');
+    expect(getAuditCase).toHaveBeenCalledTimes(2);
+  });
+
+  it('distinguishes already-decided and policy-outdated 409 responses on approval', async () => {
+    const user = userEvent.setup();
+    const card = buildCard();
+    const review = buildReview(card.case.id);
+    const getAuditCase = vi
+      .fn()
+      .mockResolvedValue(buildCaseResponse({ card, reviews: [review] }));
+    const submitReviewDecision = vi
+      .fn()
+      .mockRejectedValueOnce(
+        new ApiClientError({
+          status: 409,
+          code: 'conflict',
+          messageKey: 'errors.conflict',
+          detail: 'Proposal already decided (previous decision="approve" at proposalVersion=2 by auditor)',
+          currentVersion: 4,
+        }),
+      )
+      .mockRejectedValueOnce(
+        new ApiClientError({
+          status: 409,
+          code: 'conflict',
+          messageKey: 'errors.conflict',
+          detail: 'Policy version 1 is outdated (active policy version is 2)',
+          currentVersion: 4,
+        }),
+      );
+    await renderCase({ getAuditCase, submitReviewDecision }, card.case.id);
+
+    await user.click(await screen.findByRole('button', { name: 'Approve €25.00' }));
+    const alreadyDecided = await screen.findByRole('alert');
+    expect(alreadyDecided).toHaveAttribute('data-notice', 'conflict');
+    expect(alreadyDecided).toHaveTextContent('This proposal was already decided. The latest state is loaded.');
+    expect(alreadyDecided).not.toHaveTextContent('changed elsewhere');
+
+    await user.click(screen.getByRole('button', { name: 'Approve €25.00' }));
+    await waitFor(() => {
+      expect(screen.getByRole('alert')).toHaveTextContent(
+        'The compensation policy changed since this proposal was created. Request changes so the agent recalculates under the active policy.',
+      );
+    });
+  });
+
+  it('takes control with the real API tool-output payload, shows the banner + composer, and hands back only with a summary (F-02)', async () => {
     const user = userEvent.setup();
     const card = buildCard();
     const humanCard = { ...card, case: { ...card.case, controlMode: 'human' as const } };
-    const control = ConversationControl.parse({
-      conversationId: card.case.conversationId,
-      organizationId: ORG,
-      mode: 'human',
-      ownerUserId: AUDITOR.userId,
-      controlVersion: 1,
-      leaseExpiresAt: null,
-      handbackSummary: null,
-      updatedAt: T0,
-    });
     const getAuditCase = vi
       .fn()
       .mockResolvedValueOnce(buildCaseResponse({ card }))
       .mockResolvedValueOnce(buildCaseResponse({ card: humanCard }))
       .mockResolvedValue(buildCaseResponse({ card }));
-    const takeoverConversation = vi.fn().mockResolvedValue(control);
-    const releaseConversation = vi.fn().mockResolvedValue({ ...control, mode: 'agents', controlVersion: 2 });
+    const takeoverConversation = vi.fn().mockResolvedValue({
+      mode: 'human' as const,
+      controlVersion: 1,
+      ownerUserId: AUDITOR.userId,
+      replayed: false,
+    });
+    const releaseConversation = vi.fn().mockResolvedValue({
+      mode: 'agents' as const,
+      controlVersion: 2,
+      ownerUserId: null,
+      replayed: false,
+    });
     await renderCase({ getAuditCase, takeoverConversation, releaseConversation }, card.case.id);
 
     expect(screen.queryByLabelText('Message to the guest')).not.toBeInTheDocument();
@@ -199,6 +275,71 @@ describe('AuditCaseScreen (WP-P5)', () => {
       expect.objectContaining({ handbackSummary: 'Guest accepted the plumber slot.' }),
     );
     expect(await screen.findByText('Conversation handed back to the agents.')).toBeInTheDocument();
+  });
+
+  it('shows honest control-state copy on takeover 409 instead of a proposal version conflict', async () => {
+    const user = userEvent.setup();
+    const card = buildCard();
+    const humanCard = { ...card, case: { ...card.case, controlMode: 'human' as const } };
+    const getAuditCase = vi
+      .fn()
+      .mockResolvedValueOnce(buildCaseResponse({ card }))
+      .mockResolvedValue(buildCaseResponse({ card: humanCard }));
+    const takeoverConversation = vi.fn().mockRejectedValue(
+      new ApiClientError({
+        status: 409,
+        code: 'conflict',
+        messageKey: 'errors.conflict',
+        detail: 'Conversation is already under your human control',
+      }),
+    );
+    await renderCase({ getAuditCase, takeoverConversation }, card.case.id);
+
+    await user.click(await screen.findByRole('button', { name: 'Take control' }));
+    const status = await screen.findByRole('status');
+    expect(status).toHaveAttribute('data-notice', 'info');
+    expect(status).toHaveTextContent('You already hold control of this conversation. The latest state is loaded.');
+    expect(status).not.toHaveTextContent('proposal');
+    await waitFor(() => expect(getAuditCase).toHaveBeenCalledTimes(2));
+  });
+
+  it('classifies backend 409 conflict details deterministically across actions', () => {
+    const conflictErr = (detail: string | null) =>
+      new ApiClientError({ status: 409, code: 'conflict', messageKey: 'errors.conflict', detail });
+
+    expect(
+      classifyConflict(
+        'decision',
+        conflictErr('Refund approval proposal is missing exact amountMinor, currency, or paymentRecordId'),
+      ),
+    ).toBe(CONFLICT_KIND.PROPOSAL_INCOMPLETE);
+    expect(classifyConflict('decision', conflictErr('Compensation amount mismatch: 2500 vs 3000'))).toBe(
+      CONFLICT_KIND.PROPOSAL_INCOMPLETE,
+    );
+    expect(classifyConflict('decision', conflictErr('Approved paymentRecordId does not belong to this case reservation'))).toBe(
+      CONFLICT_KIND.PROPOSAL_INCOMPLETE,
+    );
+    expect(
+      classifyConflict('decision', conflictErr('Proposal parameters no longer match proposalHash; refresh and re-review')),
+    ).toBe(CONFLICT_KIND.VERSION_STALE);
+    expect(classifyConflict('decision', conflictErr('Stale proposal version: expected 1, current is 2'))).toBe(
+      CONFLICT_KIND.VERSION_STALE,
+    );
+    expect(classifyConflict('decision', conflictErr('Proposal already decided (previous decision="reject")'))).toBe(
+      CONFLICT_KIND.ALREADY_DECIDED,
+    );
+    expect(classifyConflict('decision', conflictErr('Policy version 1 is outdated (active policy version is 2)'))).toBe(
+      CONFLICT_KIND.POLICY_OUTDATED,
+    );
+    expect(classifyConflict('takeover', conflictErr('Conversation is already under human control by another auditor'))).toBe(
+      CONFLICT_KIND.CONTROL_OTHER_AUDITOR,
+    );
+    expect(classifyConflict('release', conflictErr('Conversation is not currently under human control'))).toBe(
+      CONFLICT_KIND.CONTROL_NOT_HELD,
+    );
+    expect(classifyConflict('escalate', conflictErr('Stale case version: expected 3, current is 4'))).toBe(
+      CONFLICT_KIND.CASE_STALE,
+    );
   });
 
   it('shows the honest error state when the case cannot be loaded', async () => {

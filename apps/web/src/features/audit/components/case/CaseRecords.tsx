@@ -56,7 +56,7 @@ function useSteps(events: readonly ActionEvent[], types: ReadonlySet<EventType>)
   }));
 }
 
-/** Repair and Compensation as two explicitly separated tracks; steps only from persisted events. */
+/** Repair and Compensation as two explicitly separated Apple order-tracker cards; steps only from persisted events. */
 export function TwoTracks({ card, events }: { readonly card: CaseCard; readonly events: readonly ActionEvent[] }) {
   const { t } = useI18n();
   const repair = useSteps(events, REPAIR_EVENTS);
@@ -72,16 +72,16 @@ export function TwoTracks({ card, events }: { readonly card: CaseCard; readonly 
   return (
     <section
       aria-labelledby="tracks-heading"
-      className="flex flex-col gap-4 rounded-lg border border-border bg-surface-raised p-5 shadow-raised"
+      className="flex flex-col gap-4 rounded-2xl border border-border/90 bg-surface-raised p-5 shadow-raised"
     >
       <h2
         id="tracks-heading"
-        className="border-b border-border pb-2.5 font-board text-[17px] font-bold tracking-[0.08em] text-text-muted uppercase"
+        className="text-[16px] leading-snug font-semibold tracking-[-0.015em] text-text"
       >
         {t('audit.tracks.heading')}
       </h2>
 
-      <div className="rounded-md border border-border/80 bg-surface-sunken/45 p-3.5">
+      <div className="rounded-xl border border-border/75 bg-surface-sunken/55 p-4">
         <StatusTrack
           title={t('audit.tracks.repair')}
           chip={
@@ -103,7 +103,7 @@ export function TwoTracks({ card, events }: { readonly card: CaseCard; readonly 
         />
       </div>
 
-      <div className="rounded-md border border-border/80 bg-surface-sunken/75 p-3.5">
+      <div className="rounded-xl border border-border/75 bg-surface-sunken/55 p-4">
         <StatusTrack
           title={t('audit.tracks.compensation')}
           chip={
@@ -134,31 +134,31 @@ export function TaskList({ card }: { readonly card: CaseCard }) {
   return (
     <section
       aria-labelledby="tasks-heading"
-      className="flex flex-col gap-3 rounded-lg border border-border bg-surface-raised p-5 shadow-raised"
+      className="flex flex-col gap-3.5 rounded-2xl border border-border/90 bg-surface-raised p-5 shadow-raised"
     >
-      <div className="flex items-center justify-between gap-2 border-b border-border pb-2.5">
+      <div className="flex items-center justify-between gap-2">
         <h2
           id="tasks-heading"
-          className="font-board text-[17px] font-bold tracking-[0.08em] text-text-muted uppercase"
+          className="text-[16px] leading-snug font-semibold tracking-[-0.015em] text-text"
         >
           {t('audit.case.tasks_heading')}
         </h2>
-        <span className="rounded-xs bg-surface-sunken px-2 py-0.5 font-code text-[11.5px] font-semibold text-text-muted tabular-nums">
+        <span className="rounded-full bg-surface-sunken px-2.5 py-0.5 font-code text-xs font-medium text-text-muted tabular-nums">
           {card.openTasks.length}
         </span>
       </div>
       {card.openTasks.length === 0 ? (
         <p className="text-sm text-text-muted">{t('audit.case.tasks_empty')}</p>
       ) : (
-        <ul className="flex flex-col gap-2">
+        <ul className="divide-y divide-border/70 overflow-hidden rounded-xl border border-border/75 bg-surface-sunken/55">
           {card.openTasks.map((task) => (
             <li
               key={task.id}
               data-target-ref={`task:${task.id}`}
-              className="flex flex-col gap-1.5 rounded-sm border border-border/70 bg-surface-sunken/50 px-3 py-2.5 text-sm"
+              className="flex flex-col gap-1.5 px-3.5 py-3 text-sm"
             >
               <span className="flex flex-wrap items-center justify-between gap-2">
-                <span className="font-bold text-text">{task.title}</span>
+                <span className="min-w-0 font-semibold text-text">{task.title}</span>
                 <Chip
                   tone={
                     task.status === 'blocked' || task.status === 'failed'
@@ -171,15 +171,24 @@ export function TaskList({ card }: { readonly card: CaseCard }) {
                   {t(keys.taskStatus(task.status))}
                 </Chip>
               </span>
-              <span className="text-[13px] text-text-muted">
+              <span className="flex flex-wrap items-center gap-1.5 text-[13px] text-text-muted">
                 {task.assignedAgent ? (
-                  <span className="font-bold" style={agentTextStyle(task.assignedAgent)}>
-                    {name(task.assignedAgent)}
-                  </span>
+                  <>
+                    <span
+                      aria-hidden="true"
+                      style={agentFillStyle(task.assignedAgent)}
+                      className="size-2 shrink-0 rounded-full"
+                    />
+                    <span className="font-medium" style={agentTextStyle(task.assignedAgent)}>
+                      {name(task.assignedAgent)}
+                    </span>
+                  </>
                 ) : (
-                  task.assignedQueue
+                  <span>{task.assignedQueue}</span>
                 )}
-                {task.waitingReason && <> · {t('audit.case.waiting_reason', { reason: task.waitingReason })}</>}
+                {task.waitingReason && (
+                  <span>· {t('audit.case.waiting_reason', { reason: task.waitingReason })}</span>
+                )}
               </span>
             </li>
           ))}
@@ -189,43 +198,42 @@ export function TaskList({ card }: { readonly card: CaseCard }) {
   );
 }
 
-/** Timestamped Case Chronology audit log with alternating tonal rows and agent attribution. */
+/** Quiet, scannable Apple inset audit chronology with agent dots, mono timestamps, and crisp tool badges. */
 export function Timeline({ events }: { readonly events: readonly ActionEvent[] }) {
   const { t, locale } = useI18n();
-  const { code } = useAgentLabels();
   const actorLabel = useActorLabel();
   const rows = [...events].sort((a, b) => a.seq - b.seq);
   return (
     <section
       aria-labelledby="timeline-heading"
-      className="flex flex-col gap-3 rounded-lg border border-border bg-surface-raised p-5 shadow-raised"
+      className="flex flex-col gap-3.5 rounded-2xl border border-border/90 bg-surface-raised p-5 shadow-raised"
     >
-      <div className="flex items-center justify-between gap-2 border-b border-border pb-2.5">
+      <div className="flex items-center justify-between gap-2">
         <h2
           id="timeline-heading"
-          className="font-board text-[17px] font-bold tracking-[0.08em] text-text-muted uppercase"
+          className="text-[16px] leading-snug font-semibold tracking-[-0.015em] text-text"
         >
           {t('audit.timeline.heading')}
         </h2>
-        <span className="rounded-xs bg-surface-sunken px-2 py-0.5 font-code text-[11.5px] font-semibold text-text-muted tabular-nums">
+        <span className="rounded-full bg-surface-sunken px-2.5 py-0.5 font-code text-xs font-medium text-text-muted tabular-nums">
           {rows.length}
         </span>
       </div>
       {rows.length === 0 ? (
         <p className="text-sm text-text-muted">{t('audit.timeline.empty')}</p>
       ) : (
-        <ol className="flex flex-col gap-1">
+        <ol className="divide-y divide-border/65 overflow-hidden rounded-xl border border-border/75 bg-surface-sunken/45">
           {rows.map((event) => {
             const actor = actorLabel(event.actor);
             const agentId = event.actor.type === 'agent' ? event.actor.agentId : null;
             return (
               <li
                 key={event.id}
-                className="grid grid-cols-[3rem_1fr] items-baseline gap-x-2.5 rounded-sm px-2.5 py-2 text-sm odd:bg-surface-sunken/55"
+                className="grid grid-cols-[3.25rem_1fr] items-baseline gap-x-3 px-3.5 py-2.5 text-sm"
               >
                 <time
                   dateTime={event.createdAt}
-                  className="font-code text-[12px] font-semibold text-text-muted tabular-nums"
+                  className="font-code text-xs font-medium text-text-muted tabular-nums"
                   title={formatDateTime(event.createdAt, locale)}
                 >
                   {formatTime(event.createdAt, locale)}
@@ -236,29 +244,27 @@ export function Timeline({ events }: { readonly events: readonly ActionEvent[] }
                       <span
                         aria-hidden="true"
                         style={agentFillStyle(agentId)}
-                        className="inline-flex h-[18px] items-center rounded-xs px-1 font-code text-[10px] leading-none font-semibold text-on-agent"
-                      >
-                        {code(agentId)}
-                      </span>
+                        className="size-2 shrink-0 rounded-full"
+                      />
                     )}
-                    <span className={cn('font-bold', actor.className)} style={actor.style}>
+                    <span className={cn('text-[13px] font-semibold', actor.className)} style={actor.style}>
                       {actor.label}
                     </span>
                     {event.tool && (
-                      <span className="rounded-xs bg-surface-raised px-1.5 py-0.5 font-code text-[11px] text-text-muted">
+                      <span className="max-w-full truncate rounded-full border border-border/75 bg-surface-raised px-2 py-0.5 font-code text-[11px] text-text-muted">
                         {event.tool}
                       </span>
                     )}
                   </p>
-                  <p className="mt-0.5 text-[13.5px] text-text">
+                  <p className="mt-0.5 text-[13.5px] leading-snug text-text">
                     {t(keys.event(event.type))}
                     {event.status !== 'ok' && (
-                      <span className="ml-1.5 font-bold text-text-muted">
+                      <span className="ml-1.5 font-medium text-text-muted">
                         · {t(keys.eventStatus(event.status))}
                       </span>
                     )}
                     {event.caseVersion !== null && (
-                      <span className="ml-1.5 font-code text-[11.5px] text-text-muted">
+                      <span className="ml-1.5 font-code text-[11.5px] text-text-muted tabular-nums">
                         {t('audit.case.version', { version: event.caseVersion })}
                       </span>
                     )}
@@ -273,7 +279,7 @@ export function Timeline({ events }: { readonly events: readonly ActionEvent[] }
   );
 }
 
-/** Full transcript including internal notes (typed `Message[]` from `AuditCaseResponse`). */
+/** Full conversation transcript with clean iMessage-style bubbles separating Guest, Concierge/Staff, and internal notes. */
 export function Transcript({ messages }: { readonly messages: readonly Message[] }) {
   const { t, locale } = useI18n();
   const { name } = useAgentLabels();
@@ -282,24 +288,31 @@ export function Transcript({ messages }: { readonly messages: readonly Message[]
   return (
     <section
       aria-labelledby="transcript-heading"
-      className="flex flex-col gap-3 rounded-lg border border-border bg-surface-raised p-5 shadow-raised"
+      className="flex flex-col gap-4 rounded-2xl border border-border/90 bg-surface-raised p-5 shadow-raised"
     >
-      <h2
-        id="transcript-heading"
-        className="border-b border-border pb-2.5 font-board text-[17px] font-bold tracking-[0.08em] text-text-muted uppercase"
-      >
-        {t('audit.transcript.heading')}
-      </h2>
+      <div className="flex items-center justify-between gap-2">
+        <h2
+          id="transcript-heading"
+          className="text-[16px] leading-snug font-semibold tracking-[-0.015em] text-text"
+        >
+          {t('audit.transcript.heading')}
+        </h2>
+        <span className="rounded-full bg-surface-sunken px-2.5 py-0.5 font-code text-xs font-medium text-text-muted tabular-nums">
+          {parsed.length}
+        </span>
+      </div>
       {parsed.length === 0 ? (
         <p className="text-sm text-text-muted">{t('audit.transcript.empty')}</p>
       ) : (
-        <ol className="flex flex-col gap-3">
+        <ol className="flex flex-col gap-3.5">
           {parsed.map((m) => {
-            const guest = m.authorType === 'guest';
+            const isInternal = m.visibility === 'internal';
+            const isGuest = m.authorType === 'guest';
+            const isOutgoingReply = !isInternal && (m.authorType === 'agent' || m.authorType === 'auditor');
             const author =
               m.authorType === 'agent' && m.agentId
                 ? name(m.agentId)
-                : m.authorType === 'guest'
+                : isGuest
                   ? t('audit.transcript.author_guest')
                   : m.authorType === 'auditor'
                     ? t('audit.transcript.author_auditor')
@@ -308,23 +321,34 @@ export function Transcript({ messages }: { readonly messages: readonly Message[]
               <li
                 key={m.id}
                 className={cn(
-                  'flex max-w-[90%] flex-col gap-1 md:max-w-[78%]',
-                  guest ? 'items-end self-end' : 'self-start',
+                  'flex min-w-0 flex-col gap-1',
+                  isInternal
+                    ? 'w-full self-stretch'
+                    : isOutgoingReply
+                      ? 'max-w-[90%] items-end self-end md:max-w-[78%]'
+                      : 'max-w-[90%] items-start self-start md:max-w-[78%]',
                 )}
               >
-                <p className="flex flex-wrap items-center gap-2 text-[12.5px] text-text-muted">
+                <p className="flex flex-wrap items-center gap-1.5 px-1 text-xs text-text-muted">
+                  {m.agentId && (
+                    <span
+                      aria-hidden="true"
+                      style={agentFillStyle(m.agentId)}
+                      className="size-2 shrink-0 rounded-full"
+                    />
+                  )}
                   <span
-                    className={cn('font-bold', !m.agentId && 'text-text')}
+                    className={cn('font-semibold', !m.agentId && 'text-text')}
                     style={m.agentId ? agentTextStyle(m.agentId) : undefined}
                   >
                     {author}
                   </span>
-                  <time dateTime={m.createdAt} className="font-code tabular-nums">
+                  <time dateTime={m.createdAt} className="font-code text-[11.5px] tabular-nums">
                     {formatTime(m.createdAt, locale)}
                   </time>
-                  {m.visibility === 'internal' && <Chip>{t('audit.transcript.internal')}</Chip>}
+                  {isInternal && <Chip>{t('audit.transcript.internal')}</Chip>}
                   {m.deliveryStatus !== 'sent' && (
-                    <span className="font-bold">
+                    <span className="font-medium text-changed-text">
                       {t(
                         m.deliveryStatus === 'pending'
                           ? 'audit.transcript.delivery_pending'
@@ -337,12 +361,12 @@ export function Transcript({ messages }: { readonly messages: readonly Message[]
                 </p>
                 <p
                   className={cn(
-                    'rounded-lg px-4 py-3 text-base whitespace-pre-wrap',
-                    guest
-                      ? 'rounded-br-xs bg-text text-surface-raised'
-                      : m.visibility === 'internal'
-                        ? 'rounded-bl-xs border border-dashed border-border-strong bg-surface text-text'
-                        : 'rounded-bl-xs bg-surface-sunken text-text',
+                    'px-4 py-2.5 text-[15px] leading-[1.45] break-words whitespace-pre-wrap',
+                    isInternal
+                      ? 'rounded-xl border border-dashed border-border-strong/75 bg-surface text-text'
+                      : isOutgoingReply
+                        ? 'rounded-[18px] rounded-br-[6px] bg-accent text-on-accent'
+                        : 'rounded-[18px] rounded-bl-[6px] bg-surface-sunken text-text',
                   )}
                 >
                   {m.body}

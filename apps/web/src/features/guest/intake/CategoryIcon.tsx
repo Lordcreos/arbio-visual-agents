@@ -7,17 +7,17 @@ const PATHS: Readonly<Record<IntakeCategory, string>> = {
   // spray bottle
   cleaning: 'M9 3h4v3H9zM8 6h6l1 4v10H7V10zM15 4h3M16 7l2-1M16 9l2 1',
   // card
-  payments: 'M3 6h18v12H3zM3 10h18M7 15h4',
+  payments: 'M3 6.5A1.5 1.5 0 0 1 4.5 5h15A1.5 1.5 0 0 1 21 6.5v11a1.5 1.5 0 0 1-1.5 1.5h-15A1.5 1.5 0 0 1 3 17.5zM3 10h18M7 15h4',
   // key
   access_checkin: 'M8 15a4 4 0 1 1 3.5-6L20 9v3h-2v2h-2v-2h-4.5A4 4 0 0 1 8 15z',
   // wifi
   wifi: 'M4 9.5a12 12 0 0 1 16 0M7 13a7.5 7.5 0 0 1 10 0M10 16.5a3 3 0 0 1 4 0M12 20h.01',
   // calendar
-  booking_schedule: 'M4 6h16v14H4zM4 10h16M8 3v5M16 3v5',
+  booking_schedule: 'M4 6.5A1.5 1.5 0 0 1 5.5 5h13A1.5 1.5 0 0 1 20 6.5v12a1.5 1.5 0 0 1-1.5 1.5h-13A1.5 1.5 0 0 1 4 18.5zM4 10h16M8 3v4M16 3v4',
   // speaker
-  noise: 'M4 9h4l5-4v14l-5-4H4zM16 9a4 4 0 0 1 0 6M19 6a8 8 0 0 1 0 12',
+  noise: 'M4 9.5h4l5-4v13l-5-4H4zM16 9a4 4 0 0 1 0 6M19 6a8 8 0 0 1 0 12',
   // dots in circle
-  other: 'M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zM8 12h.01M12 12h.01M16 12h.01',
+  other: 'M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zM8.5 12h.01M12 12h.01M15.5 12h.01',
 };
 
 export function CategoryIcon({ category, className }: { readonly category: IntakeCategory; readonly className?: string }) {
@@ -28,7 +28,7 @@ export function CategoryIcon({ category, className }: { readonly category: Intak
       className={className ?? 'size-5'}
       fill="none"
       stroke="currentColor"
-      strokeWidth={1.75}
+      strokeWidth={1.65}
       strokeLinecap="round"
       strokeLinejoin="round"
     >
@@ -45,7 +45,7 @@ export function ChevronIcon({ className }: { readonly className?: string }) {
       className={className ?? 'size-5'}
       fill="none"
       stroke="currentColor"
-      strokeWidth={2}
+      strokeWidth={1.85}
       strokeLinecap="round"
       strokeLinejoin="round"
     >
@@ -62,7 +62,7 @@ export function ArrowLeftIcon({ className }: { readonly className?: string }) {
       className={className ?? 'size-4'}
       fill="none"
       stroke="currentColor"
-      strokeWidth={2.25}
+      strokeWidth={1.9}
       strokeLinecap="round"
       strokeLinejoin="round"
     >
@@ -79,7 +79,7 @@ export function ArrowRightIcon({ className }: { readonly className?: string }) {
       className={className ?? 'size-4'}
       fill="none"
       stroke="currentColor"
-      strokeWidth={2.25}
+      strokeWidth={1.9}
       strokeLinecap="round"
       strokeLinejoin="round"
     >
@@ -96,7 +96,7 @@ export function CheckIcon({ className }: { readonly className?: string }) {
       className={className ?? 'size-4'}
       fill="none"
       stroke="currentColor"
-      strokeWidth={2.5}
+      strokeWidth={2.25}
       strokeLinecap="round"
       strokeLinejoin="round"
     >
@@ -113,7 +113,7 @@ export function AlertIcon({ className }: { readonly className?: string }) {
       className={className ?? 'size-4'}
       fill="none"
       stroke="currentColor"
-      strokeWidth={2}
+      strokeWidth={1.85}
       strokeLinecap="round"
       strokeLinejoin="round"
     >
@@ -130,11 +130,12 @@ export function ChatIcon({ className }: { readonly className?: string }) {
       className={className ?? 'size-5'}
       fill="none"
       stroke="currentColor"
-      strokeWidth={1.75}
+      strokeWidth={1.7}
       strokeLinecap="round"
       strokeLinejoin="round"
     >
-      <path d="M4 5h16v11H9l-5 4zM8 9h8M8 12h5" />
+      <path d="M5 5h14a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H9.5L5 20.5V17a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2Z" />
+      <path d="M8.5 10h7M8.5 13.5h4.5" />
     </svg>
   );
 }
@@ -147,7 +148,7 @@ export function PhoneIcon({ className }: { readonly className?: string }) {
       className={className ?? 'size-5'}
       fill="none"
       stroke="currentColor"
-      strokeWidth={1.75}
+      strokeWidth={1.7}
       strokeLinecap="round"
       strokeLinejoin="round"
     >
@@ -164,7 +165,7 @@ export function PhoneOffIcon({ className }: { readonly className?: string }) {
       className={className ?? 'size-4'}
       fill="none"
       stroke="currentColor"
-      strokeWidth={2}
+      strokeWidth={1.85}
       strokeLinecap="round"
       strokeLinejoin="round"
     >
@@ -182,7 +183,7 @@ export function MicIcon({ className }: { readonly className?: string }) {
       className={className ?? 'size-4'}
       fill="none"
       stroke="currentColor"
-      strokeWidth={2}
+      strokeWidth={1.85}
       strokeLinecap="round"
       strokeLinejoin="round"
     >
@@ -201,7 +202,7 @@ export function MicOffIcon({ className }: { readonly className?: string }) {
       className={className ?? 'size-4'}
       fill="none"
       stroke="currentColor"
-      strokeWidth={2}
+      strokeWidth={1.85}
       strokeLinecap="round"
       strokeLinejoin="round"
     >
@@ -223,12 +224,12 @@ export function PauseIcon({ className }: { readonly className?: string }) {
       className={className ?? 'size-4'}
       fill="none"
       stroke="currentColor"
-      strokeWidth={2.25}
+      strokeWidth={1.9}
       strokeLinecap="round"
       strokeLinejoin="round"
     >
-      <rect x="6" y="4" width="4" height="16" />
-      <rect x="14" y="4" width="4" height="16" />
+      <rect x="6.5" y="4.5" width="3.5" height="15" rx="1" />
+      <rect x="14" y="4.5" width="3.5" height="15" rx="1" />
     </svg>
   );
 }
@@ -241,12 +242,12 @@ export function TicketIcon({ className }: { readonly className?: string }) {
       className={className ?? 'size-5'}
       fill="none"
       stroke="currentColor"
-      strokeWidth={1.75}
+      strokeWidth={1.7}
       strokeLinecap="round"
       strokeLinejoin="round"
     >
-      <path d="M3 8a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2v2a2 2 0 1 0 0 4v2a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-2a2 2 0 1 0 0-4V8Z" />
-      <path d="M13 6v12" strokeDasharray="2 2" />
+      <rect x="4" y="4" width="16" height="16" rx="3" />
+      <path d="M8.5 9.5h7M8.5 13h7M8.5 16.5h4" />
     </svg>
   );
 }
@@ -259,7 +260,7 @@ export function WrenchIcon({ className }: { readonly className?: string }) {
       className={className ?? 'size-4'}
       fill="none"
       stroke="currentColor"
-      strokeWidth={2}
+      strokeWidth={1.85}
       strokeLinecap="round"
       strokeLinejoin="round"
     >
@@ -276,7 +277,7 @@ export function GiftIcon({ className }: { readonly className?: string }) {
       className={className ?? 'size-4'}
       fill="none"
       stroke="currentColor"
-      strokeWidth={2}
+      strokeWidth={1.85}
       strokeLinecap="round"
       strokeLinejoin="round"
     >
@@ -296,11 +297,11 @@ export function CopyIcon({ className }: { readonly className?: string }) {
       className={className ?? 'size-4'}
       fill="none"
       stroke="currentColor"
-      strokeWidth={2}
+      strokeWidth={1.85}
       strokeLinecap="round"
       strokeLinejoin="round"
     >
-      <rect x="9" y="9" width="13" height="13" rx="2" />
+      <rect x="9" y="9" width="13" height="13" rx="2.5" />
       <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1" />
     </svg>
   );
@@ -314,12 +315,12 @@ export function SendIcon({ className }: { readonly className?: string }) {
       className={className ?? 'size-4'}
       fill="none"
       stroke="currentColor"
-      strokeWidth={2.25}
+      strokeWidth={2.35}
       strokeLinecap="round"
       strokeLinejoin="round"
     >
-      <path d="m22 2-11 11" />
-      <path d="m22 2-7 20-4-9-9-4 20-7Z" />
+      <path d="M12 19V5" />
+      <path d="m6 11 6-6 6 6" />
     </svg>
   );
 }
@@ -332,11 +333,11 @@ export function InfoIcon({ className }: { readonly className?: string }) {
       className={className ?? 'size-4'}
       fill="none"
       stroke="currentColor"
-      strokeWidth={2}
+      strokeWidth={1.85}
       strokeLinecap="round"
       strokeLinejoin="round"
     >
-      <circle cx="12" cy="12" r="10" />
+      <circle cx="12" cy="12" r="9.5" />
       <path d="M12 16v-4" />
       <path d="M12 8h.01" />
     </svg>

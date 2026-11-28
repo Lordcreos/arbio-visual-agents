@@ -278,8 +278,11 @@ export const auditEs: AuditDictionary = {
   'audit.decision.done_request_changes': 'Cambios pedidos para la propuesta v{{version}}. No se ejecutó nada.',
   'audit.decision.done_reject': 'Propuesta v{{version}} rechazada. No se ejecutó nada.',
   'audit.decision.done_escalate': 'Propuesta v{{version}} escalada a una persona. No se ejecutó nada.',
-  'audit.decision.conflict': 'Esta propuesta cambió o ya se decidió en otro lugar. Se ha cargado la última versión: revísala antes de decidir.',
+  'audit.decision.conflict': 'Esta propuesta cambió en otro lugar. Se ha cargado la última versión: revísala antes de decidir.',
   'audit.decision.conflict_version': 'Versión en el servidor: v{{version}}.',
+  'audit.decision.conflict_already_decided': 'Esta propuesta ya fue decidida. Se ha cargado el estado más reciente.',
+  'audit.decision.conflict_incomplete': 'No se puede aprobar esta propuesta porque faltan datos obligatorios para ejecutarla o no coinciden. Pide cambios para que el agente la corrija.',
+  'audit.decision.conflict_policy_outdated': 'La política de compensación cambió desde que se creó esta propuesta. Pide cambios para que el agente la recalcule con la política vigente.',
   'audit.decision.error': 'La decisión no se guardó. {{message}}',
 
   'audit.control.take': 'Tomar el control',
@@ -292,6 +295,9 @@ export const auditEs: AuditDictionary = {
   'audit.control.handing_back': 'Devolviendo…',
   'audit.control.taken': 'Has tomado el control. Los agentes están en pausa en esta conversación.',
   'audit.control.released': 'Conversación devuelta a los agentes.',
+  'audit.control.conflict_already_yours': 'Ya tienes el control de esta conversación. Se ha cargado el estado más reciente.',
+  'audit.control.conflict_other_auditor': 'Otra persona del equipo tiene el control de esta conversación. Se ha cargado el estado más reciente.',
+  'audit.control.conflict_not_held': 'Ya no tienes el control de esta conversación. Se ha cargado el estado más reciente.',
   'audit.control.error': 'El control no cambió. {{message}}',
 
   'audit.composer.label': 'Mensaje al huésped',
@@ -306,6 +312,7 @@ export const auditEs: AuditDictionary = {
   'audit.escalate.reason_label': 'Motivo (obligatorio)',
   'audit.escalate.submit': 'Escalar',
   'audit.escalate.done': 'Escalado a {{queue}}. Se creó una tarea para una persona.',
+  'audit.escalate.conflict': 'Este caso se actualizó en otro lugar. Se ha cargado la última versión: vuelve a intentar el escalado.',
   'audit.escalate.error': 'El escalado no se guardó. {{message}}',
 
   'audit.tracks.heading': 'Dos vías',

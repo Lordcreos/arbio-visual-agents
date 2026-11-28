@@ -4,7 +4,7 @@ import { TextField } from '../../../../components/ui/Field';
 import { useI18n } from '../../../../i18n';
 import type { PendingAction } from '../../hooks/use-case-actions';
 
-/** Dashed "Take control" (DESIGN.md › Buttons › Quiet). */
+/** Calm Apple quiet button for taking human control of a conversation. */
 export function TakeControlButton({
   pending,
   onTake,
@@ -14,21 +14,15 @@ export function TakeControlButton({
 }) {
   const { t } = useI18n();
   return (
-    <Button
-      variant="quiet"
-      size="sm"
-      disabled={pending !== null}
-      onClick={onTake}
-      className="font-board text-[15px] tracking-[0.06em] uppercase"
-    >
+    <Button variant="quiet" size="sm" disabled={pending !== null} onClick={onTake} className="rounded-full px-4">
       {pending === 'takeover' ? t('audit.control.taking') : t('audit.control.take')}
     </Button>
   );
 }
 
 /**
- * Human-in-control banner (AC16): sticky board-colour bar with a 3px signal rule, what it means,
- * and the hand-back form (summary required). The composer is only rendered in this state.
+ * Human-in-control banner (AC16): sticky Apple frosted translucent bar with an unmistakable
+ * live indicator dot, clear status text, and the required-summary hand-back flow + composer.
  */
 export function ControlBanner({
   pending,
@@ -70,37 +64,41 @@ export function ControlBanner({
     <div className="flex flex-col gap-4">
       <section
         aria-labelledby="control-banner-title"
-        className="audit-z-control sticky top-0 rounded-lg border border-board-border border-b-[3px] border-b-signal bg-board px-6 py-3.5 text-board-text shadow-raised"
+        className="apple-glass audit-z-control sticky top-3 rounded-2xl border border-accent/35 px-5 py-4 text-text shadow-lift"
       >
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div className="flex min-w-0 items-start gap-3">
-            <span aria-hidden="true" className="mt-1.5 size-2.5 shrink-0 rounded-full bg-signal" />
+            <span
+              aria-hidden="true"
+              className="audit-live-dot mt-1.5 size-2.5 shrink-0 rounded-full bg-accent ring-4 ring-accent/20"
+            />
             <div className="min-w-0">
               <h2
                 id="control-banner-title"
-                className="font-board text-[19px] leading-tight font-bold tracking-[0.06em] text-signal uppercase"
+                className="text-[16px] leading-snug font-semibold tracking-[-0.015em] text-text"
               >
                 {t('audit.control.banner_title')}
               </h2>
-              <p className="mt-0.5 text-sm text-board-text-muted">{t('audit.control.banner_body')}</p>
+              <p className="mt-0.5 text-sm leading-snug text-text-muted">{t('audit.control.banner_body')}</p>
             </div>
           </div>
           {!handingBack && (
-            <button
-              type="button"
+            <Button
+              variant="secondary"
+              size="sm"
               onClick={() => setHandingBack(true)}
               disabled={pending !== null}
-              className="min-h-11 rounded-md border border-signal bg-board-raised px-4 font-board text-[15px] font-bold tracking-[0.06em] text-signal uppercase transition-colors duration-[180ms] hover:bg-board-high disabled:opacity-45 motion-reduce:transition-none"
+              className="shrink-0 rounded-full px-4"
             >
               {t('audit.control.hand_back')}
-            </button>
+            </Button>
           )}
         </div>
         {handingBack && (
           <form
             onSubmit={handleRelease}
             noValidate
-            className="mt-3.5 flex flex-col gap-3 rounded-md border border-border bg-surface-raised p-4 text-text"
+            className="mt-4 flex flex-col gap-3.5 rounded-xl border border-border/80 bg-surface-raised p-4 text-text"
           >
             <TextField
               label={t('audit.control.handback_label')}
@@ -112,7 +110,7 @@ export function ControlBanner({
               maxLength={2000}
               error={summaryError ? t('audit.control.handback_required') : undefined}
             />
-            <div className="flex flex-wrap gap-2">
+            <div className="flex flex-wrap items-center gap-2.5">
               <Button type="submit" disabled={pending !== null}>
                 {pending === 'release' ? t('audit.control.handing_back') : t('audit.control.hand_back')}
               </Button>
@@ -126,7 +124,7 @@ export function ControlBanner({
 
       <form
         onSubmit={handleSend}
-        className="flex flex-col gap-3 rounded-lg border-2 border-signal bg-surface-raised p-5 shadow-raised"
+        className="flex flex-col gap-3.5 rounded-2xl border border-accent/30 bg-surface-raised p-5 shadow-raised"
       >
         <TextField label={t('audit.composer.label')} value={draft} onChange={setDraft} maxLength={4000} rows={3} />
         <Button type="submit" className="self-end" disabled={pending !== null || draft.trim().length === 0}>
@@ -169,12 +167,12 @@ export function EscalatePanel({
   return (
     <section
       aria-labelledby="escalate-heading"
-      className="flex flex-col gap-3 rounded-lg border border-border bg-surface-raised p-5 shadow-raised"
+      className="flex flex-col gap-3.5 rounded-2xl border border-border/90 bg-surface-raised p-5 shadow-raised"
     >
       <div className="flex flex-wrap items-center justify-between gap-2">
         <h2
           id="escalate-heading"
-          className="font-board text-[17px] font-bold tracking-[0.08em] text-text-muted uppercase"
+          className="text-[16px] leading-snug font-semibold tracking-[-0.015em] text-text"
         >
           {t('audit.escalate.heading')}
         </h2>
@@ -185,7 +183,7 @@ export function EscalatePanel({
         )}
       </div>
       {open && (
-        <form onSubmit={handleSubmit} noValidate className="flex flex-col gap-3 border-t border-border pt-3">
+        <form onSubmit={handleSubmit} noValidate className="flex flex-col gap-3.5 border-t border-border/75 pt-4">
           <TextField
             label={t('audit.escalate.queue_label')}
             value={queue}
@@ -201,7 +199,7 @@ export function EscalatePanel({
             maxLength={500}
             error={errors.reason ? t('audit.decision.reason_required') : undefined}
           />
-          <div className="flex flex-wrap gap-2">
+          <div className="flex flex-wrap items-center gap-2.5">
             <Button type="submit" disabled={pending !== null}>
               {t('audit.escalate.submit')}
             </Button>

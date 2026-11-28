@@ -1,14 +1,12 @@
-import { useEffect, useRef, type CSSProperties } from 'react';
+import { useEffect, useRef } from 'react';
 import { motion, useReducedMotion } from 'motion/react';
 import type { AgentStatus, CaseCard } from '@arbio/contracts';
-import { Chip, type ChipTone } from '../../../components/ui/Chip';
 import { useI18n } from '../../../i18n';
 import { cn } from '../../../lib/cn';
 import {
   agentBorderStyle,
   agentFillStyle,
   agentRoster,
-  agentStripColumns,
   useAgentLabels,
   type AgentKey,
 } from '../lib/agents';
@@ -17,15 +15,15 @@ import { keys } from '../lib/labels';
 import { INSTANT, SPRING_SETTLE } from '../lib/motion';
 import { ACTING_AGENT_STATUSES } from '../lib/presence-anchor';
 
-const STATUS_TONE: Readonly<Record<AgentStatus, ChipTone>> = {
-  idle: 'neutral',
-  working: 'success',
-  waiting: 'waiting',
-  awaiting_review: 'changed',
-  human_control: 'neutral',
-  blocked: 'blocked',
-  error: 'blocked',
-  done: 'neutral',
+const STATUS_BADGE_CLASSES: Readonly<Record<AgentStatus, string>> = {
+  idle: 'text-text-subtle',
+  working: 'rounded-full bg-success-tint px-2 py-0.5 text-success',
+  waiting: 'rounded-full bg-waiting-tint px-2 py-0.5 text-waiting',
+  awaiting_review: 'rounded-full bg-changed-tint px-2 py-0.5 text-changed-text',
+  human_control: 'rounded-full bg-surface-sunken px-2 py-0.5 text-text-muted',
+  blocked: 'rounded-full bg-blocked px-2 py-0.5 text-on-blocked',
+  error: 'rounded-full bg-blocked px-2 py-0.5 text-on-blocked',
+  done: 'text-text-subtle',
 };
 
 export function AgentAvatar({
@@ -33,7 +31,7 @@ export function AgentAvatar({
   size = 'lg',
 }: {
   readonly agentId: AgentKey;
-  readonly size?: 'lg' | 'sm';
+  readonly size?: 'lg' | 'sm' | 'xs';
 }) {
   const { code } = useAgentLabels();
   return (
@@ -42,8 +40,12 @@ export function AgentAvatar({
       data-agent-avatar={agentId}
       style={agentFillStyle(agentId)}
       className={cn(
-        'grid shrink-0 place-items-center rounded-sm font-code font-semibold tracking-[0.04em] text-on-agent',
-        size === 'lg' ? 'size-10 text-[13px]' : 'size-7 text-[10.5px]',
+        'audit-cap-trim grid shrink-0 place-items-center font-code font-semibold tracking-[0.03em] text-on-agent',
+        size === 'lg'
+          ? 'size-10 rounded-lg text-[12.5px]'
+          : size === 'xs'
+            ? 'h-5 min-w-8 rounded-full px-1.5 text-[10px] leading-none'
+            : 'size-7 rounded-md text-[10.5px]',
       )}
     >
       {code(agentId)}
@@ -61,9 +63,9 @@ export interface AgentStripProps {
 }
 
 /**
- * Agent strip generated from the roster (API response, else the contract registry): architectural
- * cards with agent-coded badge, live status chip, current public action + mono case ref. Hovering
- * or focusing an acting agent spotlights its live cursor and target card on the board.
+ * Sleek horizontal bar of compact Apple agent presence pills generated from the live roster
+ * (API response, else the contract registry). Hovering or focusing an acting agent spotlights
+ * its live cursor pointer, focus ring, and target card on the board below.
  */
 export function AgentStrip({
   agents,
@@ -88,21 +90,13 @@ export function AgentStrip({
   }, [agents, roster]);
 
   return (
-    <section
-      aria-labelledby="audit-agents-heading"
-      className="rounded-lg border border-border bg-surface-sunken/70 p-2.5"
-    >
+    <section aria-labelledby="audit-agents-heading" className="min-w-0">
       <h2 id="audit-agents-heading" className="sr-only">
         {t('audit.board.agents_heading')}
       </h2>
       <ul
-        style={{ '--agent-cols': agentStripColumns(roster.length) } as CSSProperties}
         data-agent-count={roster.length}
-        className={cn(
-          'flex snap-x snap-mandatory gap-2.5 overflow-x-auto pb-0.5 [scrollbar-width:thin]',
-          'min-[720px]:grid min-[720px]:grid-cols-2 min-[720px]:overflow-visible min-[720px]:pb-0',
-          'min-[1100px]:grid-cols-[repeat(var(--agent-cols),minmax(0,1fr))]',
-        )}
+        className="audit-strip-scroll flex snap-x snap-proximity items-center gap-2 overflow-x-auto py-0.5"
       >
         {roster.map((agentId) => {
           const card = agents?.find((a) => a.agentId === agentId) ?? null;
@@ -110,9 +104,16 @@ export function AgentStrip({
           const prevStatus = prevStatusRef.current.get(agentId);
           const statusChanged =
             prevStatus !== undefined && prevStatus !== null && card !== null && prevStatus !== card.status;
-          const isActing = Boolean(card && ACTING_AGENT_STATUSES.has(card.status) && (card.currentCaseId || card.targetRef));
+          const isActing = Boolean(
+            card && ACTING_AGENT_STATUSES.has(card.status) && (card.currentCaseId || card.targetRef),
+          );
           const isWorking = card?.status === 'working';
           const isSpotlight = spotlightAgentId === agentId;
+          const actionText = card?.currentAction ?? null;
+          const statusText = card ? t(keys.agentStatus(card.status)) : t('audit.agents.unknown');
+          const tooltip = [name(agentId), statusText, actionText ?? t('audit.agents.no_action'), ref]
+            .filter(Boolean)
+            .join(' · ');
 
           const activateSpotlight = () => {
             if (isActing && onSpotlightAgent) onSpotlightAgent(agentId);
@@ -128,67 +129,70 @@ export function AgentStrip({
               data-agent-acting={isActing ? 'true' : undefined}
               data-spotlight={isSpotlight ? 'true' : undefined}
               tabIndex={isActing ? 0 : undefined}
+              title={tooltip}
               onMouseEnter={activateSpotlight}
               onMouseLeave={clearSpotlight}
               onFocus={activateSpotlight}
               onBlur={clearSpotlight}
               style={isSpotlight ? agentBorderStyle(agentId) : undefined}
               className={cn(
-                'relative flex w-[80vw] max-w-[22rem] shrink-0 snap-start flex-col gap-2 overflow-hidden rounded-md border bg-surface-raised px-3.5 py-3',
-                'transition-colors duration-[180ms] motion-reduce:transition-none min-[720px]:w-auto min-[720px]:max-w-none',
-                isSpotlight ? 'bg-surface-raised' : 'border-border',
-                isActing && 'cursor-pointer hover:border-border-strong',
+                'relative inline-flex min-h-11 shrink-0 snap-start items-center gap-2 overflow-hidden rounded-full border px-3.5 py-1.5',
+                'transition-[background-color,border-color,box-shadow,transform] duration-150 ease-standard motion-reduce:transition-none',
+                isSpotlight
+                  ? 'bg-surface-raised shadow-raised'
+                  : isActing
+                    ? 'border-border-strong/70 bg-surface-raised shadow-xs hover:border-border-strong'
+                    : 'border-border/80 bg-surface-raised/75',
+                isActing && 'cursor-pointer',
               )}
             >
-              {/* Crisp top identity edge bar (solid agent color, zero glow) */}
-              <span
-                aria-hidden="true"
-                style={agentFillStyle(agentId)}
+              {/* Crisp agent identity code badge + live working dot */}
+              <span className="relative flex shrink-0 items-center">
+                <AgentAvatar agentId={agentId} size="xs" />
+                {isWorking && (
+                  <span
+                    aria-hidden="true"
+                    className="audit-live-dot absolute -top-0.5 -right-0.5 size-2 rounded-full bg-success ring-[1.5px] ring-surface-raised"
+                  />
+                )}
+              </span>
+
+              <h3 className="text-[13px] leading-none font-semibold tracking-[-0.01em] whitespace-nowrap text-text">
+                {name(agentId)}
+              </h3>
+
+              <motion.span
+                key={`${agentId}:${card?.status ?? 'unknown'}`}
+                initial={reduceMotion || !statusChanged ? false : { scale: 0.92, opacity: 0.6 }}
+                animate={{ scale: 1, opacity: 1 }}
+                transition={reduceMotion ? INSTANT : SPRING_SETTLE}
                 className={cn(
-                  'pointer-events-none absolute top-0 right-0 left-0 transition-opacity duration-[180ms] motion-reduce:transition-none',
-                  isSpotlight ? 'h-[3px] opacity-100' : isActing ? 'h-[2px] opacity-90' : 'h-[2px] opacity-40',
+                  'audit-cap-trim inline-flex shrink-0 items-center text-[11.5px] leading-none font-medium whitespace-nowrap',
+                  card ? STATUS_BADGE_CLASSES[card.status] : 'text-text-subtle',
                 )}
-              />
+              >
+                {statusText}
+              </motion.span>
 
-              <div className="flex items-start justify-between gap-2">
-                <div className="flex min-w-0 items-center gap-2.5">
-                  <AgentAvatar agentId={agentId} size="sm" />
-                  <h3 className="min-w-0 font-board text-[18px] leading-none font-semibold tracking-[0.06em] break-words text-text uppercase">
-                    {name(agentId)}
-                  </h3>
-                </div>
-                <motion.span
-                  key={`${agentId}:${card?.status ?? 'unknown'}`}
-                  initial={reduceMotion || !statusChanged ? false : { scale: 0.92, opacity: 0.6 }}
-                  animate={{ scale: 1, opacity: 1 }}
-                  transition={reduceMotion ? INSTANT : SPRING_SETTLE}
-                  className="inline-flex shrink-0"
-                >
-                  <Chip
-                    tone={card ? STATUS_TONE[card.status] : 'neutral'}
-                    className="gap-1.5 px-2 py-0.5 text-[11px] tracking-[0.04em] uppercase"
-                  >
-                    {isWorking && (
-                      <span
-                        aria-hidden="true"
-                        className="audit-live-dot size-1.5 rounded-full bg-success"
-                      />
-                    )}
-                    {card ? t(keys.agentStatus(card.status)) : t('audit.agents.unknown')}
-                  </Chip>
-                </motion.span>
-              </div>
+              {actionText && (
+                <span className="max-w-[16ch] truncate text-[12px] leading-none text-text-muted">
+                  {actionText}
+                </span>
+              )}
 
-              <div className="flex items-baseline justify-between gap-2">
-                <p className="line-clamp-2 min-w-0 flex-1 text-[13.5px] leading-[1.35] text-text-muted">
-                  {card?.currentAction ?? t('audit.agents.no_action')}
-                </p>
-                {ref && (
-                  <span className="shrink-0 rounded-xs border border-border bg-surface-sunken px-1.5 py-0.5 font-code text-[11px] font-semibold text-text tabular-nums">
-                    {ref}
-                  </span>
-                )}
-              </div>
+              {ref && (
+                <span className="audit-cap-trim shrink-0 rounded-md bg-surface-sunken px-1.5 py-1 font-code text-[11px] leading-none font-semibold text-text tabular-nums">
+                  {ref}
+                </span>
+              )}
+
+              {isWorking && (
+                <span
+                  aria-hidden="true"
+                  style={{ color: agentFillStyle(agentId).backgroundColor }}
+                  className="apple-working-bar pointer-events-none absolute right-3 bottom-0 left-3 h-[2px] rounded-full"
+                />
+              )}
             </li>
           );
         })}

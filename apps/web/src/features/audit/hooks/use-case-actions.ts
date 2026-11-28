@@ -1,7 +1,7 @@
 import { useRef, useState } from 'react';
 import type { ApprovalRequest, ReviewDecisionKind } from '@arbio/contracts';
 import { useAuth } from '../../../auth/AuthProvider';
-import { useI18n } from '../../../i18n';
+import { useI18n, type I18nContextValue } from '../../../i18n';
 import { ApiClientError } from '../../../lib/api-client';
 import type { AuditCaseData } from './use-audit-case';
 
@@ -15,6 +15,127 @@ export interface Notice {
 
 export type PendingAction = 'decision' | 'takeover' | 'release' | 'message' | 'escalate' | null;
 
+type ActionName = Exclude<PendingAction, null>;
+
+export const CONFLICT_KIND = {
+  ALREADY_DECIDED: 'already_decided',
+  PROPOSAL_INCOMPLETE: 'proposal_incomplete',
+  POLICY_OUTDATED: 'policy_outdated',
+  VERSION_STALE: 'version_stale',
+  CONTROL_ALREADY_YOURS: 'control_already_yours',
+  CONTROL_OTHER_AUDITOR: 'control_other_auditor',
+  CONTROL_NOT_HELD: 'control_not_held',
+  CASE_STALE: 'case_stale',
+  OTHER: 'other',
+} as const;
+export type ConflictKind = (typeof CONFLICT_KIND)[keyof typeof CONFLICT_KIND];
+
+/**
+ * Classifies HTTP 409 `conflict` responses honestly by action and server reason so an incomplete
+ * proposal or already-held control never displays a misleading "version conflict" banner (F-01).
+ */
+export function classifyConflict(action: ActionName, err: ApiClientError): ConflictKind {
+  const detail = err.detail ?? '';
+
+  if (action === 'decision') {
+    if (/already decided/i.test(detail)) return CONFLICT_KIND.ALREADY_DECIDED;
+    if (/policy version.*outdated/i.test(detail)) return CONFLICT_KIND.POLICY_OUTDATED;
+    if (
+      /missing|does not belong|exceeds or disagrees|no longer exists|mismatch/i.test(detail) &&
+      !/proposalHash|version/i.test(detail)
+    ) {
+      return CONFLICT_KIND.PROPOSAL_INCOMPLETE;
+    }
+    return CONFLICT_KIND.VERSION_STALE;
+  }
+
+  if (action === 'takeover' || action === 'release' || action === 'message') {
+    if (/already under your human control/i.test(detail)) return CONFLICT_KIND.CONTROL_ALREADY_YOURS;
+    if (/another auditor/i.test(detail)) return CONFLICT_KIND.CONTROL_OTHER_AUDITOR;
+    if (/not currently under human control|must hold active human control/i.test(detail)) {
+      return CONFLICT_KIND.CONTROL_NOT_HELD;
+    }
+    return CONFLICT_KIND.OTHER;
+  }
+
+  if (action === 'escalate') {
+    return CONFLICT_KIND.CASE_STALE;
+  }
+
+  return CONFLICT_KIND.OTHER;
+}
+
+function buildConflictNotice(
+  action: ActionName,
+  err: ApiClientError,
+  i18n: Pick<I18nContextValue, 't' | 'tDynamic'>,
+  errorKey: Parameters<I18nContextValue['t']>[0],
+): Notice {
+  const { t, tDynamic } = i18n;
+  const kind = classifyConflict(action, err);
+
+  switch (kind) {
+    case CONFLICT_KIND.ALREADY_DECIDED:
+      return {
+        tone: 'conflict',
+        text: t('audit.decision.conflict_already_decided'),
+        detail: err.detail ?? undefined,
+      };
+    case CONFLICT_KIND.PROPOSAL_INCOMPLETE:
+      // Incomplete proposal data is a validation blocker, not a concurrent change (One Change Colour Rule).
+      return {
+        tone: 'error',
+        text: t('audit.decision.conflict_incomplete'),
+        detail: err.detail ?? undefined,
+      };
+    case CONFLICT_KIND.POLICY_OUTDATED:
+      return {
+        tone: 'conflict',
+        text: t('audit.decision.conflict_policy_outdated'),
+        detail: err.detail ?? undefined,
+      };
+    case CONFLICT_KIND.VERSION_STALE:
+      return {
+        tone: 'conflict',
+        text: t('audit.decision.conflict'),
+        detail:
+          err.currentVersion !== null
+            ? t('audit.decision.conflict_version', { version: err.currentVersion })
+            : (err.detail ?? undefined),
+      };
+    case CONFLICT_KIND.CONTROL_ALREADY_YOURS:
+      return {
+        tone: 'info',
+        text: t('audit.control.conflict_already_yours'),
+      };
+    case CONFLICT_KIND.CONTROL_OTHER_AUDITOR:
+      return {
+        tone: 'conflict',
+        text: t('audit.control.conflict_other_auditor'),
+      };
+    case CONFLICT_KIND.CONTROL_NOT_HELD:
+      return {
+        tone: 'conflict',
+        text: t('audit.control.conflict_not_held'),
+      };
+    case CONFLICT_KIND.CASE_STALE:
+      return {
+        tone: 'conflict',
+        text: t('audit.escalate.conflict'),
+        detail:
+          err.currentVersion !== null
+            ? t('audit.decision.conflict_version', { version: err.currentVersion })
+            : (err.detail ?? undefined),
+      };
+    case CONFLICT_KIND.OTHER:
+      return {
+        tone: 'error',
+        text: t(errorKey, { message: tDynamic(err.messageKey) }),
+        detail: err.detail ?? undefined,
+      };
+  }
+}
+
 function newKey(): string {
   return crypto.randomUUID();
 }
@@ -22,11 +143,13 @@ function newKey(): string {
 /**
  * Auditor writes for one case (WP-P5). Every write carries an idempotency key that is reused if
  * the same intent is retried (double click, network retry), plus an in-flight guard, so a second
- * click can never produce a second effect (AC24/AC25). `conflict` reloads the case and says so.
+ * click can never produce a second effect (AC24/AC25). `conflict` reloads the case and explains
+ * the real reason (stale version vs already decided vs incomplete proposal vs control state).
  */
 export function useCaseActions(data: AuditCaseData | null, reload: () => void) {
   const { apiClient } = useAuth();
-  const { t, tDynamic } = useI18n();
+  const i18n = useI18n();
+  const { t, tDynamic } = i18n;
   const [pending, setPending] = useState<PendingAction>(null);
   const [notice, setNotice] = useState<Notice | null>(null);
   const inFlight = useRef(false);
@@ -41,7 +164,7 @@ export function useCaseActions(data: AuditCaseData | null, reload: () => void) {
   };
 
   async function run<T>(
-    action: Exclude<PendingAction, null>,
+    action: ActionName,
     intent: string,
     call: (idempotencyKey: string) => Promise<T>,
     onSuccess: (result: T) => Notice,
@@ -59,18 +182,12 @@ export function useCaseActions(data: AuditCaseData | null, reload: () => void) {
     } catch (err) {
       if (err instanceof ApiClientError && err.code === 'conflict') {
         intentKeys.current.delete(intent);
-        setNotice({
-          tone: 'conflict',
-          text: t('audit.decision.conflict'),
-          detail:
-            err.currentVersion !== null
-              ? t('audit.decision.conflict_version', { version: err.currentVersion })
-              : undefined,
-        });
+        setNotice(buildConflictNotice(action, err, i18n, errorKey));
         reload();
       } else {
         const message = err instanceof ApiClientError ? tDynamic(err.messageKey) : t('errors.unknown');
-        setNotice({ tone: 'error', text: t(errorKey, { message }) });
+        const detail = err instanceof ApiClientError && err.code === 'invalid' && err.detail ? err.detail : undefined;
+        setNotice({ tone: 'error', text: t(errorKey, { message }), detail });
       }
       return false;
     } finally {
@@ -92,19 +209,23 @@ export function useCaseActions(data: AuditCaseData | null, reload: () => void) {
           expectedProposalHash: review.proposalHash,
           idempotencyKey,
         }),
-      (result) => ({
-        tone: result.decision === 'approve' ? 'success' : 'info',
-        text: t(
-          result.decision === 'approve'
-            ? 'audit.decision.done_approve'
-            : result.decision === 'request_changes'
-              ? 'audit.decision.done_request_changes'
-              : result.decision === 'reject'
-                ? 'audit.decision.done_reject'
-                : 'audit.decision.done_escalate',
-          { version: result.proposalVersion },
-        ),
-      }),
+      (result) => {
+        const decidedKind = 'decision' in result ? result.decision : decision;
+        const version = result.proposalVersion ?? review.proposalVersion;
+        return {
+          tone: decidedKind === 'approve' ? 'success' : 'info',
+          text: t(
+            decidedKind === 'approve'
+              ? 'audit.decision.done_approve'
+              : decidedKind === 'request_changes'
+                ? 'audit.decision.done_request_changes'
+                : decidedKind === 'reject'
+                  ? 'audit.decision.done_reject'
+                  : 'audit.decision.done_escalate',
+            { version },
+          ),
+        };
+      },
       'audit.decision.error',
     );
 
@@ -145,7 +266,7 @@ export function useCaseActions(data: AuditCaseData | null, reload: () => void) {
       'escalate',
       `escalate:${caseId}:${expectedCaseVersion}`,
       (idempotencyKey) => apiClient.escalateCase(caseId, { queue, reason, expectedCaseVersion, idempotencyKey }),
-      (task) => ({ tone: 'info', text: t('audit.escalate.done', { queue: task.queue }) }),
+      (task) => ({ tone: 'info', text: t('audit.escalate.done', { queue: 'queue' in task ? task.queue : queue }) }),
       'audit.escalate.error',
     );
   };

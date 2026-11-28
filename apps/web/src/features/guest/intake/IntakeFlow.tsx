@@ -68,14 +68,9 @@ export function IntakeFlow({
   const reduceMotion = useReducedMotion();
   const headingRef = useRef<HTMLHeadingElement | null>(null);
   const previousStepRef = useRef<IntakeStep>(state.step);
-  const directionRef = useRef<1 | -1>(1);
   const [stepAnnouncement, setStepAnnouncement] = useState('');
 
   const currentIdx = stepIndex(state.step);
-  const prevIdx = stepIndex(previousStepRef.current);
-  if (previousStepRef.current !== state.step) {
-    directionRef.current = currentIdx >= prevIdx ? 1 : -1;
-  }
 
   // Draft survives a reload of the tab (borrador local; the server draft is saved on confirm).
   useEffect(() => {
@@ -148,12 +143,12 @@ export function IntakeFlow({
   }
 
   return (
-    <div className="flex flex-col gap-6 pt-5">
+    <div className="flex flex-col gap-6 pt-1">
       <div role="status" aria-live="polite" aria-atomic="true" className="sr-only">
         {stepAnnouncement}
       </div>
 
-      <div className="border-b border-border pb-4">
+      <div className="border-b border-border/65 pb-4">
         <Stepper
           label={t('guest.intake.steps_label')}
           steps={INTAKE_STEPS.map((step) => t(STEPPER_KEYS[step]))}
@@ -165,12 +160,12 @@ export function IntakeFlow({
         <PassStub reservation={reservation} catalog={catalog} state={state} guestName={guestName} />
       </div>
 
-      <div className="grid items-start gap-7 min-[1100px]:grid-cols-[minmax(0,1fr)_400px] min-[1100px]:gap-9">
+      <div className="grid items-start gap-8 min-[1100px]:grid-cols-[minmax(0,1fr)_380px] min-[1100px]:gap-10">
         <div className="flex min-w-0 flex-col gap-6 @container">
           <motion.div
             key={state.step}
-            initial={reduceMotion ? false : { opacity: 0, x: directionRef.current * 14 }}
-            animate={{ opacity: 1, x: 0 }}
+            initial={reduceMotion ? false : { opacity: 0, y: 8 }}
+            animate={{ opacity: 1, y: 0 }}
             transition={reduceMotion ? TRANSITION_INSTANT : { duration: DURATION_ENTER_S, ease: EASE_OUT }}
             className="flex flex-col gap-6 will-change-transform"
           >
@@ -179,8 +174,11 @@ export function IntakeFlow({
           </motion.div>
 
           {submission.status === 'error' && (
-            <div role="alert" className="flex flex-col gap-1 rounded-md border border-border border-l-4 border-l-blocked bg-surface-raised p-4 shadow-raised">
-              <p className="font-bold text-text">
+            <div
+              role="alert"
+              className="flex flex-col gap-1 rounded-2xl border border-blocked/35 border-l-4 border-l-blocked bg-surface-raised p-4 shadow-raised"
+            >
+              <p className="text-[15px] font-semibold text-text">
                 {t(submission.failedAction === 'save' ? 'guest.intake.save_error' : 'guest.intake.submit_error')}
               </p>
               {submission.errorKey && <p className="text-sm text-text-muted">{tDynamic(submission.errorKey)}</p>}
@@ -188,7 +186,7 @@ export function IntakeFlow({
           )}
 
           {state.step !== 'category' && (
-            <Button variant="ghost" className="self-start" disabled={busy} onClick={() => dispatch({ type: 'back' })}>
+            <Button variant="ghost" className="self-start text-accent-text hover:text-accent-text" disabled={busy} onClick={() => dispatch({ type: 'back' })}>
               <ArrowLeftIcon className="size-4" />
               {t('guest.intake.back')}
             </Button>

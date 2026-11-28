@@ -2,7 +2,7 @@ import { useId, type ReactNode } from 'react';
 import { cn } from '../../lib/cn';
 
 const CONTROL_CLASSES =
-  'w-full rounded-md border border-border-strong bg-surface-raised px-4 text-base text-text placeholder:text-text-subtle';
+  'w-full rounded-xl border border-border-strong/85 bg-surface-raised px-4 text-base text-text placeholder:text-text-subtle transition-[border-color,background-color,box-shadow] duration-150 ease-standard hover:border-border-strong focus:border-focus disabled:cursor-not-allowed disabled:opacity-55';
 
 export interface TextFieldProps {
   readonly label: ReactNode;
@@ -52,11 +52,11 @@ export function TextField({
 
   return (
     <div className={cn('flex flex-col gap-1.5', className)}>
-      <label htmlFor={id} className="text-sm font-bold text-text">
+      <label htmlFor={id} className="text-sm font-medium tracking-[-0.01em] text-text">
         {label}
       </label>
       {hint && (
-        <p id={hintId} className="text-sm text-text-muted">
+        <p id={hintId} className="text-sm leading-snug text-text-muted">
           {hint}
         </p>
       )}
@@ -77,7 +77,7 @@ export function TextField({
         />
       )}
       {error && (
-        <p id={errorId} role="alert" className="text-sm font-bold text-text">
+        <p id={errorId} role="alert" className="text-sm font-medium text-changed-text">
           {error}
         </p>
       )}

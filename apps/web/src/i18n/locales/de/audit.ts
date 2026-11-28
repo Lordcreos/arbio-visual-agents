@@ -278,8 +278,11 @@ export const auditDe: AuditDictionary = {
   'audit.decision.done_request_changes': 'Änderungen für Vorschlag v{{version}} angefordert. Nichts wurde ausgeführt.',
   'audit.decision.done_reject': 'Vorschlag v{{version}} abgelehnt. Nichts wurde ausgeführt.',
   'audit.decision.done_escalate': 'Vorschlag v{{version}} an einen Menschen eskaliert. Nichts wurde ausgeführt.',
-  'audit.decision.conflict': 'Dieser Vorschlag wurde geändert oder bereits an anderer Stelle entschieden. Die neueste Version ist geladen: Prüfen Sie sie vor Ihrer Entscheidung.',
+  'audit.decision.conflict': 'Dieser Vorschlag wurde anderweitig geändert. Die neueste Version ist geladen: Prüfen Sie sie vor Ihrer Entscheidung.',
   'audit.decision.conflict_version': 'Version auf dem Server: v{{version}}.',
+  'audit.decision.conflict_already_decided': 'Dieser Vorschlag wurde bereits entschieden. Der neueste Stand ist geladen.',
+  'audit.decision.conflict_incomplete': 'Dieser Vorschlag kann nicht freigegeben werden, da erforderliche Ausführungsdaten fehlen oder nicht übereinstimmen. Fordern Sie Änderungen an, damit der Agent ihn korrigiert.',
+  'audit.decision.conflict_policy_outdated': 'Die Entschädigungsrichtlinie hat sich seit Erstellung dieses Vorschlags geändert. Fordern Sie Änderungen an, damit der Agent nach der aktuellen Richtlinie neu berechnet.',
   'audit.decision.error': 'Die Entscheidung wurde nicht gespeichert. {{message}}',
 
   'audit.control.take': 'Kontrolle übernehmen',
@@ -292,6 +295,9 @@ export const auditDe: AuditDictionary = {
   'audit.control.handing_back': 'Wird zurückgegeben…',
   'audit.control.taken': 'Sie haben die Kontrolle übernommen. Die Agenten sind für dieses Gespräch pausiert.',
   'audit.control.released': 'Gespräch an die Agenten zurückgegeben.',
+  'audit.control.conflict_already_yours': 'Sie haben bereits die Kontrolle über dieses Gespräch. Der neueste Stand ist geladen.',
+  'audit.control.conflict_other_auditor': 'Ein anderes Teammitglied hat die Kontrolle über dieses Gespräch. Der neueste Stand ist geladen.',
+  'audit.control.conflict_not_held': 'Sie haben die Kontrolle über dieses Gespräch nicht mehr. Der neueste Stand ist geladen.',
   'audit.control.error': 'Die Kontrolle wurde nicht geändert. {{message}}',
 
   'audit.composer.label': 'Nachricht an den Gast',
@@ -306,6 +312,7 @@ export const auditDe: AuditDictionary = {
   'audit.escalate.reason_label': 'Begründung (Pflichtfeld)',
   'audit.escalate.submit': 'Eskalieren',
   'audit.escalate.done': 'An {{queue}} eskaliert. Eine Aufgabe für einen Menschen wurde angelegt.',
+  'audit.escalate.conflict': 'Dieser Fall wurde anderweitig aktualisiert. Die neueste Version ist geladen: Versuchen Sie die Eskalation erneut.',
   'audit.escalate.error': 'Eskalation nicht gespeichert. {{message}}',
 
   'audit.tracks.heading': 'Zwei Spuren',

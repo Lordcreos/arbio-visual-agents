@@ -9,7 +9,15 @@ export function LoadingView() {
       aria-live="polite"
       className="flex min-h-dvh items-center justify-center bg-surface p-6 text-text"
     >
-      <p className="text-sm font-medium text-text-muted">{t('app.loading')}</p>
+      <div className="inline-flex items-center gap-3 rounded-full border border-border/80 bg-surface-raised px-5 py-2.5 shadow-raised">
+        <span
+          aria-hidden="true"
+          className="size-2 shrink-0 rounded-full bg-accent"
+        />
+        <p className="text-sm font-medium tracking-[-0.01em] text-text-muted">
+          {t('app.loading')}
+        </p>
+      </div>
     </div>
   );
 }

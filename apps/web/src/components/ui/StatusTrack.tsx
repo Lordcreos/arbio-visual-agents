@@ -32,15 +32,14 @@ export interface StatusTrackProps {
 }
 
 const MARKER: Readonly<Record<TrackStepState, string>> = {
-  done: 'bg-text border-text',
-  current: 'bg-changed border-changed ring-3 ring-changed-tint',
+  done: 'bg-success border-success',
+  current: 'bg-accent border-accent ring-4 ring-accent/20',
   future: 'bg-surface-raised border-border-strong',
 };
 
 /**
- * One status track (Repair or Compensation). Steps show only what really happened; future steps
- * show "—" for time (DESIGN.md › Status tracks). Newly arrived persisted steps slide in with a
- * GPU-composited opacity highlight; advancing step markers settle with SPRING_SETTLE.
+ * Vertical order-tracker timeline for Repair or Compensation tracks.
+ * Steps show only persisted facts; future steps show "—" for time.
  */
 export function StatusTrack({ title, chip, steps, note, stateLabels, className, headingRef }: StatusTrackProps) {
   const reduceMotion = useReducedMotion();
@@ -53,18 +52,18 @@ export function StatusTrack({ title, chip, steps, note, stateLabels, className, 
   }, [steps]);
 
   return (
-    <section className={cn('flex flex-col gap-3', className)}>
-      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border/80 pb-2">
+    <section className={cn('flex flex-col gap-3.5', className)}>
+      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border/75 pb-2.5">
         <h3
           ref={headingRef}
           tabIndex={headingRef ? -1 : undefined}
-          className="font-board text-[17px] font-bold tracking-[0.09em] text-text uppercase outline-none"
+          className="text-[15px] font-semibold tracking-[-0.015em] text-text outline-none"
         >
           {title}
         </h3>
         {chip}
       </div>
-      <ol className="flex flex-col gap-2.5">
+      <ol className="flex flex-col gap-3">
         {steps.map((step, index) => {
           const prevState = prevStates.get(step.id);
           const isNew = !isFirstPaint && prevState === undefined;
@@ -78,7 +77,7 @@ export function StatusTrack({ title, chip, steps, note, stateLabels, className, 
               initial={reduceMotion || !isNew ? false : { opacity: 0, y: 8 }}
               animate={{ opacity: 1, y: 0 }}
               transition={reduceMotion ? TRANSITION_INSTANT : TRANSITION_ENTER}
-              className="relative grid grid-cols-[14px_3.5rem_1fr] items-baseline gap-x-3 rounded-xs py-0.5 text-sm"
+              className="relative grid grid-cols-[14px_3.5rem_1fr] items-baseline gap-x-3 rounded-lg py-0.5 text-sm"
             >
               {(isNew || stateAdvanced) && !reduceMotion && (
                 <motion.span
@@ -86,15 +85,15 @@ export function StatusTrack({ title, chip, steps, note, stateLabels, className, 
                   initial={{ opacity: 1 }}
                   animate={{ opacity: 0 }}
                   transition={{ duration: DURATION_FLASH_S, ease: EASE_STANDARD }}
-                  className="pointer-events-none absolute -inset-x-1.5 inset-y-0 rounded-xs bg-changed-tint"
+                  className="pointer-events-none absolute -inset-x-2 inset-y-0 rounded-lg bg-changed-tint"
                 />
               )}
               {hasNext && (
                 <span
                   aria-hidden="true"
                   className={cn(
-                    'pointer-events-none absolute top-[18px] bottom-[-14px] left-[6px] w-[1.5px]',
-                    step.state === 'done' ? 'bg-border-strong' : 'bg-border',
+                    'pointer-events-none absolute top-[18px] bottom-[-16px] left-[6.5px] w-px',
+                    step.state === 'done' ? 'bg-success/50' : 'bg-border',
                   )}
                 />
               )}
@@ -105,13 +104,13 @@ export function StatusTrack({ title, chip, steps, note, stateLabels, className, 
                 animate={{ scale: 1 }}
                 transition={reduceMotion ? TRANSITION_INSTANT : SPRING_SETTLE}
                 className={cn(
-                  'relative z-10 size-3 translate-y-0.5 justify-self-center rounded-full border-2 transition-colors duration-150 ease-standard motion-reduce:transition-none',
+                  'relative z-10 size-2.5 translate-y-0.5 justify-self-center rounded-full border-2 transition-colors duration-150 ease-standard motion-reduce:transition-none',
                   MARKER[step.state],
                 )}
               />
               <span
                 className={cn(
-                  'relative font-code text-xs font-semibold tabular-nums',
+                  'relative font-code text-xs font-medium tabular-nums',
                   step.time ? 'text-text-muted' : 'text-text-subtle',
                 )}
               >
@@ -131,7 +130,7 @@ export function StatusTrack({ title, chip, steps, note, stateLabels, className, 
           );
         })}
       </ol>
-      {note && <p className="border-t border-border/60 pt-2 text-xs leading-relaxed text-text-muted">{note}</p>}
+      {note && <p className="border-t border-border/60 pt-2.5 text-xs leading-relaxed text-text-muted">{note}</p>}
     </section>
   );
 }

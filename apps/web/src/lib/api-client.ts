@@ -3,7 +3,9 @@ import {
   AuditBoardResponse,
   AuditCaseResponse,
   ConversationControl,
+  ConversationControlOutput,
   EscalateRequest,
+  EscalateToHumanOutput,
   EventsPageResponse,
   GuestCaseResponse,
   GuestCatalog,
@@ -22,6 +24,8 @@ import {
   OtpVerifyBody,
   OtpVerifyResponse,
   PublicCase,
+  RecordReviewDecisionOutput,
+  RecordServiceAcceptanceOutput,
   ReleaseRequest,
   ReviewDecision,
   ReviewDecisionInput,
@@ -37,21 +41,17 @@ import {
   VoiceSessionResponse,
   type ApiError as ApiErrorPayload,
   type AuditBoardResponse as AuditBoardResponseType,
-  type ConversationControl as ConversationControlType,
   type GuestCatalog as GuestCatalogType,
   type GuestRequestHumanRequest as GuestRequestHumanRequestType,
   type GuestRequestHumanResponse as GuestRequestHumanResponseType,
   type GuestResolutionFeedbackRequest as GuestResolutionFeedbackRequestType,
   type GuestResolutionFeedbackResponse as GuestResolutionFeedbackResponseType,
   type GuestUpdatesResponse as GuestUpdatesResponseType,
-  type HumanTask as HumanTaskType,
   type OtpRequestBody as OtpRequestBodyType,
   type OtpRequestResponse as OtpRequestResponseType,
   type OtpVerifyBody as OtpVerifyBodyType,
   type OtpVerifyResponse as OtpVerifyResponseType,
-  type ReviewDecision as ReviewDecisionType,
   type ReviewDecisionInput as ReviewDecisionInputType,
-  type ServiceRequest as ServiceRequestType,
 } from '@arbio/contracts';
 import { z } from 'zod';
 
@@ -96,6 +96,40 @@ const GuestCasesResponse = z
   .object({ cases: z.array(z.union([GuestCaseResponse, PublicCase])) })
   .transform(({ cases }) => ({ cases: cases.map((item) => ('case' in item ? item.case : item)) }));
 export type GuestCasesResponseType = z.output<typeof GuestCasesResponse>;
+
+/**
+ * Auditor mutation routes in apps/api return the @arbio/contracts tool outputs plus
+ * `{ replayed, caseVersion? }`. Validated against contract tool schemas (and entity schemas for
+ * backwards compatibility in unit tests).
+ */
+const ToolMetaFields = {
+  caseVersion: z.number().int().nonnegative().nullable().optional(),
+  replayed: z.boolean().optional(),
+};
+
+export const ConversationControlMutationResponse = z.union([
+  ConversationControl.extend({ replayed: z.boolean().optional() }),
+  ConversationControlOutput.extend({ replayed: z.boolean().optional() }),
+]);
+export type ConversationControlMutationResponseType = z.infer<typeof ConversationControlMutationResponse>;
+
+export const ReviewDecisionMutationResponse = z.union([
+  RecordReviewDecisionOutput.extend(ToolMetaFields),
+  ReviewDecision,
+]);
+export type ReviewDecisionMutationResponseType = z.infer<typeof ReviewDecisionMutationResponse>;
+
+export const EscalateCaseMutationResponse = z.union([
+  EscalateToHumanOutput.extend(ToolMetaFields),
+  HumanTask,
+]);
+export type EscalateCaseMutationResponseType = z.infer<typeof EscalateCaseMutationResponse>;
+
+export const ServiceAcceptanceMutationResponse = z.union([
+  RecordServiceAcceptanceOutput.extend(ToolMetaFields),
+  ServiceRequest,
+]);
+export type ServiceAcceptanceMutationResponseType = z.infer<typeof ServiceAcceptanceMutationResponse>;
 
 export interface ApiClientErrorInit {
   readonly status: number;
@@ -247,22 +281,22 @@ export interface ApiClient {
     requestId: string,
     body: ReviewDecisionInputType,
     signal?: AbortSignal,
-  ) => Promise<ReviewDecisionType>;
+  ) => Promise<ReviewDecisionMutationResponseType>;
   escalateCase: (
     caseId: string,
     body: EscalateRequestType,
     signal?: AbortSignal,
-  ) => Promise<HumanTaskType>;
+  ) => Promise<EscalateCaseMutationResponseType>;
   takeoverConversation: (
     conversationId: string,
     body: TakeoverRequestType,
     signal?: AbortSignal,
-  ) => Promise<ConversationControlType>;
+  ) => Promise<ConversationControlMutationResponseType>;
   releaseConversation: (
     conversationId: string,
     body: ReleaseRequestType,
     signal?: AbortSignal,
-  ) => Promise<ConversationControlType>;
+  ) => Promise<ConversationControlMutationResponseType>;
   sendAuditorMessage: (
     conversationId: string,
     body: SendMessageRequestType,
@@ -272,7 +306,7 @@ export interface ApiClient {
     serviceRequestId: string,
     body: ServiceAcceptanceRequestType,
     signal?: AbortSignal,
-  ) => Promise<ServiceRequestType>;
+  ) => Promise<ServiceAcceptanceMutationResponseType>;
 }
 
 /**
@@ -542,7 +576,7 @@ export function createApiClient(config: ApiClientConfig): ApiClient {
         method: HTTP_METHOD.POST,
         path: `/api/audit/reviews/${encodeSegment(requestId)}/decision`,
         body: ReviewDecisionInput.parse(body),
-        responseSchema: ReviewDecision,
+        responseSchema: ReviewDecisionMutationResponse,
         signal,
       }),
 
@@ -551,7 +585,7 @@ export function createApiClient(config: ApiClientConfig): ApiClient {
         method: HTTP_METHOD.POST,
         path: `/api/audit/cases/${encodeSegment(caseId)}/escalate`,
         body: EscalateRequest.parse(body),
-        responseSchema: HumanTask,
+        responseSchema: EscalateCaseMutationResponse,
         signal,
       }),
 
@@ -560,7 +594,7 @@ export function createApiClient(config: ApiClientConfig): ApiClient {
         method: HTTP_METHOD.POST,
         path: `/api/audit/conversations/${encodeSegment(conversationId)}/takeover`,
         body: TakeoverRequest.parse(body),
-        responseSchema: ConversationControl,
+        responseSchema: ConversationControlMutationResponse,
         signal,
       }),
 
@@ -569,7 +603,7 @@ export function createApiClient(config: ApiClientConfig): ApiClient {
         method: HTTP_METHOD.POST,
         path: `/api/audit/conversations/${encodeSegment(conversationId)}/release`,
         body: ReleaseRequest.parse(body),
-        responseSchema: ConversationControl,
+        responseSchema: ConversationControlMutationResponse,
         signal,
       }),
 
@@ -587,7 +621,7 @@ export function createApiClient(config: ApiClientConfig): ApiClient {
         method: HTTP_METHOD.POST,
         path: `/api/audit/service-requests/${encodeSegment(serviceRequestId)}/acceptance`,
         body: ServiceAcceptanceRequest.parse(body),
-        responseSchema: ServiceRequest,
+        responseSchema: ServiceAcceptanceMutationResponse,
         signal,
       }),
   };

@@ -300,8 +300,11 @@ export const auditEn = {
   'audit.decision.done_request_changes': 'Changes requested for proposal v{{version}}. Nothing was executed.',
   'audit.decision.done_reject': 'Proposal v{{version}} rejected. Nothing was executed.',
   'audit.decision.done_escalate': 'Proposal v{{version}} escalated to a person. Nothing was executed.',
-  'audit.decision.conflict': 'This proposal changed or was already decided elsewhere. The latest version is loaded: review it before deciding.',
+  'audit.decision.conflict': 'This proposal changed elsewhere. The latest version is loaded: review it before deciding.',
   'audit.decision.conflict_version': 'Version on the server: v{{version}}.',
+  'audit.decision.conflict_already_decided': 'This proposal was already decided. The latest state is loaded.',
+  'audit.decision.conflict_incomplete': 'This proposal cannot be approved because required execution data is missing or inconsistent. Request changes so the agent can fix it.',
+  'audit.decision.conflict_policy_outdated': 'The compensation policy changed since this proposal was created. Request changes so the agent recalculates under the active policy.',
   'audit.decision.error': 'The decision was not saved. {{message}}',
 
   // Control (takeover / hand back)
@@ -315,6 +318,9 @@ export const auditEn = {
   'audit.control.handing_back': 'Handing back…',
   'audit.control.taken': 'You took control. Agents are paused for this conversation.',
   'audit.control.released': 'Conversation handed back to the agents.',
+  'audit.control.conflict_already_yours': 'You already hold control of this conversation. The latest state is loaded.',
+  'audit.control.conflict_other_auditor': 'Another team member holds control of this conversation. The latest state is loaded.',
+  'audit.control.conflict_not_held': 'You no longer hold control of this conversation. The latest state is loaded.',
   'audit.control.error': 'Control did not change. {{message}}',
 
   // Composer
@@ -331,6 +337,7 @@ export const auditEn = {
   'audit.escalate.reason_label': 'Reason (required)',
   'audit.escalate.submit': 'Escalate',
   'audit.escalate.done': 'Escalated to {{queue}}. A task for a person was created.',
+  'audit.escalate.conflict': 'This case was updated elsewhere. The latest version is loaded: try escalating again.',
   'audit.escalate.error': 'Escalation not saved. {{message}}',
 
   // Two tracks

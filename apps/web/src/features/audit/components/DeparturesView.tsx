@@ -10,19 +10,26 @@ import { caseHref } from './BoardCard';
 import type { BoardViewProps } from './StagesView';
 import { TriageInfo, HandlingTimer } from './TriageInfo';
 
-/** Departures: one row per case, sorted by SLA due time (the dense default above ~8 per stage). */
-export function DeparturesView({ cases, presence, tracks, now, spotlightAgentId = null, onSeen }: BoardViewProps) {
+/** Departures: Finder/Numbers-grade tabular view ordered by SLA due time. */
+export function DeparturesView({
+  cases,
+  presence,
+  tracks,
+  now,
+  spotlightAgentId = null,
+  onSeen,
+}: BoardViewProps) {
   const { t, locale } = useI18n();
   const { name, code } = useAgentLabels();
   const rows = sortByDue(cases);
   const th =
-    'px-3 py-2.5 text-left font-board text-[14px] font-semibold tracking-[0.09em] text-board-text-muted uppercase';
+    'px-4 py-3 text-left text-[12px] font-semibold tracking-[-0.005em] text-board-text-muted whitespace-nowrap';
 
   return (
     <div className="overflow-x-auto">
       <table className="w-full min-w-[56rem] border-collapse text-board-text">
         <caption className="sr-only">{t('audit.departures.caption')}</caption>
-        <thead className="border-b border-board-border bg-board-raised/60">
+        <thead className="border-b border-board-border bg-board-raised/70">
           <tr>
             <th scope="col" className={th}>{t('audit.departures.col_due')}</th>
             <th scope="col" className={th}>{t('audit.departures.col_ref')}</th>
@@ -33,7 +40,7 @@ export function DeparturesView({ cases, presence, tracks, now, spotlightAgentId 
             <th scope="col" className={th}>{t('audit.departures.col_state')}</th>
           </tr>
         </thead>
-        <tbody>
+        <tbody className="divide-y divide-board-border/75 bg-board-raised/40">
           {rows.map((card) => {
             const c = card.case;
             const change = changeInfo(card, tracks);
@@ -50,100 +57,104 @@ export function DeparturesView({ cases, presence, tracks, now, spotlightAgentId 
                 data-changed={change.changed || undefined}
                 data-spotlight={isSpotlightRow ? 'true' : undefined}
                 className={cn(
-                  'border-b border-board-border/80 align-top transition-colors duration-[180ms] motion-reduce:transition-none',
-                  change.changed ? 'bg-changed-tint-board' : 'hover:bg-board-raised/55',
-                  isSpotlightRow && 'bg-board-high/60',
-                  isDimmed && 'opacity-50',
+                  'align-top transition-[background-color,opacity] duration-150 ease-standard motion-reduce:transition-none',
+                  change.changed ? 'bg-changed-tint-board' : 'hover:bg-board-raised',
+                  isSpotlightRow && 'bg-board-high/70',
+                  isDimmed && 'opacity-45',
                 )}
               >
-                <td className="px-3 py-3 font-code text-[18px] font-semibold whitespace-nowrap text-signal tabular-nums">
+                <td className="px-4 py-3.5 font-code text-[15px] font-semibold whitespace-nowrap text-signal tabular-nums">
                   {card.column === 'resolved' || !due ? '—' : formatTime(due, locale)}
                   {isOverdue(card, now) && (
-                    <span className="mt-0.5 block text-[10.5px] tracking-[0.05em] text-board-text-muted uppercase">
+                    <span className="mt-1 block text-[11px] font-semibold text-changed-on-board">
                       {t('audit.board.overdue')}
                     </span>
                   )}
                 </td>
                 <td
                   className={cn(
-                    'px-3 py-3 font-code text-[13px] font-semibold whitespace-nowrap',
-                    change.changed ? 'text-changed-on-board' : 'text-signal',
+                    'px-4 py-3.5 font-code text-[12.5px] font-semibold whitespace-nowrap tabular-nums',
+                    change.changed ? 'text-changed-on-board' : 'text-board-text-muted',
                   )}
                 >
                   {c.reference}
                 </td>
-                <td className="px-3 py-3">
+                <td className="px-4 py-3.5">
                   <Link
                     to={caseHref(card)}
-                    className="inline-flex min-h-11 flex-col justify-center rounded-xs font-board text-[17px] leading-tight font-semibold text-board-text underline-offset-4 hover:underline"
+                    className="inline-flex min-h-11 flex-col justify-center gap-0.5 rounded-md text-[14.5px] leading-snug font-semibold tracking-[-0.015em] text-board-text underline-offset-4 hover:underline"
                   >
-                    {t(keys.category(c.category))}
-                    <span className="font-ui text-[13px] font-normal text-board-text-muted">
+                    <span>{t(keys.category(c.category))}</span>
+                    <span className="text-[12.5px] font-normal tracking-normal text-board-text-muted">
                       {card.unitName} · {card.guestName}
                     </span>
                   </Link>
                 </td>
-                <td className="px-3 py-3 text-[13.5px]">
-                  <span className="block font-board text-[15px] font-semibold tracking-[0.04em] text-board-text uppercase">
+                <td className="px-4 py-3.5 text-[13px]">
+                  <span className="block font-semibold tracking-[-0.01em] text-board-text">
                     {t(keys.column(card.column))}
                   </span>
-                  <div className="mt-1 flex flex-wrap gap-1">
+                  <div className="mt-1.5 flex flex-wrap gap-1">
                     <span
                       className={cn(
-                        'inline-flex items-center gap-1 rounded-xs px-1.5 py-0.5 text-[11.5px]',
+                        'inline-flex items-center gap-1 rounded-md border px-2 py-0.5 text-[11px]',
                         change.repairChanged
-                          ? 'bg-changed-on-board font-bold text-on-signal'
-                          : 'bg-board-high text-board-text-muted',
+                          ? 'border-changed-on-board bg-changed-on-board font-semibold text-on-signal'
+                          : 'border-board-border/75 bg-board-high text-board-text-muted',
                       )}
                     >
-                      <span className="font-code font-semibold">{t('audit.board.track_repair_short')}:</span>
+                      <span className={cn('font-code font-semibold', !change.repairChanged && 'text-board-text')}>
+                        {t('audit.board.track_repair_short')}:
+                      </span>
                       {t(keys.op(c.operationalStatus))}
                     </span>
                     <span
                       className={cn(
-                        'inline-flex items-center gap-1 rounded-xs px-1.5 py-0.5 text-[11.5px]',
+                        'inline-flex items-center gap-1 rounded-md border px-2 py-0.5 text-[11px]',
                         change.commercialChanged
-                          ? 'bg-changed-on-board font-bold text-on-signal'
-                          : 'bg-board-high text-board-text-muted',
+                          ? 'border-changed-on-board bg-changed-on-board font-semibold text-on-signal'
+                          : 'border-board-border/75 bg-board-high text-board-text-muted',
                       )}
                     >
-                      <span className="font-code font-semibold">{t('audit.board.track_commercial_short')}:</span>
+                      <span className={cn('font-code font-semibold', !change.commercialChanged && 'text-board-text')}>
+                        {t('audit.board.track_commercial_short')}:
+                      </span>
                       {t(keys.com(c.commercialStatus))}
                     </span>
                   </div>
                 </td>
-                <td className="max-w-[16rem] px-3 py-3">
+                <td className="max-w-[16rem] px-4 py-3.5">
                   <div className="flex flex-col gap-1.5">
                     <TriageInfo card={card} now={now} surface="board" />
                     <HandlingTimer card={card} now={now} surface="board" />
                   </div>
                 </td>
-                <td className="px-3 py-3">
+                <td className="px-4 py-3.5">
                   <span className="sr-only">
                     {present.length > 0 ? formatList(present.map(name), locale) : ''}
                   </span>
-                  <span aria-hidden="true" className="flex flex-wrap gap-1">
+                  <span aria-hidden="true" className="flex flex-wrap gap-1.5">
                     {present.map((agentId) => (
                       <span
                         key={agentId}
                         style={agentFillStyle(agentId)}
-                        className="inline-flex items-center gap-1 rounded-sm px-1.5 py-0.5 font-code text-[11px] font-semibold text-on-agent"
+                        className="audit-cap-trim inline-flex h-[22px] items-center gap-1.5 rounded-full px-2 font-code text-[10.5px] leading-none font-semibold text-on-agent"
                       >
-                        <span className="size-1.5 rounded-full bg-on-agent opacity-80" />
+                        <span className="size-1.5 rounded-full bg-on-agent opacity-85" />
                         {code(agentId)}
                       </span>
                     ))}
                   </span>
                 </td>
-                <td className="px-3 py-3">
+                <td className="px-4 py-3.5">
                   <span className="flex flex-col items-start gap-1.5">
                     {card.pendingReviewIds.length > 0 && (
-                      <span className="rounded-xs border border-signal/40 bg-board-high px-1.5 py-0.5 font-code text-[11px] font-semibold text-signal uppercase">
+                      <span className="audit-cap-trim rounded-full border border-signal/30 bg-board-high px-2.5 py-1 text-[11px] leading-none font-semibold text-signal">
                         {t('audit.board.awaiting_you')}
                       </span>
                     )}
                     {c.controlMode === 'human' && (
-                      <span className="rounded-xs bg-board-high px-1.5 py-0.5 font-code text-[11px] font-semibold uppercase">
+                      <span className="audit-cap-trim rounded-full bg-board-high px-2.5 py-1 text-[11px] leading-none font-semibold text-board-text">
                         {t('audit.board.human_control')}
                       </span>
                     )}
@@ -152,7 +163,7 @@ export function DeparturesView({ cases, presence, tracks, now, spotlightAgentId 
                         type="button"
                         onClick={() => onSeen(card)}
                         aria-label={t('audit.board.seen_label', { ref: c.reference })}
-                        className="min-h-11 rounded-sm bg-changed-on-board px-3 font-board text-[14px] font-bold tracking-[0.06em] text-on-signal uppercase transition-opacity duration-[180ms] hover:opacity-90 motion-reduce:transition-none"
+                        className="inline-flex min-h-11 cursor-pointer items-center justify-center rounded-full bg-changed-on-board px-4 text-[13px] font-semibold text-on-signal transition-[opacity,transform] duration-150 ease-standard hover:opacity-90 active:scale-[0.98] motion-reduce:transition-none motion-reduce:active:scale-100"
                       >
                         {t('audit.board.seen')}
                       </button>

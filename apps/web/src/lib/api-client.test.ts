@@ -198,4 +198,137 @@ describe('typed API client', () => {
       expect.objectContaining({ method: 'PUT' }),
     );
   });
+
+  it('validates both ConversationControlOutput and full ConversationControl + replayed payloads on takeover and release (F-02)', async () => {
+    const conversationId = '33333333-3333-4333-8333-333333333333';
+    const fetchMock = vi
+      .fn<typeof fetch>()
+      .mockResolvedValueOnce(
+        jsonResponse({
+          mode: 'human',
+          controlVersion: 3,
+          ownerUserId: SAMPLE_USER_ID,
+          replayed: false,
+        }),
+      )
+      .mockResolvedValueOnce(
+        jsonResponse({
+          mode: 'agents',
+          controlVersion: 4,
+          ownerUserId: null,
+          replayed: false,
+        }),
+      )
+      .mockResolvedValueOnce(
+        jsonResponse({
+          conversationId,
+          organizationId: SAMPLE_ORG_ID,
+          mode: 'human',
+          ownerUserId: SAMPLE_USER_ID,
+          controlVersion: 5,
+          leaseExpiresAt: '2026-11-28T21:51:44.768Z',
+          handbackSummary: null,
+          updatedAt: '2026-11-28T21:21:44.762Z',
+          replayed: false,
+        }),
+      );
+
+    const client = createApiClient({
+      baseUrl: 'http://localhost:8787',
+      getAccessToken: () => 'jwt-token-123',
+      fetchImpl: fetchMock,
+    });
+
+    const taken = await client.takeoverConversation(conversationId, { idempotencyKey: 'takeover-key-1' });
+    expect(taken).toEqual({
+      mode: 'human',
+      controlVersion: 3,
+      ownerUserId: SAMPLE_USER_ID,
+      replayed: false,
+    });
+
+    const released = await client.releaseConversation(conversationId, {
+      handbackSummary: 'Guest confirmed technician visit.',
+      idempotencyKey: 'release-key-1',
+    });
+    expect(released).toEqual({
+      mode: 'agents',
+      controlVersion: 4,
+      ownerUserId: null,
+      replayed: false,
+    });
+
+    const fullRow = await client.takeoverConversation(conversationId, { idempotencyKey: 'takeover-key-2' });
+    expect(fullRow.mode).toBe('human');
+    expect(fullRow.controlVersion).toBe(5);
+    expect('conversationId' in fullRow && fullRow.conversationId).toBe(conversationId);
+  });
+
+  it('validates real API tool-output payloads on review decision, escalate, and service acceptance', async () => {
+    const requestId = '44444444-4444-4444-8444-444444444444';
+    const caseId = '55555555-5555-4555-8555-555555555555';
+    const humanTaskId = '66666666-6666-4666-8666-666666666666';
+    const serviceRequestId = '77777777-7777-4777-8777-777777777777';
+    const fetchMock = vi
+      .fn<typeof fetch>()
+      .mockResolvedValueOnce(
+        jsonResponse({
+          requestStatus: 'approved',
+          executed: true,
+          proposalVersion: 2,
+          executedAction: 'request_refund',
+          executionRefId: '88888888-8888-4888-8888-888888888888',
+          caseVersion: 14,
+          replayed: false,
+        }),
+      )
+      .mockResolvedValueOnce(
+        jsonResponse({
+          humanTaskId,
+          caseVersion: 15,
+          replayed: false,
+        }),
+      )
+      .mockResolvedValueOnce(
+        jsonResponse({
+          serviceRequestId,
+          status: 'accepted',
+          caseVersion: 16,
+          replayed: false,
+        }),
+      );
+
+    const client = createApiClient({
+      baseUrl: 'http://localhost:8787',
+      getAccessToken: () => 'jwt-token-123',
+      fetchImpl: fetchMock,
+    });
+
+    const decision = await client.submitReviewDecision(requestId, {
+      requestId,
+      decision: 'approve',
+      reason: null,
+      expectedProposalVersion: 2,
+      idempotencyKey: 'decision-key-1',
+    });
+    expect('requestStatus' in decision && decision.requestStatus).toBe('approved');
+    expect('executed' in decision && decision.executed).toBe(true);
+
+    const escalated = await client.escalateCase(caseId, {
+      queue: 'ops_lead',
+      reason: 'Needs manual vendor dispatch',
+      expectedCaseVersion: 14,
+      idempotencyKey: 'escalate-key-1',
+    });
+    expect('humanTaskId' in escalated && escalated.humanTaskId).toBe(humanTaskId);
+
+    const accepted = await client.recordServiceAcceptance(serviceRequestId, {
+      outcome: 'accepted',
+      scheduledFor: '2026-11-29T10:00:00.000Z',
+      note: 'Technician confirmed',
+      idempotencyKey: 'service-key-1',
+    });
+    expect('serviceRequestId' in accepted && accepted.serviceRequestId).toBe(serviceRequestId);
+    expect(accepted.status).toBe('accepted');
+  });
 });

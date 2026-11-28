@@ -18,11 +18,11 @@ import { formatCountdownMmSs, hasLiveSlaClock, readHandlingWindow } from './lib/
 import { keys } from './lib/labels';
 
 const NOTICE_CLASS: Readonly<Record<Notice['tone'], string>> = {
-  success: 'border-success bg-success-tint text-text',
-  info: 'border-border-strong bg-surface-raised text-text',
+  success: 'border-success/35 bg-success-tint text-text',
+  info: 'border-border bg-surface-raised text-text',
   // A conflict means the proposal changed since you looked: the one legitimate use of the change hue.
-  conflict: 'border-changed bg-changed-tint text-changed-text',
-  error: 'border-blocked bg-surface-raised text-text',
+  conflict: 'border-changed/40 bg-changed-tint text-changed-text',
+  error: 'border-blocked/45 bg-surface-raised text-text',
 };
 
 function BackLink() {
@@ -30,12 +30,21 @@ function BackLink() {
   return (
     <Link
       to="/audit"
-      className="inline-flex min-h-11 items-center gap-1.5 rounded-md border border-border-strong bg-surface-raised px-3.5 font-board text-[15px] font-bold tracking-[0.06em] text-text uppercase transition-colors duration-[180ms] hover:bg-surface-sunken motion-reduce:transition-none"
+      className="inline-flex min-h-11 items-center gap-1.5 rounded-full px-3.5 text-sm font-medium tracking-[-0.01em] text-text-muted transition-colors duration-150 ease-standard hover:bg-surface-sunken hover:text-text motion-reduce:transition-none"
     >
-      <span aria-hidden="true" className="font-ui text-base leading-none">
-        ←
-      </span>
-      {t('audit.case.back_to_board')}
+      <svg
+        viewBox="0 0 16 16"
+        width="14"
+        height="14"
+        aria-hidden="true"
+        className="shrink-0"
+      >
+        <path
+          d="M10.28 3.22a.75.75 0 0 1 0 1.06L6.56 8l3.72 3.72a.75.75 0 1 1-1.06 1.06l-4.25-4.25a.75.75 0 0 1 0-1.06l4.25-4.25a.75.75 0 0 1 1.06 0Z"
+          fill="currentColor"
+        />
+      </svg>
+      <span>{t('audit.case.back_to_board')}</span>
     </Link>
   );
 }
@@ -50,9 +59,9 @@ export function AuditCaseScreen({ caseId }: { readonly caseId: string }) {
 
   if (status !== 'ready' || !data) {
     return (
-      <div className="flex flex-col gap-4">
+      <div className="flex flex-col gap-5">
         <div className="flex flex-wrap items-center justify-between gap-3">
-          <h1 className="font-board text-[30px] font-bold tracking-[0.03em] text-text uppercase">
+          <h1 className="text-[26px] leading-tight font-semibold tracking-[-0.025em] text-text">
             {t('audit.case.title', { id: caseId })}
           </h1>
           <BackLink />
@@ -95,26 +104,16 @@ export function AuditCaseScreen({ caseId }: { readonly caseId: string }) {
 
   return (
     <MotionConfig reducedMotion="user">
-      <div className="flex flex-col gap-5">
-        {/* Architectural top command bar: back link, large mono ref, amber SLA pill, status chip, Take control */}
+      <div className="flex flex-col gap-6">
+        {/* macOS-style inspector top bar + Apple elevated case summary card */}
         <header className="flex flex-col gap-4">
-          <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-border bg-surface-raised px-4 py-3 shadow-raised">
-            <div className="flex flex-wrap items-center gap-2.5 sm:gap-3">
+          <div className="apple-glass flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-border/90 px-3.5 py-2.5 shadow-raised">
+            <div className="flex min-w-0 flex-wrap items-center gap-2 sm:gap-2.5">
               <BackLink />
               <span aria-hidden="true" className="hidden h-5 w-px bg-border sm:inline-block" />
-              <p className="font-code text-[18px] leading-none font-semibold tracking-[-0.01em] text-text sm:text-[20px]">
+              <p className="inline-flex items-center rounded-full border border-border/80 bg-surface-sunken px-3 py-1 font-code text-[13.5px] leading-none font-medium text-text tabular-nums">
                 {c.reference}
               </p>
-              {slaPillLabel && (
-                <span
-                  className={cn(
-                    'inline-flex items-center rounded-sm px-2.5 py-1 font-code text-[12px] leading-none font-semibold tabular-nums',
-                    overdue ? 'bg-blocked text-on-blocked' : 'bg-signal text-on-signal',
-                  )}
-                >
-                  {slaPillLabel}
-                </span>
-              )}
               <Chip
                 tone={
                   c.operationalStatus === 'resolved'
@@ -125,20 +124,37 @@ export function AuditCaseScreen({ caseId }: { readonly caseId: string }) {
                         ? 'waiting'
                         : 'neutral'
                 }
-                className="uppercase"
               >
                 {t(keys.op(c.operationalStatus))}
               </Chip>
+              {slaPillLabel && (
+                <span
+                  className={cn(
+                    'inline-flex items-center gap-1.5 rounded-full px-3 py-1 font-code text-xs leading-none font-medium tabular-nums',
+                    overdue ? 'bg-blocked text-on-blocked' : 'bg-signal text-on-signal',
+                  )}
+                >
+                  <span
+                    aria-hidden="true"
+                    className={cn(
+                      'size-1.5 rounded-full',
+                      overdue ? 'bg-on-blocked' : 'audit-live-dot bg-on-signal',
+                    )}
+                  />
+                  {slaPillLabel}
+                </span>
+              )}
             </div>
             {takeControl && <div className="shrink-0">{takeControl}</div>}
           </div>
 
-          {/* Case headline + structured metadata & SLA telemetry card */}
-          <div className="flex flex-col gap-3 rounded-lg border border-border bg-surface-raised p-5 shadow-raised">
-            <h1 className="font-board text-[30px] leading-[1.05] font-bold text-text md:text-[38px]">
+          {/* Elevated case summary card */}
+          <div className="flex flex-col gap-5 rounded-2xl border border-border/90 bg-surface-raised p-6 shadow-raised">
+            <h1 className="text-[28px] leading-[1.12] font-semibold tracking-[-0.025em] text-text md:text-[34px]">
               {t(keys.category(c.category))}
             </h1>
-            <dl className="grid grid-cols-2 gap-x-6 gap-y-3 border-t border-border pt-3 text-sm sm:grid-cols-4">
+
+            <dl className="grid grid-cols-2 gap-x-6 gap-y-4 rounded-xl bg-surface-sunken/70 p-4 text-sm sm:grid-cols-4">
               {(
                 [
                   ['audit.case.guest_label', card.guestName, false],
@@ -152,17 +168,29 @@ export function AuditCaseScreen({ caseId }: { readonly caseId: string }) {
                 ] as const
               ).map(([label, value, mono]) => (
                 <div key={label} className="min-w-0">
-                  <dt className="text-xs font-bold tracking-[0.06em] text-text-muted uppercase">{t(label)}</dt>
-                  <dd className={cn('mt-0.5 truncate', mono ? 'font-code text-[13px] font-semibold text-text' : 'font-bold text-text')}>
+                  <dt className="text-xs font-medium text-text-muted">{t(label)}</dt>
+                  <dd
+                    className={cn(
+                      'mt-0.5 truncate text-text',
+                      mono
+                        ? 'font-code text-[13.5px] font-medium tabular-nums'
+                        : 'text-[15px] font-semibold tracking-[-0.01em]',
+                    )}
+                  >
                     {value}
                   </dd>
                 </div>
               ))}
             </dl>
-            <div className="flex flex-col gap-2 rounded-md border border-border/80 bg-surface-sunken/55 px-4 py-3">
-              <p className="text-xs font-bold tracking-[0.06em] text-text-muted uppercase">{t('audit.triage.label')}</p>
-              <TriageInfo card={card} now={now} surface="paper" detailed />
-              <HandlingTimer card={card} now={now} surface="paper" detailed />
+
+            <div className="flex flex-col gap-3 rounded-xl border border-border/70 bg-surface-sunken/45 px-4 py-3.5 sm:flex-row sm:items-start sm:gap-6">
+              <div className="flex min-w-0 flex-1 flex-col gap-1.5">
+                <p className="text-xs font-semibold text-text-muted">{t('audit.triage.label')}</p>
+                <TriageInfo card={card} now={now} surface="paper" detailed />
+              </div>
+              <div className="min-w-0 border-t border-border/70 pt-3 empty:hidden sm:w-64 sm:shrink-0 sm:border-t-0 sm:border-l sm:pt-0 sm:pl-6">
+                <HandlingTimer card={card} now={now} surface="paper" detailed />
+              </div>
             </div>
           </div>
         </header>
@@ -171,10 +199,15 @@ export function AuditCaseScreen({ caseId }: { readonly caseId: string }) {
           <div
             role={actions.notice.tone === 'error' || actions.notice.tone === 'conflict' ? 'alert' : 'status'}
             data-notice={actions.notice.tone}
-            className={cn('rounded-md border-l-4 px-4 py-3 text-base shadow-raised', NOTICE_CLASS[actions.notice.tone])}
+            className={cn(
+              'rounded-2xl border px-5 py-3.5 text-[15px] shadow-raised',
+              NOTICE_CLASS[actions.notice.tone],
+            )}
           >
-            <p className="font-bold">{actions.notice.text}</p>
-            {actions.notice.detail && <p className="mt-0.5 font-code text-sm">{actions.notice.detail}</p>}
+            <p className="font-semibold tracking-[-0.01em]">{actions.notice.text}</p>
+            {actions.notice.detail && (
+              <p className="mt-1 font-code text-[13px] opacity-90">{actions.notice.detail}</p>
+            )}
           </div>
         )}
 
@@ -182,11 +215,11 @@ export function AuditCaseScreen({ caseId }: { readonly caseId: string }) {
           <ControlBanner pending={actions.pending} onRelease={actions.release} onSend={actions.sendMessage} />
         )}
 
-        <div className="grid grid-cols-1 items-start gap-5 min-[1100px]:grid-cols-[minmax(0,1fr)_380px]">
-          <div className="flex min-w-0 flex-col gap-5">
+        <div className="grid grid-cols-1 items-start gap-6 min-[1100px]:grid-cols-[minmax(0,1fr)_380px]">
+          <div className="flex min-w-0 flex-col gap-6">
             {pendingReviews.length === 0 ? (
-              <section className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-border bg-surface-raised p-5 shadow-raised">
-                <p className="text-base text-text-muted">{t('audit.case.no_pending')}</p>
+              <section className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-border/90 bg-surface-raised px-6 py-5 shadow-raised">
+                <p className="text-[15px] text-text-muted">{t('audit.case.no_pending')}</p>
               </section>
             ) : (
               pendingReviews.map((review) => (
@@ -204,10 +237,10 @@ export function AuditCaseScreen({ caseId }: { readonly caseId: string }) {
             <EscalatePanel pending={actions.pending} onEscalate={actions.escalate} />
             <Transcript messages={data.messages} />
             {pastReviews.length > 0 && (
-              <section aria-labelledby="past-reviews" className="flex flex-col gap-3">
+              <section aria-labelledby="past-reviews" className="flex flex-col gap-3.5">
                 <h2
                   id="past-reviews"
-                  className="font-board text-[17px] font-bold tracking-[0.08em] text-text-muted uppercase"
+                  className="px-1 text-[15px] font-semibold tracking-[-0.015em] text-text-muted"
                 >
                   {t('audit.case.past_reviews')}
                 </h2>
@@ -217,7 +250,7 @@ export function AuditCaseScreen({ caseId }: { readonly caseId: string }) {
               </section>
             )}
           </div>
-          <aside className="flex min-w-0 flex-col gap-5">
+          <aside className="flex min-w-0 flex-col gap-6">
             <TwoTracks card={card} events={data.events} />
             <TaskList card={card} />
             <Timeline events={data.events} />

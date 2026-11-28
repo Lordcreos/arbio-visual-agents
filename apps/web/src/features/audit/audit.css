@@ -1,8 +1,24 @@
-/* Feature-local styling for the auditor console. Motion runs via Motion (transform/opacity only). */
+/* Feature-local styling for the Apple-grade auditor workspace. Motion runs via Motion (transform/opacity only). */
 
-/* The activity list is a log: it clips with a bottom fade instead of growing forever. */
+/* Activity feed clips cleanly with a soft bottom mask fade instead of growing unbounded. */
 .audit-feed-mask {
-  mask-image: linear-gradient(to bottom, black calc(100% - 3rem), transparent);
+  mask-image: linear-gradient(to bottom, black calc(100% - 2.75rem), transparent);
+  -webkit-mask-image: linear-gradient(to bottom, black calc(100% - 2.75rem), transparent);
+}
+
+/* Smooth horizontal scroll tracks for the compact agent strip and mobile stage lanes. */
+.audit-strip-scroll {
+  overscroll-behavior-x: contain;
+  scrollbar-width: none;
+}
+
+.audit-strip-scroll::-webkit-scrollbar {
+  display: none;
+}
+
+/* Optical vertical centering for compact badge and pill text (progressive enhancement). */
+.audit-cap-trim {
+  text-box: trim-both cap alphabetic;
 }
 
 /* Layering tokens from tokens.css (avoids CSS var() in Tailwind utility classes). */
@@ -30,32 +46,84 @@
   z-index: var(--z-control-banner);
 }
 
-/* Multi-agent cursor badge: crisp cutout stroke against dark board columns (zero neon glow). */
+/* Collaborative cursor pointer: dimensional crispness on both Light alabaster and Dark graphite boards. */
+.audit-cursor-pointer {
+  filter: drop-shadow(0 1px 2px oklch(0 0 0 / 0.18));
+}
+
+/* Multi-agent cursor pill badge: crisp cutout stroke against board well (zero neon glow). */
 .audit-cursor-badge {
   box-shadow:
     0 0 0 1.5px var(--color-board),
-    0 2px 6px oklch(0 0 0 / 0.34);
+    0 2px 6px oklch(0 0 0 / 0.14),
+    0 6px 14px -4px oklch(0 0 0 / 0.18);
 }
 
 .audit-cursor-badge-spotlight {
   box-shadow:
     0 0 0 2px var(--color-board),
-    0 4px 12px oklch(0 0 0 / 0.45);
+    0 4px 10px oklch(0 0 0 / 0.2),
+    0 10px 22px -6px oklch(0 0 0 / 0.28);
 }
 
-/* Agent focus ring around active target cards: crisp perimeter + cutout hairline, lift only when active. */
+/* Agent focus ring around active target cards: concentric Apple HIG radius (12px card + 3px outset = 15px). */
 .audit-focus-ring {
-  border-radius: calc(var(--radius-md) + 2px);
-  box-shadow: 0 0 0 1px var(--color-board);
+  border-radius: calc(var(--radius-md) + 3px);
+  box-shadow: 0 0 0 1.5px var(--color-board);
 }
 
 .audit-focus-ring-active {
   box-shadow:
-    0 0 0 1px var(--color-board),
+    0 0 0 1.5px var(--color-board),
     var(--shadow-lift);
 }
 
-/* Subtle live activity pulse for actively working agent cursor dots and live feed indicator. */
+/* Subtle resting card elevation on the Light board; dark board relies on surface elevation + hairline. */
+.audit-board-card {
+  box-shadow:
+    0 1px 2px oklch(0 0 0 / 0.04),
+    0 3px 10px -6px oklch(0 0 0 / 0.08);
+}
+
+:root[data-theme="dark"] .audit-cursor-badge {
+  box-shadow:
+    0 0 0 1.5px var(--color-board),
+    0 2px 8px oklch(0 0 0 / 0.42);
+}
+
+:root[data-theme="dark"] .audit-cursor-badge-spotlight {
+  box-shadow:
+    0 0 0 2px var(--color-board),
+    0 6px 16px oklch(0 0 0 / 0.58);
+}
+
+:root[data-theme="dark"] .audit-board-card {
+  box-shadow:
+    0 1px 0 oklch(1 0 0 / 0.05) inset,
+    0 2px 8px -2px oklch(0 0 0 / 0.36);
+}
+
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme]) .audit-cursor-badge {
+    box-shadow:
+      0 0 0 1.5px var(--color-board),
+      0 2px 8px oklch(0 0 0 / 0.42);
+  }
+
+  :root:not([data-theme]) .audit-cursor-badge-spotlight {
+    box-shadow:
+      0 0 0 2px var(--color-board),
+      0 6px 16px oklch(0 0 0 / 0.58);
+  }
+
+  :root:not([data-theme]) .audit-board-card {
+    box-shadow:
+      0 1px 0 oklch(1 0 0 / 0.05) inset,
+      0 2px 8px -2px oklch(0 0 0 / 0.36);
+  }
+}
+
+/* Subtle live activity pulse for actively working agent dots and live feed indicator. */
 @keyframes audit-live-pulse {
   0%,
   100% {
@@ -63,13 +131,13 @@
     transform: scale(1);
   }
   50% {
-    opacity: 0.4;
-    transform: scale(0.75);
+    opacity: 0.42;
+    transform: scale(0.76);
   }
 }
 
 .audit-live-dot {
-  animation: audit-live-pulse 1.8s var(--ease-standard) infinite;
+  animation: audit-live-pulse 1.9s var(--ease-standard) infinite;
 }
 
 @media (prefers-reduced-motion: reduce) {

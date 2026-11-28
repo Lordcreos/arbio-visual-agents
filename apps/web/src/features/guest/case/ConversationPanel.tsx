@@ -38,6 +38,8 @@ export interface ConversationPanelProps {
   readonly humanInControl: boolean;
   /** Real persisted waiting state (never a decorative loop); null when not waiting. */
   readonly waitingStatus?: string | null;
+  /** True while Concierge is actively triaging or replying to the guest's latest message. */
+  readonly activeProcessing?: boolean;
   /** Empty-thread notice (mentions the case reference and first-reply promise); no spinner. */
   readonly emptyNotice?: string | null;
   /** Optional docked Browser Call Bar rendered cleanly at the top of the conversation card. */
@@ -51,6 +53,7 @@ export function ConversationPanel({
   messages,
   humanInControl,
   waitingStatus = null,
+  activeProcessing = false,
   emptyNotice = null,
   callBar = null,
   onSent,
@@ -65,7 +68,9 @@ export function ConversationPanel({
   if (skipEnterIdsRef.current === null) skipEnterIdsRef.current = new Set(messages.map((m) => m.id));
 
   const merged = mergeMessages(messages, echoed);
-  const count = merged.length + local.length;
+  const hasSending = local.some((m) => m.status === 'sending');
+  const showTypingBubble = !humanInControl && (activeProcessing || hasSending);
+  const count = merged.length + local.length + (showTypingBubble ? 1 : 0);
 
   useEffect(() => {
     const log = logRef.current;
@@ -118,7 +123,7 @@ export function ConversationPanel({
     reduceMotion || skipEnterIdsRef.current?.has(id)
       ? { initial: false as const }
       : {
-          initial: { opacity: 0, y: system ? 6 : 10 },
+          initial: { opacity: 0, y: system ? 6 : 8 },
           animate: { opacity: 1, y: 0 },
           transition: system ? SPRING_SETTLE : { duration: DURATION_ENTER_S, ease: EASE_OUT },
         };
@@ -126,29 +131,27 @@ export function ConversationPanel({
   return (
     <section
       aria-labelledby="conversation-title"
-      className="flex min-h-[28rem] flex-col overflow-hidden rounded-lg border border-border bg-surface-raised shadow-raised min-[1100px]:h-[min(78dvh,780px)]"
+      className="flex min-h-[28rem] flex-col overflow-hidden rounded-2xl border border-border/90 bg-surface-raised shadow-raised min-[1100px]:h-[min(78dvh,780px)]"
     >
-      {callBar}
-
-      <header className="flex items-center justify-between gap-3 border-b border-border bg-surface-raised px-4 py-3 sm:px-5">
+      <header className="flex items-center justify-between gap-3 border-b border-border/75 bg-surface-raised px-4 py-3 sm:px-5">
         <div className="flex min-w-0 items-center gap-3">
           <span
             aria-hidden="true"
-            className="inline-flex size-10 shrink-0 items-center justify-center rounded-md bg-agent-concierge font-board text-[15px] font-bold tracking-[0.04em] text-on-agent"
+            className="inline-flex size-9 shrink-0 items-center justify-center rounded-full bg-agent-concierge text-xs font-semibold tracking-[-0.01em] text-on-agent"
           >
             {t('audit.agent_code.concierge')}
           </span>
           <div className="min-w-0">
-            <h2 id="conversation-title" className="font-board text-lg leading-tight font-bold tracking-[0.04em] text-text uppercase">
+            <h2 id="conversation-title" className="text-[16px] leading-tight font-semibold tracking-[-0.015em] text-text">
               {t('guest.chat.title')}
             </h2>
-            <p className="truncate text-xs text-text-muted sm:text-sm">{t('guest.chat.subtitle')}</p>
+            <p className="truncate text-xs text-text-muted">{t('guest.chat.subtitle')}</p>
           </div>
         </div>
         {!humanInControl && (
           <span
             aria-hidden="true"
-            className="shrink-0 rounded-xs border border-border-strong bg-surface-sunken px-2 py-0.5 font-code text-[11px] font-semibold text-text-muted"
+            className="shrink-0 rounded-full border border-border bg-surface-sunken px-2.5 py-0.5 text-[11px] font-semibold text-text-muted"
           >
             {t('guest.chat.ai_badge')}
           </span>
@@ -158,28 +161,30 @@ export function ConversationPanel({
       {!humanInControl && (
         <p
           data-ai-notice
-          className="flex items-start gap-2 border-b border-border bg-surface-sunken/80 px-4 py-2.5 text-xs leading-relaxed text-text-muted sm:px-5 sm:text-sm"
+          className="flex items-start gap-2 border-b border-border/70 bg-surface-sunken/55 px-4 py-2 text-xs leading-relaxed text-text-muted sm:px-5"
         >
-          <InfoIcon className="mt-0.5 size-4 shrink-0 text-text-muted" />
+          <InfoIcon className="mt-0.5 size-3.5 shrink-0 text-text-subtle" />
           <span>{t('guest.chat.ai_notice')}</span>
         </p>
       )}
+
+      {callBar}
 
       <AnimatePresence initial={false}>
         {humanInControl && (
           <motion.div
             key="human-control-banner"
             role="status"
-            initial={reduceMotion ? false : { opacity: 0, y: -8 }}
+            initial={reduceMotion ? false : { opacity: 0, y: -6 }}
             animate={{ opacity: 1, y: 0 }}
-            exit={reduceMotion ? { opacity: 0, transition: TRANSITION_INSTANT } : { opacity: 0, y: -8, transition: TRANSITION_EXIT }}
+            exit={reduceMotion ? { opacity: 0, transition: TRANSITION_INSTANT } : { opacity: 0, y: -6, transition: TRANSITION_EXIT }}
             transition={reduceMotion ? TRANSITION_INSTANT : { duration: DURATION_ENTER_S, ease: EASE_OUT }}
-            className="border-b-[3px] border-signal bg-board px-4 py-3 text-board-text sm:px-5"
+            className="border-b border-border/70 bg-human px-4 py-3 text-on-human sm:px-5"
           >
-            <p className="font-board text-[17px] font-bold tracking-[0.06em] text-signal uppercase">
+            <p className="text-[15px] leading-snug font-semibold tracking-[-0.015em]">
               {t('guest.casepage.human_banner')}
             </p>
-            <p className="text-sm text-board-text-muted">{t('guest.casepage.human_banner_body')}</p>
+            <p className="mt-0.5 text-xs text-on-human/80 sm:text-sm">{t('guest.casepage.human_banner_body')}</p>
           </motion.div>
         )}
       </AnimatePresence>
@@ -189,10 +194,10 @@ export function ConversationPanel({
         role="log"
         aria-live="polite"
         aria-label={t('guest.chat.log_label')}
-        className="flex flex-1 flex-col gap-5 overflow-y-auto px-4 py-5 motion-reduce:scroll-auto sm:px-5"
+        className="flex flex-1 flex-col gap-4 overflow-y-auto px-4 py-5 motion-reduce:scroll-auto sm:px-5"
       >
         {merged.length === 0 && local.length === 0 && (
-          <li className="m-auto max-w-[44ch] rounded-md border border-border bg-surface-sunken px-4 py-3.5 text-center text-sm leading-relaxed text-text-muted">
+          <li className="m-auto max-w-[42ch] rounded-2xl border border-border/75 bg-surface-sunken/70 px-4 py-3.5 text-center text-sm leading-relaxed text-text-muted">
             {emptyNotice ?? t('guest.chat.empty')}
           </li>
         )}
@@ -200,13 +205,13 @@ export function ConversationPanel({
           const time = formatTime(message.createdAt, locale);
           if (message.author === 'system') {
             return (
-              <motion.li key={message.id} {...enter(message.id, true)} className="flex justify-center">
-                <span className="inline-flex max-w-full flex-wrap items-center justify-center gap-2 rounded-pill border border-border bg-surface-sunken px-3.5 py-1.5 text-xs text-text-muted sm:text-sm">
+              <motion.li key={message.id} {...enter(message.id, true)} className="flex justify-center py-0.5">
+                <span className="inline-flex max-w-full flex-wrap items-center justify-center gap-1.5 rounded-full bg-surface-sunken/85 px-3 py-1 text-xs text-text-muted">
                   <span className="break-words">{message.body}</span>
                   <span aria-hidden="true" className="text-text-subtle">
                     ·
                   </span>
-                  <span className="font-code text-xs tabular-nums">{time}</span>
+                  <span className="font-code text-[11px] tabular-nums">{time}</span>
                 </span>
               </motion.li>
             );
@@ -222,11 +227,11 @@ export function ConversationPanel({
 
           if (mine) {
             return (
-              <motion.li key={message.id} {...enter(message.id)} className="flex flex-col items-end gap-1.5">
-                <div className="max-w-[90%] rounded-lg rounded-br-xs bg-text px-4 py-3.5 text-surface-raised shadow-raised md:max-w-[80%]">
-                  <p className="text-base leading-normal break-words whitespace-pre-wrap">{message.body}</p>
+              <motion.li key={message.id} {...enter(message.id)} className="flex flex-col items-end gap-1">
+                <div className="max-w-[86%] rounded-2xl rounded-br-[6px] bg-accent px-4 py-2.5 text-on-accent shadow-xs md:max-w-[76%]">
+                  <p className="text-[15px] leading-[1.45] break-words whitespace-pre-wrap">{message.body}</p>
                 </div>
-                <p className="flex flex-wrap items-center justify-end gap-1.5 pr-1 text-xs text-text-muted">
+                <p className="flex flex-wrap items-center justify-end gap-1.5 pr-1 text-[11px] text-text-muted">
                   <span>{t(authorKey)}</span>
                   <span aria-hidden="true" className="text-text-subtle">
                     ·
@@ -239,25 +244,23 @@ export function ConversationPanel({
           }
 
           return (
-            <motion.li key={message.id} {...enter(message.id)} className="flex flex-col items-start gap-1.5">
-              <div className="flex flex-wrap items-center gap-2 pl-1">
+            <motion.li key={message.id} {...enter(message.id)} className="flex flex-col items-start gap-1">
+              <div className="flex flex-wrap items-center gap-1.5 pl-1">
                 <span
                   aria-hidden="true"
                   className={cn(
-                    'inline-flex items-center justify-center rounded-xs px-1.5 py-0.5 font-code text-[11px] leading-none font-bold uppercase',
-                    isStaff ? 'bg-human text-on-human' : 'bg-agent-concierge text-on-agent',
+                    'inline-flex items-center justify-center rounded-full px-2 py-0.5 text-[10px] leading-none font-semibold',
+                    isStaff ? 'bg-human text-on-human' : 'bg-surface-sunken text-text-muted border border-border/80',
                   )}
                 >
-                  {isStaff ? t('roles.auditor').slice(0, 3) : t('audit.agent_code.concierge')}
+                  {isStaff ? t('roles.auditor').slice(0, 3) : t('guest.chat.ai_badge')}
                 </span>
-                <span className="font-board text-sm font-semibold tracking-[0.04em] text-text-muted uppercase">
-                  {t(authorKey)}
-                </span>
-                <span className="font-code text-xs text-text-subtle tabular-nums">{time}</span>
-                {message.channel === 'voice' && <span className="text-xs text-text-muted">· {t('guest.chat.via_voice')}</span>}
+                <span className="text-xs font-medium text-text-muted">{t(authorKey)}</span>
+                <span className="font-code text-[11px] text-text-subtle tabular-nums">{time}</span>
+                {message.channel === 'voice' && <span className="text-[11px] text-text-muted">· {t('guest.chat.via_voice')}</span>}
               </div>
-              <div className="max-w-[92%] rounded-lg rounded-tl-xs border border-border bg-surface-sunken px-4 py-3.5 text-text md:max-w-[84%]">
-                <p className="text-base leading-relaxed break-words whitespace-pre-wrap">{message.body}</p>
+              <div className="max-w-[88%] rounded-2xl rounded-bl-[6px] bg-surface-sunken px-4 py-2.5 text-text md:max-w-[78%]">
+                <p className="text-[15px] leading-[1.45] break-words whitespace-pre-wrap">{message.body}</p>
               </div>
             </motion.li>
           );
@@ -265,24 +268,24 @@ export function ConversationPanel({
         {local.map((message) => (
           <motion.li
             key={message.clientMessageId}
-            initial={reduceMotion ? false : { opacity: 0, y: 10 }}
+            initial={reduceMotion ? false : { opacity: 0, y: 8 }}
             animate={{ opacity: 1, y: 0 }}
             transition={reduceMotion ? TRANSITION_INSTANT : { duration: DURATION_ENTER_S, ease: EASE_OUT }}
-            className="flex flex-col items-end gap-1.5"
+            className="flex flex-col items-end gap-1"
           >
             <div
               className={cn(
-                'max-w-[90%] rounded-lg rounded-br-xs bg-text px-4 py-3.5 text-surface-raised shadow-raised md:max-w-[80%]',
+                'max-w-[86%] rounded-2xl rounded-br-[6px] bg-accent px-4 py-2.5 text-on-accent shadow-xs md:max-w-[76%]',
                 message.status === 'sending' && 'opacity-70',
               )}
             >
-              <p className="text-base leading-normal break-words whitespace-pre-wrap">{message.body}</p>
+              <p className="text-[15px] leading-[1.45] break-words whitespace-pre-wrap">{message.body}</p>
             </div>
             {message.status === 'sending' ? (
-              <p className="pr-1 text-xs text-text-muted">{t('guest.chat.sending')}</p>
+              <p className="pr-1 text-[11px] text-text-muted">{t('guest.chat.sending')}</p>
             ) : (
-              <div role="alert" className="flex flex-wrap items-center justify-end gap-2 text-xs">
-                <span className="font-bold text-text">{t('guest.chat.failed')}</span>
+              <div role="alert" className="flex flex-wrap items-center justify-end gap-2 pt-0.5 text-xs">
+                <span className="font-semibold text-text">{t('guest.chat.failed')}</span>
                 {message.errorKey && <span className="text-text-muted">{tDynamic(message.errorKey)}</span>}
                 <Button size="sm" variant="secondary" onClick={() => void deliver(message)}>
                   {t('guest.chat.retry')}
@@ -291,6 +294,41 @@ export function ConversationPanel({
             )}
           </motion.li>
         ))}
+        <AnimatePresence initial={false}>
+          {showTypingBubble && (
+            <motion.li
+              key="concierge-typing"
+              data-typing-indicator
+              role="status"
+              aria-live="polite"
+              initial={reduceMotion ? false : { opacity: 0, y: 6 }}
+              animate={{ opacity: 1, y: 0 }}
+              exit={reduceMotion ? { opacity: 0, transition: TRANSITION_INSTANT } : { opacity: 0, y: 4, transition: TRANSITION_EXIT }}
+              transition={reduceMotion ? TRANSITION_INSTANT : { duration: DURATION_ENTER_S, ease: EASE_OUT }}
+              className="flex flex-col items-start gap-1"
+            >
+              <div className="flex items-center gap-1.5 pl-1">
+                <span
+                  aria-hidden="true"
+                  className="inline-flex items-center justify-center rounded-full border border-border/80 bg-surface-sunken px-2 py-0.5 text-[10px] leading-none font-semibold text-text-muted"
+                >
+                  {t('guest.chat.ai_badge')}
+                </span>
+                <span className="text-xs font-medium text-text-muted">{t('guest.chat.author.assistant')}</span>
+              </div>
+              <div className="inline-flex items-center gap-2.5 rounded-2xl rounded-bl-[6px] bg-surface-sunken px-4 py-3 text-text">
+                <span aria-hidden="true" className="inline-flex items-center gap-1">
+                  <span className="apple-typing-dot size-[7px] rounded-full bg-text-muted" />
+                  <span className="apple-typing-dot size-[7px] rounded-full bg-text-muted" />
+                  <span className="apple-typing-dot size-[7px] rounded-full bg-text-muted" />
+                </span>
+                <span className="text-xs font-medium text-text-muted">
+                  {waitingStatus ?? t('guest.track.step.triage_pending')}
+                </span>
+              </div>
+            </motion.li>
+          )}
+        </AnimatePresence>
       </ol>
 
       <AnimatePresence initial={false}>
@@ -299,23 +337,33 @@ export function ConversationPanel({
             key={waitingStatus}
             role="status"
             data-honest-waiting
-            initial={reduceMotion ? false : { opacity: 0, y: 6 }}
+            initial={reduceMotion ? false : { opacity: 0, y: 4 }}
             animate={{ opacity: 1, y: 0 }}
             exit={reduceMotion ? { opacity: 0, transition: TRANSITION_INSTANT } : { opacity: 0, transition: TRANSITION_EXIT }}
             transition={reduceMotion ? TRANSITION_INSTANT : { duration: DURATION_ENTER_S, ease: EASE_OUT }}
-            className="flex items-center gap-2.5 border-t border-border bg-waiting-tint px-4 py-2.5 text-xs font-medium text-waiting sm:px-5"
+            className="flex items-center gap-2 border-t border-border/70 bg-surface-sunken/60 px-4 py-2 text-xs font-medium text-waiting sm:px-5"
           >
-            <span aria-hidden="true" className="size-2 shrink-0 rounded-full border-[1.5px] border-waiting" />
+            <span className="relative flex size-2 shrink-0" aria-hidden="true">
+              {activeProcessing && (
+                <span className="absolute inline-flex size-full animate-ping rounded-full bg-accent opacity-50 motion-reduce:hidden" />
+              )}
+              <span
+                className={cn(
+                  'relative inline-flex size-2 rounded-full',
+                  activeProcessing ? 'bg-accent' : 'border-[1.5px] border-waiting',
+                )}
+              />
+            </span>
             <span>{waitingStatus}</span>
           </motion.div>
         )}
       </AnimatePresence>
 
-      <form onSubmit={submit} className="border-t border-border bg-surface-raised p-3 sm:px-4 sm:py-3.5">
+      <form onSubmit={submit} className="border-t border-border/75 bg-surface-raised p-3 sm:px-4 sm:py-3">
         <label htmlFor="guest-composer" className="sr-only">
           {t('guest.chat.composer_label')}
         </label>
-        <div className="flex items-end gap-2 rounded-md border border-border-strong bg-surface-sunken/70 p-1.5 transition-colors duration-[180ms] focus-within:border-text focus-within:bg-surface-raised motion-reduce:transition-none">
+        <div className="flex items-end gap-2 rounded-[26px] border border-border-strong/80 bg-surface-sunken/65 p-1.5 pl-4 transition-[border-color,background-color,box-shadow] duration-150 ease-standard focus-within:border-focus focus-within:bg-surface-raised focus-within:ring-2 focus-within:ring-focus/15 motion-reduce:transition-none">
           <textarea
             id="guest-composer"
             rows={1}
@@ -324,12 +372,20 @@ export function ConversationPanel({
             placeholder={t('guest.chat.composer_placeholder')}
             onChange={(event) => setDraft(event.target.value)}
             onKeyDown={onKeyDown}
-            className="max-h-40 min-h-12 flex-1 resize-none bg-transparent px-3 py-3 text-base leading-normal text-text outline-none [field-sizing:content] placeholder:text-text-subtle"
+            className="max-h-36 min-h-11 flex-1 resize-none bg-transparent py-2.5 text-base leading-normal text-text outline-none [field-sizing:content] placeholder:text-text-subtle"
           />
-          <Button type="submit" disabled={draft.trim().length === 0} className="shrink-0">
-            <span>{t('guest.chat.send')}</span>
+          <button
+            type="submit"
+            disabled={draft.trim().length === 0}
+            aria-label={t('guest.chat.send')}
+            className={cn(
+              'inline-flex size-11 shrink-0 cursor-pointer items-center justify-center rounded-full bg-accent text-on-accent shadow-xs',
+              'transition-[background-color,opacity,transform] duration-150 ease-standard hover:bg-accent-hover active:scale-95',
+              'motion-reduce:transition-none motion-reduce:active:scale-100 disabled:cursor-not-allowed disabled:opacity-35 disabled:active:scale-100',
+            )}
+          >
             <SendIcon className="size-4" />
-          </Button>
+          </button>
         </div>
       </form>
     </section>

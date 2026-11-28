@@ -23,10 +23,10 @@ import { hasLiveSlaClock } from './lib/handling-timer';
 import { formatList, keys } from './lib/labels';
 
 /**
- * /audit — the night-blue departures board (WP-P4 / WP-P6 / contracts v2): dynamic agent roster
- * from AGENT_REGISTRY, six read-only stages moved by persisted events, interactive multi-agent
- * live cursors + focus rings (AC12), server-computed SLA clocks, review queue, activity log and
- * aria-live parity.
+ * /audit — Apple-grade Auditor Operations Workspace & Live Multi-Agent Pointer Board:
+ * compact unified toolbar, sleek horizontal agent presence pills, six read-only stages moved by
+ * persisted events, Figma/Apple-caliber animated collaborative cursors + focus rings (AC12),
+ * server-computed SLA clocks, grouped inset side rail, and aria-live parity.
  */
 export function AuditBoardScreen() {
   const { t, tDynamic, locale } = useI18n();
@@ -107,8 +107,7 @@ export function AuditBoardScreen() {
 
   return (
     <MotionConfig reducedMotion="user">
-      {/* Full-bleed inside the shell's centred main column (DESIGN.md › Auditor board: full width). */}
-      <div className="relative left-1/2 flex w-[max(100%,min(1840px,calc(100vw-48px)))] -translate-x-1/2 flex-col gap-4">
+      <div className="flex w-full min-w-0 flex-col gap-3.5">
         <div
           role="status"
           aria-live="polite"
@@ -119,16 +118,57 @@ export function AuditBoardScreen() {
           {announcement}
         </div>
 
-        <header className="flex flex-wrap items-end justify-between gap-3">
-          <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
-            <h1 className="font-board text-[24px] leading-none font-bold tracking-[0.06em] text-text uppercase md:text-[28px]">
+        {/* Compact unified Apple workspace toolbar */}
+        <header className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2.5">
+          <div className="flex min-w-0 flex-wrap items-baseline gap-x-3 gap-y-1">
+            <h1 className="text-[26px] leading-[1.15] font-semibold tracking-[-0.025em] text-text">
               {t('audit.board.title')}
             </h1>
-            <p className="text-sm font-medium text-text-muted">{t('audit.board.subtitle')}</p>
+            <p className="text-[13.5px] leading-snug text-text-muted">{t('audit.board.subtitle')}</p>
           </div>
-          <FeedStatusLine status={feed.status} onReconnect={feed.reconnect} />
+
+          <div className="flex flex-wrap items-center gap-2.5">
+            {status === 'ready' && board && (
+              <span className="audit-cap-trim inline-flex min-h-9 items-center rounded-full border border-border/75 bg-surface-raised px-3 font-code text-[12px] font-medium text-text-muted tabular-nums">
+                {t('audit.board.stage_count', { count: cases.length })}
+              </span>
+            )}
+
+            <FeedStatusLine status={feed.status} onReconnect={feed.reconnect} />
+
+            {status === 'ready' && board && (
+              <div
+                role="group"
+                aria-label={t('audit.board.view_label')}
+                className="inline-flex items-center rounded-full border border-border/75 bg-segmented-track p-0.5"
+              >
+                {(['stages', 'departures'] as const).map((option) => {
+                  const active = view === option;
+                  return (
+                    <button
+                      key={option}
+                      type="button"
+                      aria-pressed={active}
+                      onClick={() => setChosenView(option)}
+                      className={cn(
+                        'inline-flex min-h-11 cursor-pointer items-center justify-center rounded-full px-4 text-[13px] font-semibold tracking-[-0.01em] select-none',
+                        'transition-[background-color,color,box-shadow,transform] duration-150 ease-standard',
+                        'active:scale-[0.98] motion-reduce:transition-none motion-reduce:active:scale-100',
+                        active
+                          ? 'bg-segmented-active text-text shadow-xs ring-1 ring-border/70'
+                          : 'text-text-muted hover:text-text',
+                      )}
+                    >
+                      {t(option === 'stages' ? 'audit.board.view_stages' : 'audit.board.view_departures')}
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+          </div>
         </header>
 
+        {/* Sleek compact horizontal agent presence bar */}
         <AgentStrip
           agents={board?.agents ?? null}
           cases={cases}
@@ -146,59 +186,19 @@ export function AuditBoardScreen() {
         )}
 
         {status === 'ready' && board && (
-          <div className="grid grid-cols-1 items-start gap-4 min-[1100px]:grid-cols-[minmax(0,1fr)_clamp(304px,23vw,376px)]">
+          <div className="grid grid-cols-1 items-start gap-4 min-[1100px]:grid-cols-[minmax(0,1fr)_clamp(296px,22vw,360px)]">
             <section
               aria-labelledby="audit-board-panel"
-              className="min-w-0 overflow-hidden rounded-lg border border-board-border bg-board text-board-text shadow-raised"
+              className="min-w-0 overflow-hidden rounded-2xl border border-board-border bg-board text-board-text shadow-raised"
             >
-              <div className="flex flex-wrap items-center justify-between gap-3 border-b border-board-border bg-board-raised/45 px-4 py-3">
-                <div className="flex flex-wrap items-center gap-3">
-                  <span
-                    aria-hidden="true"
-                    className={cn(
-                      'size-2.5 shrink-0 rounded-full',
-                      feed.status === 'live' ? 'audit-live-dot bg-signal' : 'bg-board-text-muted',
-                    )}
-                  />
-                  <h2
-                    id="audit-board-panel"
-                    className="font-board text-[19px] font-bold tracking-[0.08em] text-board-text uppercase"
-                  >
-                    {t(view === 'stages' ? 'audit.board.view_stages' : 'audit.board.view_departures')}
-                  </h2>
-                  <span className="rounded-xs border border-board-border bg-board-high px-2 py-0.5 font-code text-[12px] font-semibold text-signal tabular-nums">
-                    {t('audit.board.stage_count', { count: cases.length })}
-                  </span>
-                </div>
-
-                <div
-                  role="group"
-                  aria-label={t('audit.board.view_label')}
-                  className="inline-flex rounded-md border border-board-border bg-board p-[3px]"
-                >
-                  {(['stages', 'departures'] as const).map((option) => (
-                    <button
-                      key={option}
-                      type="button"
-                      aria-pressed={view === option}
-                      onClick={() => setChosenView(option)}
-                      className={cn(
-                        'min-h-11 rounded-sm px-4 font-board text-[15px] font-bold tracking-[0.06em] uppercase transition-colors duration-[180ms] motion-reduce:transition-none',
-                        view === option
-                          ? 'bg-signal text-on-signal'
-                          : 'text-board-text-muted hover:bg-board-raised hover:text-board-text',
-                      )}
-                    >
-                      {t(option === 'stages' ? 'audit.board.view_stages' : 'audit.board.view_departures')}
-                    </button>
-                  ))}
-                </div>
-              </div>
+              <h2 id="audit-board-panel" className="sr-only">
+                {t(view === 'stages' ? 'audit.board.view_stages' : 'audit.board.view_departures')}
+              </h2>
 
               {(refreshing || refreshErrorKey) && (
                 <p
                   role="status"
-                  className="border-b border-board-border bg-board-raised/40 px-4 py-2 text-sm text-board-text-muted"
+                  className="border-b border-board-border bg-board-raised/70 px-4 py-2 text-[13px] text-board-text-muted"
                 >
                   {refreshErrorKey
                     ? t('audit.board.stale', { message: tDynamic(refreshErrorKey) })
@@ -207,7 +207,9 @@ export function AuditBoardScreen() {
               )}
 
               {cases.length === 0 ? (
-                <p className="px-4 py-10 text-board-text-muted">{t('audit.board.empty')}</p>
+                <p className="px-6 py-12 text-center text-[14px] text-board-text-muted">
+                  {t('audit.board.empty')}
+                </p>
               ) : view === 'stages' ? (
                 <StagesView {...viewProps} />
               ) : (

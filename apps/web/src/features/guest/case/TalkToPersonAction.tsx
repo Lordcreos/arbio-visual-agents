@@ -38,9 +38,9 @@ export function TalkToPersonAction({ api, publicCase, open, onOpenChange, onCase
 
   if (alreadyWithPerson(publicCase)) {
     return (
-      <div role="status" data-talk-to-person="done" className="rounded-md border border-border bg-surface-sunken px-4 py-3">
-        <p className="flex items-center gap-2 text-sm font-bold text-text">
-          <span aria-hidden="true" className="size-2.5 shrink-0 rounded-full bg-human" />
+      <div role="status" data-talk-to-person="done" className="rounded-xl border border-border/80 bg-surface-sunken/70 px-4 py-3">
+        <p className="flex items-center gap-2 text-sm font-semibold text-text">
+          <span aria-hidden="true" className="size-2 shrink-0 rounded-full bg-human" />
           <span>{t('guest.human.done')}</span>
         </p>
         <p className="mt-1 text-xs leading-relaxed text-text-muted sm:text-sm">{t('guest.human.done_body')}</p>
@@ -100,19 +100,19 @@ export function TalkToPersonAction({ api, publicCase, open, onOpenChange, onCase
       onSubmit={(event) => void submit(event)}
       data-talk-to-person="open"
       aria-labelledby={`${noteId}-title`}
-      className="rounded-md border border-border-strong bg-surface-sunken/50 p-4"
+      className="rounded-xl border border-border/85 bg-surface-sunken/60 p-4"
     >
       <h3
         id={`${noteId}-title`}
         ref={panelHeadingRef}
         tabIndex={-1}
-        className="font-board text-base font-bold tracking-[0.05em] text-text uppercase outline-none"
+        className="text-[15px] font-semibold tracking-[-0.015em] text-text outline-none"
       >
         {t('guest.human.title')}
       </h3>
       <p className="mt-1.5 text-sm leading-relaxed text-text">{t('guest.human.body')}</p>
       <p className="mt-1 text-xs text-text-muted sm:text-sm">{t('guest.human.expectation')}</p>
-      <label htmlFor={noteId} className="mt-3 block text-xs font-bold tracking-[0.06em] text-text-muted uppercase">
+      <label htmlFor={noteId} className="mt-3 block text-xs font-medium text-text-muted">
         {t('guest.human.note_label')}
       </label>
       <input
@@ -121,10 +121,10 @@ export function TalkToPersonAction({ api, publicCase, open, onOpenChange, onCase
         value={note}
         maxLength={MAX_NOTE}
         onChange={(event) => setNote(event.target.value)}
-        className="mt-1.5 min-h-12 w-full rounded-md border border-border-strong bg-surface-raised px-3.5 text-base text-text placeholder:text-text-subtle"
+        className="mt-1.5 min-h-12 w-full rounded-xl border border-border-strong/85 bg-surface-raised px-3.5 text-base text-text placeholder:text-text-subtle transition-[border-color,box-shadow] duration-150 ease-standard focus:border-focus"
       />
       {failed && (
-        <p role="alert" className="mt-3 rounded-sm bg-blocked px-3 py-2 text-sm text-on-blocked">
+        <p role="alert" className="mt-3 rounded-xl bg-blocked px-3.5 py-2.5 text-sm text-on-blocked">
           {t('guest.human.error')}
         </p>
       )}

@@ -19,7 +19,7 @@ const LOCALE_OPTION_KEYS: Readonly<Record<UiLocale, 'locales.en' | 'locales.es' 
   de: 'locales.de',
 };
 
-/** Display order matching Gate Board command bar (EN · DE · ES), backed by contract UI_LOCALES. */
+/** Display order (EN · DE · ES), backed by contract UI_LOCALES. */
 const PREFERRED_LOCALE_ORDER: readonly UiLocale[] = ['en', 'de', 'es'];
 const ORDERED_LOCALES: readonly UiLocale[] = [
   ...PREFERRED_LOCALE_ORDER.filter((code) => UI_LOCALES.includes(code)),
@@ -38,7 +38,7 @@ function ThemeIcon({ option }: { readonly option: ThemePreference }) {
       <svg aria-hidden="true" viewBox="0 0 16 16" fill="none" className="size-4">
         <circle cx="8" cy="8" r="3" stroke="currentColor" strokeWidth="1.5" />
         <path
-          d="M8 1.5v1.6M8 12.9v1.6M1.5 8h1.6M12.9 8h1.6M3.4 3.4l1.1 1.1M11.5 11.5l1.1 1.1M12.6 3.4l-1.1 1.1M4.5 11.5l-1.1 1.1"
+          d="M8 1.5v1.5M8 13v1.5M1.5 8H3M13 8h1.5M3.4 3.4l1.1 1.1M11.5 11.5l1.1 1.1M12.6 3.4l-1.1 1.1M4.5 11.5l-1.1 1.1"
           stroke="currentColor"
           strokeWidth="1.5"
           strokeLinecap="round"
@@ -60,7 +60,7 @@ function ThemeIcon({ option }: { readonly option: ThemePreference }) {
   }
   return (
     <svg aria-hidden="true" viewBox="0 0 16 16" fill="none" className="size-4">
-      <rect x="2" y="2.5" width="12" height="8.5" rx="1.5" stroke="currentColor" strokeWidth="1.5" />
+      <rect x="2" y="2.5" width="12" height="8.5" rx="1.75" stroke="currentColor" strokeWidth="1.5" />
       <path d="M5.5 13.5h5M8 11v2.5" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
     </svg>
   );
@@ -75,7 +75,7 @@ export function ShellPreferences() {
       <div
         role="group"
         aria-label={t('app.language_label')}
-        className="inline-flex items-center gap-0.5 rounded-md border border-border bg-surface-sunken p-[3px]"
+        className="inline-flex items-center rounded-full border border-border/75 bg-segmented-track p-0.5"
       >
         {ORDERED_LOCALES.map((code) => {
           const active = locale === code;
@@ -89,11 +89,11 @@ export function ShellPreferences() {
               title={fullLabel}
               onClick={() => setLocale(code)}
               className={cn(
-                'inline-flex min-h-11 min-w-11 cursor-pointer items-center justify-center rounded-sm px-2 font-board text-xs font-bold tracking-[0.09em] uppercase select-none',
-                'transition-[background-color,color,transform] duration-150 ease-standard',
+                'inline-flex min-h-11 min-w-11 cursor-pointer items-center justify-center rounded-full px-2.5 text-xs font-semibold tracking-[0.02em] select-none sm:min-h-9 sm:min-w-9',
+                'transition-[background-color,color,box-shadow,transform] duration-150 ease-standard',
                 'active:scale-[0.97] motion-reduce:transition-none motion-reduce:active:scale-100',
                 active
-                  ? 'bg-accent text-on-accent shadow-xs'
+                  ? 'bg-segmented-active text-text shadow-xs ring-1 ring-border/70'
                   : 'text-text-muted hover:text-text',
               )}
             >
@@ -106,7 +106,7 @@ export function ShellPreferences() {
       <div
         role="group"
         aria-label={t('app.theme_label')}
-        className="inline-flex items-center gap-0.5 rounded-md border border-border bg-surface-sunken p-[3px]"
+        className="inline-flex items-center rounded-full border border-border/75 bg-segmented-track p-0.5"
       >
         {ORDERED_THEMES.map((option) => {
           const active = theme === option;
@@ -120,11 +120,11 @@ export function ShellPreferences() {
               title={label}
               onClick={() => setTheme(option)}
               className={cn(
-                'inline-flex min-h-11 min-w-11 cursor-pointer items-center justify-center rounded-sm select-none',
-                'transition-[background-color,color,transform] duration-150 ease-standard',
+                'inline-flex min-h-11 min-w-11 cursor-pointer items-center justify-center rounded-full select-none sm:min-h-9 sm:min-w-9',
+                'transition-[background-color,color,box-shadow,transform] duration-150 ease-standard',
                 'active:scale-[0.97] motion-reduce:transition-none motion-reduce:active:scale-100',
                 active
-                  ? 'bg-accent text-on-accent shadow-xs'
+                  ? 'bg-segmented-active text-text shadow-xs ring-1 ring-border/70'
                   : 'text-text-muted hover:text-text',
               )}
             >

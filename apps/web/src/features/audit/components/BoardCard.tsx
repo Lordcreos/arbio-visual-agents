@@ -17,7 +17,7 @@ export function caseHref(card: Pick<CaseCard, 'case'>): string {
 }
 
 /**
- * Split-flap time cell (DESIGN.md › Motion: only for time/due cells, ≤300ms, 2 keyframes,
+ * Crisp rolling time cell for SLA due updates (≤300ms, 2 keyframes,
  * skipped on initial paint and instant under prefers-reduced-motion).
  */
 function FlapTime({ value }: { readonly value: string }) {
@@ -87,7 +87,7 @@ export function BoardCard({
   const isSpotlighted = spotlightAgentId !== null && present.includes(spotlightAgentId);
   const isDimmedBySpotlight = spotlightAgentId !== null && !isSpotlighted && !dots.includes(spotlightAgentId);
 
-  // The Lift Means Motion Rule (DESIGN.md): lift ONLY while a real event moves the card.
+  // Lift ONLY while a real persisted event moves the card between stages.
   useEffect(() => {
     if (!moved || reduceMotion) {
       setLifted(false);
@@ -100,7 +100,7 @@ export function BoardCard({
 
   const handleSeen = () => {
     onSeen(card);
-    // The Seen button unmounts; keep focus on the card itself (DESIGN.md › Board card).
+    // The Seen button unmounts; keep keyboard focus anchored on the card link.
     requestAnimationFrame(() => linkRef.current?.focus());
   };
 
@@ -109,7 +109,7 @@ export function BoardCard({
       layout={reduceMotion ? false : 'position'}
       layoutId={reduceMotion ? undefined : c.id}
       initial={reduceMotion || !entering ? false : { opacity: 0, y: 8 }}
-      animate={{ opacity: isDimmedBySpotlight ? 0.48 : 1, y: 0 }}
+      animate={{ opacity: isDimmedBySpotlight ? 0.44 : 1, y: 0 }}
       transition={{
         layout: reduceMotion ? INSTANT : SPRING_TRAVEL,
         opacity: reduceMotion ? INSTANT : SPRING_SETTLE,
@@ -131,9 +131,11 @@ export function BoardCard({
       <article
         aria-labelledby={titleId}
         className={cn(
-          'relative flex flex-col gap-1.5 overflow-hidden rounded-md border text-board-text',
-          'transition-colors duration-[180ms] motion-reduce:transition-none',
-          resolved ? 'bg-board-raised/70 px-2.5 py-2' : 'bg-board-raised px-2.5 pt-2.5 pb-2 hover:bg-board-high/60',
+          'relative flex flex-col gap-2 overflow-hidden rounded-xl border text-board-text',
+          'transition-[background-color,border-color,box-shadow] duration-150 ease-standard motion-reduce:transition-none',
+          resolved
+            ? 'bg-board-raised/70 px-3 py-2.5'
+            : 'audit-board-card bg-board-raised px-3 pt-3 pb-2.5 hover:border-border-strong',
           change.changed ? 'border-changed-on-board' : 'border-board-border',
           lifted && 'shadow-lift',
         )}
@@ -145,12 +147,12 @@ export function BoardCard({
           />
         )}
 
-        {/* Row 1: Mono ref + SLA due countdown pill (or verified icon in Resolved lane) */}
-        <div className="relative flex flex-wrap items-center justify-between gap-x-2 gap-y-0.5">
+        {/* Row 1: Mono ref + crisp SLA due pill (or verified icon in Resolved lane) */}
+        <div className="relative flex flex-wrap items-center justify-between gap-x-2 gap-y-1">
           <span
             className={cn(
-              'font-code text-[11px] font-semibold tracking-[0.02em] whitespace-nowrap',
-              change.changed ? 'text-changed-on-board' : resolved ? 'text-board-text-muted' : 'text-signal',
+              'font-code text-[11px] leading-none font-semibold tracking-[-0.01em] whitespace-nowrap',
+              change.changed ? 'text-changed-on-board' : 'text-board-text-muted',
             )}
           >
             {c.reference}
@@ -172,16 +174,16 @@ export function BoardCard({
             dueFormatted && (
               <span
                 className={cn(
-                  'inline-flex items-center gap-1 rounded-xs px-1.5 py-0.5 font-code text-[12px] leading-none font-semibold tabular-nums',
+                  'audit-cap-trim inline-flex items-center gap-1 rounded-full px-2 py-1 font-code text-[11px] leading-none font-semibold tabular-nums',
                   change.changed
                     ? 'bg-changed-tint-board text-changed-on-board'
-                    : 'bg-board-high/85 text-signal',
+                    : 'bg-board-high text-signal',
                 )}
               >
                 <span className="sr-only">{t('audit.board.due', { time: '' })}</span>
                 <FlapTime value={dueFormatted} />
                 {overdue && (
-                  <span className="text-[10px] tracking-[0.04em] whitespace-nowrap uppercase">
+                  <span className="text-[10px] font-semibold whitespace-nowrap">
                     {t('audit.board.overdue')}
                   </span>
                 )}
@@ -190,15 +192,15 @@ export function BoardCard({
           )}
         </div>
 
-        {/* Row 2: Card title (Saira Condensed sentence case per DESIGN.md) */}
-        <h3 id={titleId} className="relative font-board text-[17px] leading-[1.12] font-semibold">
+        {/* Row 2: Clean semibold sentence-case card title */}
+        <h3 id={titleId} className="relative text-[14.5px] leading-[1.28] font-semibold tracking-[-0.015em]">
           <Link
             ref={linkRef}
             to={caseHref(card)}
             className={cn(
               'block rounded-xs after:absolute after:inset-0 after:content-[""] focus-visible:outline-none',
-              'focus-visible:after:rounded-md focus-visible:after:outline-3 focus-visible:after:outline-offset-2 focus-visible:after:outline-focus',
-              resolved ? 'truncate text-[15px] text-board-text-muted' : 'text-board-text',
+              'focus-visible:after:rounded-xl focus-visible:after:outline-2 focus-visible:after:outline-offset-2 focus-visible:after:outline-focus',
+              resolved ? 'truncate text-[13.5px] font-medium text-board-text-muted' : 'text-board-text',
             )}
           >
             {title}
@@ -209,16 +211,16 @@ export function BoardCard({
 
         {!resolved && (
           <>
-            {/* Row 3: Unit · Guest cleanly truncated */}
+            {/* Row 3: Calm muted Unit · Guest subtitle */}
             <p
-              className="relative truncate text-[12.5px] text-board-text-muted"
+              className="relative -mt-1 truncate text-[12px] leading-[1.35] text-board-text-muted"
               title={`${card.unitName} · ${card.guestName}`}
             >
               {card.unitName} · {card.guestName}
             </p>
 
-            {/* Row 4: Separate Repair (R:) and Compensation (C:) track chips */}
-            <div className="relative flex flex-wrap gap-1 pt-0.5">
+            {/* Row 4: Two subtle pill badges for Repair & Compensation */}
+            <div className="relative flex flex-wrap gap-1">
               <TrackChip
                 label={t('audit.board.track_repair_short')}
                 value={t(keys.op(c.operationalStatus))}
@@ -238,13 +240,13 @@ export function BoardCard({
             </div>
 
             {c.waitingOn && (
-              <p className="relative text-[12px] text-board-text-muted">
+              <p className="relative text-[11.5px] leading-snug text-board-text-muted">
                 {t('audit.board.waiting_on', { who: c.waitingOn })}
               </p>
             )}
 
-            {/* Row 6: Footer with agent presence dots + awaiting/human/Seen state */}
-            <div className="relative z-[1] mt-1 flex min-h-7 items-center justify-between gap-2 border-t border-board-border/70 pt-1.5">
+            {/* Row 6: Understated footer with agent presence dots + awaiting/human/Seen pills */}
+            <div className="relative z-[1] mt-0.5 flex min-h-7 items-center justify-between gap-2 border-t border-board-border/65 pt-2">
               <span className="flex min-w-0 items-center gap-1.5" aria-hidden="true">
                 {activeAgents.length > 0 && (
                   <span className="flex shrink-0 items-center gap-1">
@@ -252,40 +254,40 @@ export function BoardCard({
                       <span
                         key={agentId}
                         style={agentFillStyle(agentId)}
-                        className="size-2.5 rounded-[2px]"
+                        className="size-2 rounded-full"
                       />
                     ))}
                   </span>
                 )}
                 {activeAgents.length > 0 && (
-                  <span className="truncate font-code text-[10px] font-medium tracking-[0.04em] text-board-text-muted">
-                    {activeAgents.map(code).join('+')}
+                  <span className="truncate font-code text-[10.5px] font-medium text-board-text-muted">
+                    {activeAgents.map(code).join(' · ')}
                   </span>
                 )}
               </span>
 
               <span className="flex flex-wrap items-center justify-end gap-1.5">
                 {c.controlMode === 'human' && (
-                  <span className="rounded-xs bg-board-high px-1.5 py-0.5 font-code text-[10px] font-semibold tracking-[0.04em] text-board-text uppercase">
+                  <span className="audit-cap-trim rounded-full bg-board-high px-2 py-1 text-[10.5px] leading-none font-semibold text-board-text">
                     {t('audit.board.human_control')}
                   </span>
                 )}
                 {awaiting && (
-                  <span className="rounded-xs border border-signal/40 bg-board-high px-1.5 py-0.5 font-code text-[10.5px] font-semibold tracking-[0.04em] text-signal uppercase">
+                  <span className="audit-cap-trim rounded-full border border-signal/30 bg-board-high px-2 py-1 text-[10.5px] leading-none font-semibold text-signal">
                     {t('audit.board.awaiting_you')}
                   </span>
                 )}
                 {change.changed && (
                   <motion.button
                     type="button"
-                    initial={reduceMotion ? false : { scale: 0.9, opacity: 0 }}
+                    initial={reduceMotion ? false : { scale: 0.92, opacity: 0 }}
                     animate={{ scale: 1, opacity: 1 }}
                     transition={reduceMotion ? INSTANT : SPRING_SETTLE}
                     onClick={handleSeen}
                     aria-label={t('audit.board.seen_label', { ref: c.reference })}
                     className={cn(
-                      'relative h-7 rounded-sm bg-changed-on-board px-2.5 font-board text-[13px] font-bold tracking-[0.06em] text-on-signal uppercase',
-                      'transition-opacity duration-[180ms] hover:opacity-90 motion-reduce:transition-none',
+                      'audit-cap-trim relative inline-flex h-7 cursor-pointer items-center justify-center rounded-full bg-changed-on-board px-3 text-[11.5px] leading-none font-semibold text-on-signal',
+                      'transition-[opacity,transform] duration-150 ease-standard hover:opacity-90 active:scale-[0.97] motion-reduce:transition-none motion-reduce:active:scale-100',
                       'before:absolute before:-inset-2 before:content-[""]',
                     )}
                   >
@@ -313,14 +315,16 @@ function TrackChip({
   return (
     <span
       className={cn(
-        'inline-flex max-w-full items-center gap-1 truncate rounded-xs border px-1.5 py-0.5 text-[11.5px] leading-tight',
-        'transition-colors duration-[180ms] motion-reduce:transition-none',
+        'inline-flex max-w-full items-center gap-1 truncate rounded-md border px-2 py-0.5 text-[11px] leading-[1.35]',
+        'transition-colors duration-150 ease-standard motion-reduce:transition-none',
         changed
-          ? 'border-changed-on-board bg-changed-on-board font-bold text-on-signal'
-          : 'border-board-border/70 bg-board-high text-board-text',
+          ? 'border-changed-on-board bg-changed-on-board font-semibold text-on-signal'
+          : 'border-board-border/75 bg-board-high/80 text-board-text-muted',
       )}
     >
-      <span className="font-code text-[11px] font-semibold">{label}:</span>
+      <span className={cn('font-code text-[10.5px] font-semibold', !changed && 'text-board-text')}>
+        {label}:
+      </span>
       <span className="truncate">{value}</span>
     </span>
   );
