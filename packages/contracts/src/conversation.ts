@@ -44,6 +44,13 @@ export const Message = z
     /** Monotonic per conversation; clients resume from the last seen seq (AC13). */
     seq: z.number().int().nonnegative(),
     createdAt: IsoDateTime,
+    /**
+     * v2: how the text was produced. A deterministic template reply (45 s first reply, 60 s failsafe)
+     * is authored as agent `concierge` with origin `template` — the Concierge stays the only voice.
+     */
+    origin: z.enum(['model', 'template', 'human']).optional(),
+    /** v2: signal this message came from / answers (external channel messages, follow-ups). */
+    signalId: Uuid.nullable().optional(),
   })
   .refine((m) => !(m.authorType === 'agent' && m.visibility === 'public' && m.agentId !== 'concierge'), {
     message: 'only the Concierge speaks to the guest',

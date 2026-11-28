@@ -3,7 +3,17 @@ import { AgentId } from './agents.js';
 import { IdempotencyKey, IsoDateTime, Uuid } from './common.js';
 
 /** Protected actions that may require an auditor decision (PRD §24). */
-export const REVIEWABLE_ACTIONS = ['issue_coupon', 'request_refund', 'resolve_case', 'request_service', 'other'] as const;
+export const REVIEWABLE_ACTIONS = [
+  'issue_coupon',
+  'request_refund',
+  'resolve_case',
+  'request_service',
+  'other',
+  // --- v2 (recommended variant: stay changes need hold + approval + the guest's yes) ---
+  'apply_stay_change',
+  'hold_unit',
+  'set_access_window',
+] as const;
 export const ReviewableAction = z.enum(REVIEWABLE_ACTIONS);
 export type ReviewableAction = z.infer<typeof ReviewableAction>;
 
