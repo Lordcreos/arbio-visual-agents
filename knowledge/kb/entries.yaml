@@ -1,0 +1,246 @@
+# Curated knowledge base for the agents. Each entry = one checkable fact with status and source links.
+meta:
+  schema: kb_entries
+  version: 1.0.0
+  updated: 2026-11-28
+  dataset: {repo: Namainchick/arbio-bbh-2026, commit: a7b2133}
+  assumptions:
+    - packages/contracts/ not published. Query keys - scope (city/property/building/unit id), tags, status.
+    - "status: current = cross-checked with >= 2 sources or a newer authoritative record; outdated = superseded by a newer record (agents must not use it); conflict = sources disagree and nobody confirmed (agents say it is being checked and route to a human); unverified = single source, usable with care."
+    - Secrets (access codes, key box codes, Wi-Fi passwords) are NOT copied here. Entries point to the source field; the backend resolves them only for a verified guest of that reservation.
+  status_counts: {current: 21, outdated: 2, conflict: 5, unverified: 2}   # entries; plus 8 items in `conflicts`
+
+entries:
+  # ---------- Lindenhof (Berlin) ----------
+  - id: LIN-HEAT-FRONT
+    scope: bld-c4dd6b9eba2c
+    tags: [heating, hot_water, building]
+    fact: Front building (flats 11, 21) has central gas heating and central hot water run by HV Brandl. Arbio has no key to the boiler room.
+    status: current
+    sources: ["knowledge.json:kne-354d3eb61abf", "properties.json:bld-c4dd6b9eba2c.operationalInfo", "units.json:unt-6afae923ccc8.profile.technical"]
+  - id: LIN-PLANNED-WORKS-20261128
+    scope: bld-c4dd6b9eba2c
+    tags: [heating, hot_water, planned_works]
+    fact: "HV Brandl replaces the central heating circulation pump Sat 28.11.2026 08:00 to about 16:00; no hot water and no heating in the front building. Notice in the staircase."
+    status: current
+    valid_until: "2026-11-28T16:00:00+01:00 (announced; 16:10 event may extend to Monday - unconfirmed)"
+    sources: ["emails.json:9acba215-6b9d-4140-afae-b387688639c7 (unread at snapshot, forwarded by owner)"]
+    note: Only reachable by email - not in kb or unit notes. This is the key fact for S04.
+  - id: LIN-HOTWATER-1MIN
+    scope: bld-c4dd6b9eba2c
+    tags: [hot_water, guest_faq]
+    fact: Hot water takes about 1 minute in the front building (long pipes).
+    status: current
+    caveat: Not applicable during an outage; the auto-reply used it wrongly on 28.11 08:16.
+    sources: ["knowledge.json:kne-354d3eb61abf", "units.json:unt-04d1cfc2733a.operationalInfo.faqs"]
+  - id: LIN-HEAT-BACK
+    scope: bld-650cdd7b0c00
+    tags: [heating, boiler]
+    fact: Back building flats 02 and 31 each have their own Vaillant gas boiler. Technician Haustechnik Kowalczyk. Guest may reset once; F.22/F.75 pressure -> no refill by guest.
+    status: current
+    sources: ["knowledge.json:kne-0c2424dac83b", "knowledge.json:kne-354d3eb61abf", "units.json:unt-a80ad179fd0b.operationalInfo"]
+  - id: LIN-31-BOILER-HISTORY
+    scope: unt-a80ad179fd0b
+    tags: [heating, history]
+    fact: Boiler from 2009; F.28 on 11.11 (electrode cleaned 12.11); technician recommends replacement; offer 4,380 EUR received 26.11; owner asked for the offer, decision open.
+    status: current
+    sources: ["cleaning_and_repairs.json:31360996", "emails.json:521d6787-9c6b-4b4b-a3f9-3f61714bd89f", "units.json:unt-a80ad179fd0b.operationalInfo.notes"]
+  - id: LIN-31-HEATER
+    scope: unt-a80ad179fd0b
+    tags: [heating, equipment]
+    fact: One electric heater in the hallway cupboard (left after 11.11).
+    status: current
+    sources: ["units.json:unt-a80ad179fd0b.equipmentAndAmenities[ame-e332928d871e]", "cleaning_and_repairs.json:31370298"]
+  - id: LIN-OWNER-300
+    scope: prp-0efd576848a5
+    tags: [owner, budget]
+    fact: Owner (Lindenhof Grundbesitz, Frau Weiß) wants a call before any repair over 300 EUR; smaller repairs - do and invoice. Owner only via Property Management.
+    status: unverified
+    sources: ["properties.json:prp-0efd576848a5.operationalInfo.notes"]
+  - id: LIN-NO-PETS
+    scope: prp-0efd576848a5
+    tags: [pets, house_rules]
+    fact: No pets in the whole Lindenhof (owner lease).
+    status: current
+    sources: ["knowledge.json:kne-c8bca49063ac", "units.json:unt-6afae923ccc8.maxPetsAllowed=0", "units.json:unt-6afae923ccc8.operationalInfo"]
+  - id: LIN-11-LOCK
+    scope: unt-04d1cfc2733a
+    tags: [access, lock]
+    fact: Keypad blinking red 3x = lock not reached, very often the lock battery (4x AA inside the lock). Last battery change 29.07.2026.
+    status: current
+    sources: ["knowledge.json:kne-c0ef2ad3446e", "cleaning_and_repairs.json:31917320", "units.json:unt-04d1cfc2733a.operationalInfo"]
+  - id: LIN-11-BACKUP-KEYBOX
+    scope: unt-04d1cfc2733a
+    tags: [access, backup_key]
+    fact: Backup key in a key box in the bike room (courtyard, left).
+    status: conflict
+    conflict_ref: C-01
+    sources: ["knowledge.json:kne-c0ef2ad3446e", "units.json:unt-04d1cfc2733a.operationalInfo.notes", "knowledge.json:kne-c8bca49063ac"]
+  - id: LIN-02-MOULD
+    scope: unt-f781c5368a2e
+    tags: [mould, history, health]
+    fact: Recurring mould (03/2025, 01/2026, 10/2026); anti-mould paint 16.10, dehumidifier 21.10; previous guest got 15% refund. Owner blames ventilation, plans walls spring 2027.
+    status: current
+    sources: ["knowledge.json:kne-49ac76f409fb", "cleaning_and_repairs.json:31918727", "cleaning_and_repairs.json:31267109", "conversations.json:eb53c29a"]
+  - id: LIN-HV-BRANDL-CONTACT
+    scope: prp-0efd576848a5
+    tags: [building_management, contact]
+    fact: HV Brandl handles common areas; slow on weekends.
+    status: conflict
+    conflict_ref: C-02
+    sources: ["properties.json:prp-0efd576848a5.pointOfContacts", "knowledge.json:kne-354d3eb61abf"]
+  - id: LIN-NO-LUGGAGE
+    scope: prp-0efd576848a5
+    tags: [guest_faq, luggage]
+    fact: No luggage storage in the building; nearest Bags & More, Kastanienallee.
+    status: unverified
+    sources: ["knowledge.json:kne-c8bca49063ac"]
+
+  # ---------- Kanalblick (Berlin) ----------
+  - id: KAN-12-WIFI-CURRENT
+    scope: unt-467bd4d4d64f
+    tags: [wifi]
+    fact: Router is a FRITZ!Box 5590 Fiber since 15.11.2026, SSID KB12-5G (password in unit wifiDetails). Fiber 500 Mbit.
+    status: current
+    sources: ["units.json:unt-467bd4d4d64f.profile.wifiDetails", "units.json:...equipmentAndAmenities[ame-5bdcdd085228]", "cleaning_and_repairs.json:31906841", "conversations.json:b7edc63a (check-in msg 19.11)"]
+  - id: KAN-12-WIFI-OLD
+    scope: unt-467bd4d4d64f
+    tags: [wifi]
+    fact: Vodafone Station, SSID Kanalblick-12, restart instructions.
+    status: outdated
+    superseded_by: KAN-12-WIFI-CURRENT
+    sources: ["knowledge.json:kne-4ce8284acf81 (2025-06-12, aiEligible true - still used by auto-reply on 28.11)"]
+    action: Disable aiEligible / update entry (PM Berlin, weekday).
+  - id: KAN-DOOR-CODE
+    scope: bld-51c890fc63a9
+    tags: [access, building_door]
+    fact: Building door code changes on the 1st of every month; HV Sommer emails it a few days before; someone must update the check-in guide.
+    status: conflict
+    conflict_ref: C-03
+    sources: ["knowledge.json:kne-703be3faee5d", "properties.json:bld-51c890fc63a9.accessInfo", "emails.json:809c7b4d-424e-4c9c-a73a-828c40769c48"]
+  - id: KAN-41-WASHER
+    scope: unt-01c572fed84c
+    tags: [equipment, laundry]
+    fact: Washing machine out of order since 20.11 (carbon brushes), part ordered, no date. Laundromat Waschsalon Kanal ~300 m (open until 22:00 per colleague message).
+    status: current
+    sources: ["units.json:unt-01c572fed84c.equipmentAndAmenities[ame-a1e9890dae9b]", "cleaning_and_repairs.json:31730940", "cleaning_and_repairs.json:31143390", "conversations.json:d26e9ade"]
+  - id: KAN-41-WASHER-FACILITIES
+    scope: unt-01c572fed84c
+    tags: [equipment, laundry]
+    fact: '"Washing machine and dryer in the bathroom" (facilities text) - used by auto-reply.'
+    status: outdated
+    superseded_by: KAN-41-WASHER
+    sources: ["units.json:unt-01c572fed84c.profile.facilities.laundry"]
+  - id: KAN-41-CLEANING-RULE
+    scope: unt-01c572fed84c
+    tags: [cleaning]
+    fact: 5 guests = 5 towel sets; sofa bed made only if more than 4 guests.
+    status: current
+    sources: ["units.json:unt-01c572fed84c.operationalInfo.notes"]
+  - id: KAN-GARAGE
+    scope: prp-2907a8a99479
+    tags: [parking]
+    fact: Garage entry from Kanalgasse; space 17 for loft 4.1; one remote in the kitchen drawer (inside the flat); spare remote with HV Sommer weekdays only; 15 EUR/night, only for guests who booked it; height 2.00 m.
+    status: current
+    sources: ["knowledge.json:kne-68cf4ec7d881", "units.json:unt-01c572fed84c.accessInfo.parking", "bld-51c890fc63a9.operationalInfo"]
+
+  # ---------- Hofgarten (Vienna) ----------
+  - id: HOF-SMOKE-DETECTORS
+    scope: prp-2a58d584daf5
+    tags: [safety]
+    fact: Ei Electronics detectors, 10-year non-replaceable battery, installed 2016. Short beep every 40 s = end of life -> replace whole detector. Guests may twist it off the mount to stop the beep; it must go back (law). 2 spares with Katharina at the Vienna office.
+    status: current
+    sources: ["knowledge.json:kne-43feb2ed2cf0", "units.json:unt-7c8c5824772c.equipmentAndAmenities", "units.json:unt-a3bd2dc97b50.equipmentAndAmenities"]
+  - id: HOF-7-PETS-COT
+    scope: unt-7c8c5824772c
+    tags: [pets, family]
+    fact: One dog allowed, pet fee 40 EUR by payment link before arrival; baby cot in storage room, set up only if in booking notes.
+    status: current
+    sources: ["knowledge.json:kne-9a1115fd02be", "units.json:unt-7c8c5824772c.maxPetsAllowed=1", "reservations.json:rsv-a461f8854adb.pricing.extras"]
+  - id: HOF-7-CLEANING
+    scope: unt-7c8c5824772c
+    tags: [cleaning]
+    fact: Cleaning takes about 3 h.
+    status: conflict
+    conflict_ref: C-04
+    sources: ["units.json:unt-7c8c5824772c.operationalInfo.notes", "cleaning_and_repairs.json:31961140"]
+  - id: HOF-HOUSE-RULES
+    scope: prp-2a58d584daf5
+    tags: [house_rules, noise]
+    fact: Quiet 22:00-06:00 and Sundays; complaints go via HV Pichler to the owner; after the third complaint in a year a formal warning (Abmahnung) is possible.
+    status: conflict
+    conflict_ref: C-05
+    sources: ["knowledge.json:kne-bd0f087c097f", "properties.json:prp-2a58d584daf5.operationalInfo"]
+  - id: HOF-12-RULES
+    scope: unt-f7264edf7620
+    tags: [house_rules]
+    fact: Max 4 guests; owner wants no visitors after 22:00; terrace closed Nov-Mar but the door is not locked; 2 Bluetooth speakers still in the flat.
+    status: current
+    sources: ["knowledge.json:kne-8ec212f630fe", "units.json:unt-f7264edf7620.maxOccupancy", "units.json:unt-f7264edf7620.operationalInfo"]
+  - id: HOF-3-LONGSTAY
+    scope: unt-a3bd2dc97b50
+    tags: [extension]
+    fact: Business travellers often extend; stays over 30 nights need a contract addendum (ask Katharina).
+    status: current
+    sources: ["units.json:unt-a3bd2dc97b50.operationalInfo.notes"]
+  - id: HOF-NO-PARKING
+    scope: prp-2a58d584daf5
+    tags: [parking]
+    fact: No parking information exists for Hofgarten (accessInfo.parking null). Do not invent a parking place.
+    status: current
+    sources: ["properties.json:prp-2a58d584daf5.accessInfo.parking=null"]
+
+  # ---------- Stadtbahn (Vienna) ----------
+  - id: STB-OWNER-RULES
+    scope: prp-6ba760f356ae
+    tags: [owner, pests]
+    fact: Owner Herr Lechner lives in Top 9; must be called before any technician or company enters; chooses pest control himself (bad experience 2023); mattress and linen are his.
+    status: current
+    sources: ["knowledge.json:kne-5a470477d5d1", "properties.json:prp-6ba760f356ae.operationalInfo", "units.json:unt-cab3955b7c25.operationalInfo"]
+  - id: STB-KEYS-SUNDAY
+    scope: prp-6ba760f356ae
+    tags: [access]
+    fact: Keys in KeyPoint locker inside the Trafik, Mon-Sat 6-19, Sunday closed. Sunday arrivals - owner or Stefan hands over (Stefan not reachable on weekends -> owner).
+    status: current
+    sources: ["knowledge.json:kne-95725f03ae54", "properties.json:bld-2f30329d5c94.accessInfo", "people.json:01f71cca89fc6c9d72a79c46"]
+  - id: STB-PEST-LEADTIME
+    scope: cty-5ae143367104
+    tags: [pests, provider]
+    fact: Schädlingsfrei Wien - first visit in 2-3 working days, bed bugs need two visits 14 days apart.
+    status: current
+    sources: ["people.json:b3fe432284c07932b6246f6e", "SITUATIONS.md S11 event Mon 09:30"]
+
+conflicts:
+  - id: C-01
+    topic: Studio 11 backup key box code
+    values: ["knowledge.json:kne-c0ef2ad3446e says one 4-digit code", "units.json:unt-04d1cfc2733a.operationalInfo.notes gives a different code with '(changed 10/2026?)'"]
+    newer_source: unit note mentions 10/2026 change; kb entry created 02.10.2026 - neither confirmed
+    agent_rule: Never send either code. Ask PM on call to check the box physically (S02 step s2).
+  - id: C-02
+    topic: HV Brandl phone
+    values: ["properties.json pointOfContacts - office number (…061)", "knowledge.json:kne-354d3eb61abf - weekend emergency line (…299)"]
+    agent_rule: Use the kb emergency line on weekends/nights, office number on weekdays; record which one answered.
+  - id: C-03
+    topic: Kanalblick building door code December
+    values: ["kne-703be3faee5d (rev 11) and bld-51c890fc63a9 defaultCode = November code", "emails.json:809c7b4d (unread) = new code from 01.12 00:00", "all check-in messages hardcode the November code"]
+    agent_rule: From 01.12 00:00 only the email code is valid; guests staying across midnight (S05 Carlos) and arrivals from 01.12 (S08) need the new code by hand; task to update kb + guide.
+  - id: C-04
+    topic: Top 7 cleaning timing
+    values: ["unit note - Mirela usually starts 11:00, 3 h", "job 31961140 - Dario 11:00", "partner update 10:20 - Dario only from 12:00"]
+    agent_rule: Latest partner update wins -> ready not before ~15:00.
+  - id: C-05
+    topic: Hofgarten complaint threshold
+    values: ["kne-bd0f087c097f - formal warning possible after the third complaint", "properties.json operationalInfo - 'two complaints and the owner gets a letter'"]
+    agent_rule: Either way the threshold is reached (third complaint 2026); route to PM Vienna.
+  - id: C-06
+    topic: Early check-in free or paid
+    values: ["HOW_WE_WORK §2 - our pages disagree"]
+    agent_rule: Do not charge or promise free; if a fee is asked -> auditor.
+  - id: C-07
+    topic: Who assigns a repair job to a technician
+    values: ["HOW_WE_WORK §7 - pages disagree"]
+    agent_rule: Operations creates the request; PM on call accepts/assigns.
+  - id: C-08
+    topic: Booking.com listing "pets on request" vs Lindenhof no pets
+    values: ["guest quote (S13)", "LIN-NO-PETS"]
+    agent_rule: The building rule wins; Central Ops task to fix the listing; cancellation exception -> auditor.

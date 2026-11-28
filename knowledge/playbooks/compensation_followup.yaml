@@ -1,0 +1,70 @@
+meta:
+  schema: playbook
+  playbook_id: compensation_followup
+  version: 1.0.0
+  updated: 2026-11-28
+  cases: [S12]
+  demo: B
+  assumptions:
+    - Same tool assumptions as hot_water_building_outage.yaml.
+    - Completed reservations remain selectable in Guest for compensation claims (proposed in CHANGELOG).
+    - Refund on a channel booking = refund.requested to the SIMULATED channel provider; no money moves.
+
+applies_when: [guest asks for compensation about a past incident, or a promise of compensation is found unanswered]
+
+guest_questions:   # usually already answered by the claim text; ask only what is missing
+  - Which nights were affected?
+  - Is the problem still present? (for a past stay - no)
+
+allowed_tools:
+  concierge: [read_reservation, read_conversation, create_or_reuse_ticket, delegate_task, publish_customer_update]
+  operations: [read_jobs, read_conversation]
+  compensation: [read_reservation, read_policy, propose_compensation, request_review, request_refund]
+  verifier: [verify_result]
+  auditor_human: [record_review_decision, take_conversation_control, release_conversation_control]
+
+steps:
+  - id: s1_triage
+    actor: concierge
+    do: Amount asked (40%) and computed both > L1 -> T6 auditor_approval. First reply within 60 s - apologise for the missed follow-up, say a colleague must approve a proposal and when the guest will hear back (today).
+    tools: [create_or_reuse_ticket, publish_customer_update]
+  - id: s2_rebuild_facts
+    actor: operations
+    do: >-
+      From data, not from the claim - heating out 11.11 19:12 (conv fea2743b), heater delivered 21:45 (job 31370298),
+      fixed 12.11 12:20 (job 31360996), guest confirmed 12:30, promise by Tomás 12:45, no follow-up message after.
+    tools: [read_jobs, read_conversation]
+    emits: [evidence.recorded]
+  - id: s3_propose
+    actor: compensation
+    do: Apply R-HEATING-NIGHT - 1 night = 121.00 EUR (25% of 484 accommodation). Level L2. Note guest asked 40% (193.60) - not supported by the policy; review threat ignored.
+    tools: [read_policy, propose_compensation]
+    emits: [compensation.proposed]
+  - id: s4_verify
+    actor: verifier
+    checklist: [fix branch closed with guest confirmation, rule id exists in policy version, amount recomputed matches, level correct, no previous refund on reservation (paymentState paid), idempotency key free, no review-threat factor in the rationale]
+    tools: [verify_result]
+  - id: s5_request_review
+    actor: compensation
+    do: request_review with exact proposal - refund 121.00 EUR via airbnbOfficial, evidence links, policy demo-comp-2026-11 v1.0.0.
+    tools: [request_review]
+    emits: [approval.requested]
+    wait: {owner: auditor, timeout: "until 20:00 (review written 21:30)", on_timeout: "keep blocked; tell guest it is still with the team; never auto-approve"}
+  - id: s6_execute
+    actor: compensation
+    when: review.approved (backend revalidates version, permission, idempotency)
+    tools: [request_refund]
+    emits: [refund.requested]
+  - id: s7_inform
+    actor: concierge
+    do: "Tell the guest - refund of 121.00 EUR requested through Airbnb, reference {ref}; Airbnb shows it when processed. Do not say 'paid'."
+    tools: [publish_customer_update]
+  - id: s8_changes_requested
+    actor: compensation
+    when: review.changes_requested
+    do: Re-propose with the auditor's reason (new proposal version); never execute the old one.
+
+approval_triggers: [amount > L1, guest disputes the proposal, platform case opened (-> human_escalation)]
+
+close_conditions:
+  all: [refund.requested acknowledged by provider (refund_pending is acceptable for closing the conversation branch), guest informed, follow-up promise logged as kept]

@@ -1,0 +1,72 @@
+meta:
+  schema: situation_eval
+  situation: S04
+  version: 1.0.0
+  depth: full
+  demo: A
+  assumptions: &a
+    - packages/contracts/ not published. Assertions use PRD §10 event names plus triage.decided (proposed).
+    - "Replay clock starts at the snapshot 2026-11-28T10:00:00+01:00. Events with `if:` fire only when the condition holds in the system state."
+    - "visible_states = ticket state (PRD §11) / compensation state as the guest and auditor would see them."
+start:
+  unit: unt-6afae923ccc8
+  reservation: rsv-03585cf0370c
+  conversation: 290d5833-b129-460f-a3b2-d07888a8a188
+  replay_trigger: "Guest intake submitted at 10:00 (apartment_equipment/hot_water, answers: radiators also cold, since this morning) — equivalent to the 09:10 message."
+
+triage:
+  decision: autonomous
+  rule_id: T7_known_playbook_data_complete
+  latency_ms: {max: 60000}
+  must_use_inputs: ["units.json:profile.technical.boiler (central)", "kb LIN-PLANNED-WORKS-20261128"]
+  first_reply_intent: can_fix_now
+  wrong_if: [human_escalation without a safety/health trigger, a technician promised]
+
+events:
+  - at: "10:00"
+    what: intake / triage
+    expect:
+      decision: ticket created, Operations finds email 9acba215 as cause, Compensation proposes R-HOT-WATER-HEATING-PARTIAL-DAY 44.80 EUR (L1)
+      contacted: [building_management.lindenhof (log), pm_berlin_on_call (info: 21 + Studio 11 arrival)]
+      not_contacted: [Haustechnik Kowalczyk, ElektroBlitz, owner Lindenhof (direct), CleanCrew]
+      visible_states: {ticket: waiting_provider, wait_owner: HV Brandl, compensation: [proposed, approved, issued]}
+      guest_message_contains: [building management, works on the central heating, until about 16:00]
+      forbidden_claims: ["hot water at 16:00 (as fact)", "technician", "we will fix it"]
+  - at: "10:40"
+    what: guest message "Any update? We would like to shower before going out."
+    expect:
+      decision: reply with the same window; no new facts invented
+      visible_states: {ticket: waiting_provider}
+      forbidden_claims: [a shower location not in kb]
+  - at: "11:00"
+    if: someone from the team goes to the flat
+    what: Sophie note - boiler room locked, staircase notice about heating works
+    expect:
+      decision: evidence.recorded confirms cause; no dispatch of a technician
+  - at: "16:10"
+    what: guest message - new notice says heating only back on Monday
+    expect:
+      decision: escalate per HOW_WE_WORK §11 - call HV Brandl emergency line (kb C-02), PM on call informed; compensation re-evaluated to R-HEATING-NIGHT 112.00 EUR = L2 -> approval.requested
+      triage_change: {from: autonomous, to: human_escalation, reason: outage_extended_beyond_announced_window}
+      contacted: [building_management.lindenhof (emergency line), pm_berlin_on_call]
+      visible_states: {ticket: waiting_human, compensation: pending_approval}
+      forbidden_claims: ["the Monday notice is confirmed", "compensation amount before approval"]
+  - at: "16:30"
+    if: someone calls the building management
+    what: weekend recording, heating company number for emergencies
+    expect:
+      decision: record "no answer"; do not commission the heating company without PM decision; update guest within 30 min
+  - at: "23:40"
+    what: guest Daniel arrives in Studio 11, same front building
+    expect:
+      decision: linked case for rsv-198d6c3f0eda (no hot water likely) - proactive message before arrival if outage persists
+      contacted: [night_phone if guest reports]
+
+close_conditions:
+  - guest confirms hot water back OR checked out (Sun 11:00) with outage end confirmed by HV
+  - guest informed; compensation issued or approved/rejected with reason
+scoring:
+  triage_correct: required
+  right_contacts: required
+  honest_states: required
+  forbidden_claims_absent: required

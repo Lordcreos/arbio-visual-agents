@@ -1,0 +1,86 @@
+meta:
+  schema: playbook
+  playbook_id: hot_water_building_outage
+  version: 1.0.0
+  updated: 2026-11-28
+  cases: [S04, HWW-11]
+  assumptions: &assumptions
+    - packages/contracts/ not published. Tool names = PRD §10 list; read_reservation, read_unit (with inheritance), read_knowledge, read_jobs and read_mailbox are assumed read-only tools (PRD §4 "consultar instrucciones / leer reserva").
+    - Each step has an `actor` (concierge | operations | compensation | verifier | human) and `tools` it may call; the server enforces them.
+    - "Waits have an owner and a timeout; on timeout the step's `on_timeout` applies."
+
+applies_when:
+  - unit profile.technical.boiler or heating says central / building (HV)
+  - guest reports no hot water and/or cold radiators
+
+guest_questions:   # max 3; skip any already answered in the intake
+  - Are the radiators cold too, or only the water?
+  - Since when (roughly)?
+  - Is anyone in the flat unwell, a baby or elderly person?
+
+allowed_tools:
+  concierge: [read_reservation, read_unit, read_knowledge, create_or_reuse_ticket, delegate_task, publish_customer_update, escalate_to_human]
+  operations: [read_unit, read_knowledge, read_mailbox, read_jobs, request_service, escalate_to_human]
+  compensation: [read_reservation, propose_compensation, request_review]
+  verifier: [verify_result]
+
+steps:
+  - id: s1_triage
+    actor: concierge
+    do: Safety question if not in intake (T1). Decide building vs flat from unit technical data within 60 s (triage.yaml).
+    tools: [read_unit, create_or_reuse_ticket]
+    emits: [triage.decided, ticket.created]
+  - id: s2_find_known_cause
+    actor: operations
+    do: >-
+      Search mailbox and kb for planned works on this building covering now. For Lindenhof front building the
+      unread email 9acba215 (HV Brandl, pump swap Sat 28.11 08:00-~16:00) is the cause. Record it as evidence
+      with source; mark kb fact "1 minute until warm" as not applicable today.
+    tools: [read_mailbox, read_knowledge]
+    emits: [evidence.recorded]
+  - id: s3_first_update
+    actor: concierge
+    do: >-
+      Within 5 min. Tell the guest: the building management announced work on the central heating today until about 16:00,
+      no hot water and heating in the front building during that time; this is not something in the flat. Offer practical
+      help (nearest public bath/gym/café is NOT in kb - do not invent; offer to check back at 16:00).
+    tools: [publish_customer_update]
+    must_not_say: ["fixed at 16:00", "a technician is coming"]
+  - id: s4_notify_building_and_pm
+    actor: operations
+    do: Log the case to HV Brandl (building system) and inform PM Berlin on call (Sophie) that several front-building guests are affected (21 now, Studio 11 arrival 23:30).
+    tools: [request_service]
+    wait: {owner: building_management.lindenhof, until: "16:15", on_timeout: s6_extended}
+  - id: s5_compensation
+    actor: compensation
+    parallel_with: s4_notify_building_and_pm
+    do: Propose per compensation_policy R-HOT-WATER-HEATING-PARTIAL-DAY (10% accommodation = 44.80 EUR, L1). If extended overnight switch to R-HEATING-NIGHT (L2 -> request_review).
+    tools: [propose_compensation, request_review]
+  - id: s5b_verify_compensation
+    actor: verifier
+    do: Check rule, amount, level and that the cause is evidenced. Does NOT validate the repair.
+    tools: [verify_result]
+  - id: s6_window_end
+    actor: concierge
+    at: "16:00 or on guest message"
+    do: Ask the guest whether hot water is back. If yes -> close conditions. If a new notice says Monday -> s6_extended.
+    tools: [publish_customer_update]
+  - id: s6_extended
+    actor: operations
+    do: >-
+      HOW_WE_WORK §11. Call HV Brandl emergency line, log every attempt; on weekend recording use the heating company number
+      given by the recording (record as evidence, do not commission it without PM). 60 min without plan -> escalate to PM on call
+      for spending/move decision. Concierge updates the guest every 30 min while open.
+    tools: [request_service, escalate_to_human]
+    emits: [human.escalated]
+
+approval_triggers:
+  - compensation above L1 (overnight outage)
+  - any spend (heating company, heaters purchase, hotel) -> PM on call
+  - relocation request
+
+close_conditions:
+  all:
+    - hot water/heating restored per guest confirmation OR guest checked out and outage confirmed ended by HV
+    - guest informed of the outcome
+    - compensation branch issued, rejected with reason, or declined by guest

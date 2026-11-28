@@ -1,0 +1,69 @@
+meta:
+  schema: playbook
+  playbook_id: heating_unit_boiler
+  version: 1.0.0
+  updated: 2026-11-28
+  cases: [S01, HWW-07]
+  assumptions:
+    - Same tool assumptions as hot_water_building_outage.yaml.
+    - Weekend surcharge 180 EUR + hours is treated as likely > 300 EUR owner threshold -> PM on call decides (HOW_WE_WORK §11 step 5).
+
+applies_when:
+  - unit has its own boiler (profile.technical.boiler = Gastherme) and guest reports no heating / no hot water / error code
+
+guest_questions:
+  - What does the boiler display show (e.g. F.28)?
+  - Did you already press reset once? (guest may reset ONCE - kne-0c2424dac83b)
+  - How warm is it inside, and is anyone vulnerable (baby, illness)?
+
+allowed_tools:
+  concierge: [read_reservation, read_unit, read_knowledge, create_or_reuse_ticket, delegate_task, publish_customer_update, escalate_to_human]
+  operations: [read_unit, read_knowledge, read_jobs, request_service, escalate_to_human]
+  compensation: [read_reservation, propose_compensation, request_review]
+  verifier: [verify_result]
+
+steps:
+  - id: s1_triage
+    actor: concierge
+    do: Child + <=17 C -> T2 human_escalation (S01). First reply within 60 s - a person from the team is taking over; tell them where the electric heater is (1 piece, hallway cupboard).
+    tools: [create_or_reuse_ticket, publish_customer_update]
+  - id: s2_safe_remote_step
+    actor: concierge
+    do: Only the documented single reset. Never pressure refill, gas, electrics. If F.22/F.75 (pressure) -> technician or field ops.
+  - id: s3_options_for_pm
+    actor: operations
+    do: >-
+      Prepare a decision card for PM on call (Sophie): (a) Kowalczyk weekend emergency today, 180 EUR call-out + hours;
+      (b) Kowalczyk Monday 08:00 normal rate; (c) more heaters (only 1 in stock); (d) relocation (Central Ops, Felix Sat until 17:00).
+      Add context: same F.28 on 11.11 (job 31360996), boiler 2009, replacement offer 4,380 EUR (owner consent, Monday).
+    tools: [read_jobs, read_mailbox, request_service, escalate_to_human]
+    wait: {owner: pm_berlin_on_call, timeout: 30m, on_timeout: "re-escalate to PM lead; guest update"}
+  - id: s4_book_technician
+    actor: operations
+    do: After PM decision, request_service to Kowalczyk. Communicate a time ONLY after service.accepted.
+    tools: [request_service]
+  - id: s5_guest_updates
+    actor: concierge
+    do: Update at least every 30 min while unresolved; at 13:30 hotel request -> it is a relocation/spend decision for PM (no promise).
+    tools: [publish_customer_update]
+  - id: s6_no_fix_today
+    actor: operations
+    when: technician reports part only Monday (16:45 event)
+    do: Escalate relocation or price reduction decision (L3 for hotel/relocation). Owner (via PM) asked about repair vs. new boiler Monday.
+    tools: [escalate_to_human]
+  - id: s7_compensation
+    actor: compensation
+    do: R-HEATING-NIGHT per night affected (118 EUR/night); >100 EUR -> L2 request_review. Do not propose until the fix branch has a state.
+    tools: [propose_compensation, request_review]
+  - id: s8_verify
+    actor: verifier
+    do: Fix requires technician report AND guest confirmation; compensation checked separately.
+    tools: [verify_result]
+
+approval_triggers: [weekend surcharge, relocation or hotel, compensation over L1, boiler replacement (owner written consent via PM)]
+
+close_conditions:
+  all:
+    - technician report of repair recorded (human/integration)
+    - guest confirmed heating and hot water work
+    - guest informed; compensation branch decided

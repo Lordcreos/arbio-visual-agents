@@ -1,0 +1,59 @@
+meta:
+  schema: playbook
+  playbook_id: wifi_outage
+  version: 1.0.0
+  updated: 2026-11-28
+  cases: [S09, HWW-08]
+  assumptions:
+    - Same tool assumptions as hot_water_building_outage.yaml. A provider status check is an external read the backend may expose as `read_provider_status`; in the demo it is the 10:50 replay event.
+
+applies_when: [guest reports no network, wrong password, connected without internet or slow]
+
+guest_questions:
+  - Does it happen on all your devices?
+  - Can you see and join the network {current_ssid}? (current SSID from units.json wifiDetails, never from kb if kb is outdated)
+  - Is the "Internet"/"Online" light on the router on?
+
+allowed_tools:
+  concierge: [read_reservation, read_unit, read_knowledge, create_or_reuse_ticket, delegate_task, publish_customer_update]
+  operations: [read_unit, read_jobs, request_service, escalate_to_human]
+  compensation: [read_reservation, propose_compensation, request_review, issue_coupon, request_refund]
+  verifier: [verify_result]
+
+steps:
+  - id: s1_triage
+    actor: concierge
+    do: Business guest + call soon -> priority high; autonomous (T7). First reply within 60 s acknowledges the call at 11:00.
+    tools: [create_or_reuse_ticket, publish_customer_update]
+  - id: s2_correct_data
+    actor: concierge
+    do: >-
+      Use units.json wifiDetails (FRITZ!Box 5590, SSID KB12-5G since 15.11). kb kne-4ce8284acf81 (Vodafone Station, Kanalblick-12) is OUTDATED -
+      tell the guest the network "Kanalblick-12" is not ours anymore. Do not resend the old password.
+  - id: s3_diagnose
+    actor: concierge
+    do: Router restarted + internet light off + all devices -> line/provider fault, not Wi-Fi. Stop troubleshooting the guest.
+  - id: s4_workaround
+    actor: concierge
+    do: Before 11:00 suggest phone hotspot / a café; no neighbour Wi-Fi sharing unless a current entry exists (none for Kanalblick).
+    tools: [publish_customer_update]
+  - id: s5_provider_check
+    actor: operations
+    do: Check provider status; if outage area matches (12047 Neukölln, ETA 13:00) record evidence and tell the guest the provider estimate as an estimate. No repair job for a provider outage; flag kb update to PM Berlin (weekday).
+    tools: [request_service]
+  - id: s6_confirm
+    actor: concierge
+    do: When the guest says it is back (13:15) or at ETA+30 min ask for confirmation.
+  - id: s7_compensation
+    actor: compensation
+    when: guest asks (Sun 09:00) or proactively after restore for remote-work guests
+    do: R-WIFI-DAY = 0.5 night = 47.50 EUR (L1). Direct booking -> coupon or refund.requested; issue after Verifier.
+    tools: [propose_compensation, issue_coupon, request_refund]
+  - id: s8_verify
+    actor: verifier
+    tools: [verify_result]
+
+approval_triggers: [compensation over L1, in-flat hardware fault needing a technician on weekend]
+
+close_conditions:
+  all: [guest confirmed internet works, guest informed, compensation branch decided, kb update task created for outdated entry]

@@ -1,0 +1,119 @@
+# Routing matrix — who to contact and who NOT, per case type, city, time and level.
+meta:
+  schema: routing_matrix
+  version: 1.0.0
+  updated: 2026-11-28
+  dataset: {repo: Namainchick/arbio-bbh-2026, commit: a7b2133}
+  assumptions:
+    - packages/contracts/ not published; contact refs are people.json `_id` (person_ref) or property pointOfContacts (poc_ref = "<property id>:<type>").
+    - Times are Europe/Berlin (Vienna same zone). "weekend" = Sat 00:00 to Sun 24:00.
+    - Contacting = the Operations agent creates a request (request_service / human_task) addressed to that team; the product never phones or emails real people from this dataset.
+    - Availability is copied as rules from people.json attributes.availability; where person and team disagree, the person entry for this week wins and the conflict is listed in kb/conflicts.yaml.
+
+directory:
+  teams:
+    guest_comm: {person_ref: 6213096e4461829f8814e3d4, hours: "daily 07:00-23:00", night: "23:00-07:00 one person on call by phone, messages wait until 07:00"}
+    pm_berlin: {person_ref: 9b16942684b928b98f33f5f4, hours: "Mon-Fri 08:00-18:00", weekend: "one person on call for emergencies"}
+    pm_vienna: {person_ref: e309a2241b05cd22a6e76725, hours: "Mon-Fri 08:00-18:00", weekend: "on call"}
+    guest_experience: {person_ref: b3ec11eccd4788afec67f392, hours: "Mon-Fri 09:00-18:00", weekend: none}
+    central_ops: {person_ref: d615bfffe2e77d0a4438ee2d, hours: "Mon-Sat 08:00-20:00"}
+    finops: {person_ref: b21db76907404416e650f22c, hours: "Mon-Fri 09:00-17:00", weekend: none}
+    cleancrew_berlin: {person_ref: 2aec7d45f8cb75e49400c780, hours: "daily 10:00-18:00"}
+    sauber_co_wien: {person_ref: fb7bdca5867c9faacdfdf684, hours: "daily 09:00-17:00"}
+  on_duty_this_weekend:   # 28-29.11.2026
+    guest_comm_early: {person_ref: 80204b2637f39f058f9823c3, name: Lena Hartmann, window: "07:00-15:00", languages: [de, en]}
+    guest_comm_late: {person_ref: ce9f5895823b3860b75d7bc8, name: Tomás Ribeiro, window: "15:00-23:00", languages: [en, pt, es]}
+    night_phone: {person_ref: 17f8847be6bf83c9f64c669a, name: Marek Nowak, window: "23:00-07:00 Fri-Sun", languages: [en, pl, de]}
+    pm_berlin_on_call: {person_ref: ee1603d1d91df0af67ac0065, name: Sophie Wendt, note: "car + spare keys box", languages: [de, en, fr]}
+    pm_vienna_on_call: {person_ref: 0f4b0b0bd3d1d4ea1f71edbf, name: Katharina Gruber, languages: [de, en]}
+    central_ops_sat: {person_ref: b98583a0916569eacd8924b7, name: Felix Brandt, window: "Sat 09:00-17:00"}
+  not_available_this_weekend:
+    - {person_ref: 8f743b3dd2a2a18bd68c8663, name: Jonas Albrecht, reason: "Mon-Fri; on call this weekend is Sophie"}
+    - {person_ref: 01f71cca89fc6c9d72a79c46, name: Stefan Huber, reason: "not reachable on weekends"}
+    - {person_ref: 326e4d325e96b1ed479694dd, name: Priya Menon, reason: "Guest Experience Mon-Fri"}
+    - {person_ref: b70a98b6b1274b9dba32e5ec, name: Nadia Rossi, reason: "FinOps Mon-Fri"}
+    - {person_ref: 919ae209cf23eb045146fd17, name: Aylin Demir, reason: "weekdays"}
+  providers:
+    berlin:
+      heating_plumbing: {person_ref: b70fe5232d0d2703da973a5d, name: Haustechnik Kowalczyk, hours: "Mon-Fri 07:00-16:00", weekend: "emergency service, 180 EUR call-out + hours"}
+      electrician: {person_ref: dd54e7d341657b56b714fe19, name: ElektroBlitz Berlin, hours: "Mon-Fri 08:00-17:00"}
+    vienna:
+      plumbing_heating_appliances: {person_ref: 7e44e81f4cea178f780ffa7e, name: Installateur Wagner, hours: "Mon-Fri 07:30-16:30, Sat 08:00-12:00"}
+      pest_control: {person_ref: b3fe432284c07932b6246f6e, name: Schädlingsfrei Wien, hours: "Mon-Fri, first visit 2-3 working days, two visits 14 days apart"}
+  building_management:   # common parts only. Not Arbio, not the owner.
+    lindenhof: {poc_ref: "prp-0efd576848a5:property_manager_external", name: HV Brandl, scope: "front building central heating + hot water, roof, courtyard, gate", weekend: "slow; emergency line in kb (number conflict, see kb/conflicts.yaml)"}
+    kanalblick: {poc_ref: "prp-2907a8a99479:property_manager_external", name: Kanalbogen Hausverwaltung (Hr Sommer), scope: "building door code, garage gate, spare garage remote (weekdays)"}
+    hofgarten: {poc_ref: "prp-2a58d584daf5:property_manager_external", name: Hausverwaltung Pichler & Söhne, scope: "house rules, complaints, lift", note: "caretaker Herr Novak weekday mornings (bld-9582c4544209)"}
+    stadtbahn: {poc_ref: null, note: "no external building management in data; owner lives in the building"}
+  owners:   # reachable ONLY through Property Management
+    lindenhof: {person_ref: 7744564f62565b04b93a2314, via: pm_berlin, rules: ["call before any repair over 300 EUR", "out of office until Mon 30.11 (S01/S03 events)"]}
+    kanalblick: {person_ref: 2fcb089de60880a30459fbe0, via: pm_berlin}
+    hofgarten: {person_ref: 8010cbefd890b6cb1e5d6c81, via: pm_vienna}
+    stadtbahn: {person_ref: e4119220d341b665fcde965e, via: pm_vienna, rules: ["ask before any technician or company enters", "decides pest control company himself"]}
+
+global_rules:
+  - Guest Communication (Concierge on behalf of it) stays responsible for the guest; hand over to a TEAM, not a person, except named on-call duty.
+  - Never contact an owner directly. Owner questions, consent and complaints -> Property Management of that city.
+  - Common parts (central heating of a building, house door, garage gate, lift, roof) -> building management, via the case; never a technician of ours.
+  - Nobody from Arbio or the cleaning partner touches heating, hot water, lift or building wiring.
+  - Technicians never get to promise guests dates or money; only a recorded acceptance is communicated.
+  - Outside a team's hours, do not "contact and wait" silently - route to the on-call role or create a human_task with due time = next opening, and tell the guest the real waiting state.
+  - Language - answer the guest in guest.preferredLanguage. Concierge translates; human hand-off prefers a colleague who speaks it (de/en everyone; es/pt Tomás; pl Marek; fr Sophie; it none in Guest Comm).
+  - Escalation levels - L1 Guest Communication (agent within policy) -> L2 Guest Experience (auditor in demo) -> L3 senior + Finance. A review threat does not change the level.
+
+case_routing:
+  unit_heating_failure:          # S01, HWW-07
+    berlin:
+      contact: [pm_berlin_on_call, providers.berlin.heating_plumbing]
+      weekend_or_night: {contact: [pm_berlin_on_call], note: "PM on call decides weekend surcharge (owner unreachable); Operations prepares both Kowalczyk options"}
+      do_not_contact: [owners.lindenhof (direct), guest_experience (weekend), electrician, cleancrew_berlin]
+    vienna: {contact: [pm_vienna_on_call, providers.vienna.plumbing_heating_appliances]}
+    escalation: {L2: pm_berlin_on_call, L3: "PM lead + Finance for relocation/hotel"}
+  building_outage:               # S04, HWW-11
+    contact: [building_management.<property>, pm_<city>_on_call]
+    do_not_contact: [providers.* (our technicians), cleaning partners, owners (direct)]
+    cadence: "first guest message <= 5 min, update every 30 min during emergency, re-call HV after 15 min, PM lead decides after 60 min without plan"
+  access_lock_failure:           # S02, HWW-06
+    day: {contact: [pm_berlin_on_call], note: "battery change: Sophie has car + spare keys"}
+    night: {contact: [night_phone, pm_berlin_on_call], note: "Marek handles guest call; Sophie only for physical help"}
+    emergency: "child locked inside / medical -> guest calls 112 first"
+    do_not_contact: [owners.*, guest_experience]
+  cleaning_on_arrival:           # S05, HWW-09
+    berlin: {contact: [cleancrew_berlin], until: "18:00"}
+    vienna: {contact: [sauber_co_wien], until: "17:00"}
+    move_or_cancel: {contact: [central_ops, guest_experience_or_auditor]}
+    do_not_contact: [owners.*, providers.*]
+  appliance_broken:              # S05 washing machine
+    contact: [pm_berlin, providers.berlin.electrician]
+    note: "existing job 31143390 waiting part - link, do not duplicate"
+  wifi_outage:                   # S09, HWW-08
+    contact: [pm_berlin (repair job only if in-flat fault)]
+    do_not_contact: [providers.berlin.electrician on weekend for a provider outage]
+  double_booking_relocation:     # S08, S03, HWW-10
+    contact: [central_ops, guest_experience_or_auditor, pm_<city>, cleaning partner (both flats)]
+    do_not_contact: [owners.* (direct)]
+  compensation:                  # S12 and every compensation branch
+    L1: guest_comm (Compensation agent within policy)
+    L2: guest_experience (auditor in demo; weekend has no GE -> auditor decision is required, no auto-approval)
+    L3: senior + finops
+    do_not_contact: [owners.*, technicians]
+  noise_house_rules:             # S10
+    contact: [pm_vienna_on_call]
+    do_not_contact: [owners.hofgarten (direct), building_management.hofgarten (statement goes via Katharina)]
+  pests:                         # S11
+    contact: [pm_vienna_on_call, guest_experience_or_auditor, central_ops (next arrival)]
+    do_not_contact: [providers.vienna.pest_control before owner consent via PM, owners.stadtbahn (direct)]
+  health_mould:                  # S03
+    contact: [pm_berlin_on_call, central_ops, guest_experience_or_auditor]
+    do_not_contact: [owners.lindenhof (direct)]
+  stay_changes:                  # S06, S07, HWW-01..03
+    contact: [cleaning partner of city, central_ops (calendar)]
+    pricing_or_invoice: [auditor, finops (Mon)]
+  pet_request:                   # S13
+    contact: [central_ops (listing text fix)]
+    cancellation_exception: [auditor]
+  item_request:                  # S14, HWW-05
+    contact: [cleaning partner of city via job]
+    missing_essential_compensation: {weekday: guest_experience, weekend: guest_comm}
+  safety_device:                 # S06 smoke detector
+    contact: [pm_vienna_on_call (spares at Vienna office)]

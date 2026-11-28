@@ -1,0 +1,54 @@
+meta:
+  schema: playbook
+  playbook_id: cleaning_on_arrival
+  version: 1.0.0
+  updated: 2026-11-28
+  cases: [S05, HWW-09]
+  assumptions: [Same tool assumptions as hot_water_building_outage.yaml.]
+
+applies_when: [guest reports flat not clean / incomplete / missing linen or towels at arrival]
+
+guest_questions:
+  - Did you just arrive?
+  - Which areas or items are missing? (photos optional)
+  - Can the cleaner come in while you are out?
+
+allowed_tools:
+  concierge: [read_reservation, read_unit, read_jobs, create_or_reuse_ticket, delegate_task, publish_customer_update]
+  operations: [read_jobs, read_unit, request_service, escalate_to_human]
+  compensation: [propose_compensation, request_review, issue_coupon, request_refund]
+  verifier: [verify_result]
+
+steps:
+  - id: s1_triage
+    actor: concierge
+    do: Autonomous (T7). Apologise, ask for photos (HOW_WE_WORK §9).
+  - id: s2_reclean
+    actor: operations
+    do: >-
+      request_service to cleaning partner (CleanCrew until 18:00) - trash, beds in room 2 + sofa bed, 5 towel sets
+      (unit rule for 5 guests). Never ask the guest to wait without a time; time only from the partner's acceptance.
+    tools: [request_service]
+    wait: {owner: cleancrew_berlin, timeout: 45m, on_timeout: "escalate to PM Berlin on call; cannot be cleaned today -> move/cancel path (auditor)"}
+  - id: s3_related_issues
+    actor: operations
+    do: Washing machine - link existing job 31143390 (waiting part, no date); give laundromat (unit facilities / conv d26e9ade "Waschsalon Kanal 300 m") and flag the wrong auto-reply. Garage remote - explain location; spare remote with HV Sommer weekdays only.
+  - id: s4_root_cause
+    actor: operations
+    do: Record that the previous guest's late check-out (12:30) did not move the 11:30 cleaning (HOW_WE_WORK §1 known failure).
+  - id: s5_compensation
+    actor: compensation
+    do: Per policy worked example S05; L1 if total <= 100 EUR.
+    tools: [propose_compensation, issue_coupon, request_refund]
+  - id: s6_proactive_code
+    actor: concierge
+    do: Before 01.12 00:00 send the guest the new building code from the HV email (confirmed source 809c7b4d), and create a task to update the check-in guide.
+    tools: [publish_customer_update]
+  - id: s7_verify
+    actor: verifier
+    do: Cleaner reports finished (job status) + guest confirms.
+    tools: [verify_result]
+
+approval_triggers: [move or cancellation path, compensation > L1]
+close_conditions:
+  all: [cleaner reported finished, guest confirmed, guest informed of washing machine and garage, compensation decided]

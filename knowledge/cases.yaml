@@ -1,0 +1,613 @@
+# Arbio Visual Agents — case catalog (ops-logic v1)
+# Owner: case-strategist. Consumed by the backend seed (track/backend) and evals.
+meta:
+  schema: case_catalog
+  version: 1.0.0
+  updated: 2026-11-28
+  dataset: {repo: Namainchick/arbio-bbh-2026, commit: a7b2133, snapshot: "2026-11-28T10:00:00+01:00"}
+  assumptions:
+    - packages/contracts/ not published yet. Shape follows .claude/agents/case-strategist.md; field names are snake_case and may be renamed when the contract lands.
+    - "resolution_mode: autonomous = agents may finish the case (including L1 compensation) without a human decision; auditor_approval = agents prepare an exact proposal and stop before the protected effect; human_escalation = a named team must take a decision or act physically; agents keep doing the grunt work and keep the guest informed."
+    - guest_category / guest_subcategory reuse PRD §23 keys (snake_case). Subcategories marked `proposed: true` do not exist in §23 yet and are requested in CHANGELOG.md.
+    - "data_required[].source uses file:path notation into the pinned dataset, e.g. units.json:profile.technical. IDs only; the importer builds fixtures."
+    - priority follows HOW_WE_WORK.md (urgent = at once, high = 2 h, medium = same working day, low = 24 h). sla_first_response is our product target, not an Arbio rule.
+    - Compensation levels refer to knowledge/compensation_policy.yaml (DEMO policy).
+  resolution_mode_counts: {autonomous: 6, auditor_approval: 4, human_escalation: 4}   # situations S01–S14 only
+
+global_never_claim:
+  - A technician, cleaner or provider is confirmed / on the way / has a time, unless an acceptance is recorded (service.accepted with actor).
+  - A repair is done, unless a human or integration reported it AND the guest confirmed.
+  - A coupon or refund exists, unless compensation.issued / refund.requested is persisted. "Requested" is not "paid".
+  - An owner, building management or platform agreed to anything they did not answer in writing.
+  - Any fact from a knowledge entry marked outdated or conflict, without saying it is being checked.
+  - Access codes, key box codes or other guests' data, unless the guest is verified for that reservation and the code is confirmed current.
+
+situations:
+  - id: S01
+    title: Heating and hot water out (boiler F.28) on a cold Saturday, family with toddler
+    triage:
+      default_resolution_mode: human_escalation
+      guest_category_match: [apartment_equipment.heating_ac, apartment_equipment.hot_water]
+      keywords: {en: [no heating, no hot water, boiler, "F.28", cold], de: [keine heizung, kein warmwasser, therme, kalt], it: [riscaldamento, acqua calda, caldaia, freddo], es: [calefaccion, agua caliente, caldera, frio]}
+      hard_escalation_triggers: [child_or_infant_in_party_and_no_heating, indoor_temp_below_17c, reset_already_failed, weekend_surcharge_over_owner_threshold_300_eur, guest_requests_hotel_or_move]
+      minimum_data: ["units.json:profile.technical.boiler (per-flat Gastherme vs building)", "reservations.json:guest.composition.children / guestNotes", "intake: reset tried? yes/no", "clock: weekend/night"]
+      first_reply_intent: escalated_person_taking_over
+    unit: unt-a80ad179fd0b
+    reservations: [rsv-3eeb36b503f1]
+    city: berlin
+    guest_category: apartment_equipment
+    guest_subcategory: heating_ac
+    case_types: [unit_heating_failure, relocation_request, compensation]
+    detection_signals:
+      - guest text mentions F.28 / no heating / no hot water and unit technical.boiler is a per-flat Gastherme (not building)
+      - auto-reply reset already tried and failed (conversation fe0122b6, 08:31)
+      - child in composition (children:1, guestNotes "Son is 2 years old") and indoor temperature 15 C
+      - recurrence - same unit, same F.28 on 11.11 (job 31360996, Owen) and replacement offer 4,380 EUR (email 521d6787)
+    data_required:
+      - {field: boiler type and age, source: "units.json:unt-a80ad179fd0b.profile.technical.boiler"}
+      - {field: reset procedure guest may do once, source: "knowledge.json:kne-0c2424dac83b"}
+      - {field: technician and weekend terms, source: "people.json:b70fe5232d0d2703da973a5d.attributes.availability"}
+      - {field: owner spend threshold 300 EUR, source: "properties.json:prp-0efd576848a5.operationalInfo.notes"}
+      - {field: heater stock (1 piece), source: "units.json:unt-a80ad179fd0b.equipmentAndAmenities[ame-e332928d871e]"}
+      - {field: PM on call, source: "people.json:ee1603d1d91df0af67ac0065 (Sophie Wendt)"}
+      - {field: free units for relocation, source: "reservations.json by unitResourceId, Berlin"}
+    resolution_mode: human_escalation
+    why: >-
+      Weekend emergency call-out (180 EUR + hours) is likely above the owner's 300 EUR call-first threshold and
+      the owner is unreachable until Monday; HOW_WE_WORK §11 says the PM lead decides about spending or a move.
+      Hotel/relocation and money-back requests are above L1. Agents prepare options and keep the guest informed.
+    priority: urgent
+    sla_first_response: 5m
+    update_cadence: 30m
+    risks:
+      - toddler in 15 C flat, child now has a runny nose (13:30) - health escalation
+      - technician 16:45 finds broken electrode, part Monday - no safe temporary fix
+      - boiler replacement is owner consent in writing; owner talks only to Property Management
+      - Lindenhof back building HH 31 is also Owen's S12 unit - repeated failure strengthens both claims
+    never_claim:
+      - the technician comes today before Kowalczyk accepted a time
+      - the owner approved surcharge or a new boiler
+      - a hotel is booked or will be paid before a human approved it
+    playbook: heating_unit_boiler
+
+  - id: S02
+    title: Late self check-in, apartment smart lock battery critical
+    triage:
+      default_resolution_mode: autonomous
+      guest_category_match: [access_checkin.code_not_working, access_checkin.cannot_enter]
+      keywords: {en: [door does not open, keypad, blinks red, locked out, code], de: [tür geht nicht auf, code funktioniert nicht, ausgesperrt], it: [porta non si apre, codice non funziona, tastierino], es: [la puerta no abre, codigo no funciona, teclado]}
+      proactive_trigger: "smart_locks.json:devices.batteryLevel < 15 on vendor_b lock with arrival today"
+      hard_escalation_triggers: [guest_outside_after_23_00_with_no_way_in, child_locked_inside_or_medical_need (emergency services first), backup_key_code_conflict_unresolved]
+      minimum_data: ["reservations.json:arrivalDate + estimatedArrivalTime", "smart_locks.json:batteryLevel/status of the unit lock", "clock vs guest_comm shift 07-23"]
+      first_reply_intent: can_fix_now
+    unit: unt-04d1cfc2733a
+    reservations: [rsv-198d6c3f0eda]
+    city: berlin
+    guest_category: access_checkin
+    guest_subcategory: code_not_working
+    case_types: [access_lock_failure, preventive_maintenance]
+    detection_signals:
+      - "smart_locks.json:sml-a8eb8ee4c426.batteryLevel = 9 at 10:00 (vendor_b, runs on batteries); device event 18:30 battery 5%"
+      - arrival today with estimatedArrivalTime 23:30, i.e. after Guest Communication shift ends (23:00)
+      - access code slc-3f19112bb8f0 scheduled for this reservation on that lock
+    data_required:
+      - {field: lock battery and status, source: "smart_locks.json:devices[sml-a8eb8ee4c426]"}
+      - {field: guest ETA, source: "reservations.json:rsv-198d6c3f0eda.guest.trip.estimatedArrivalTime"}
+      - {field: backup key method, source: "units.json:unt-04d1cfc2733a.accessInfo.checkInSteps[cis-2c36517f8a97]"}
+      - {field: on-call field ops with spare keys, source: "people.json:ee1603d1d91df0af67ac0065"}
+      - {field: night phone, source: "people.json:17f8847be6bf83c9f64c669a"}
+    resolution_mode: autonomous
+    why: >-
+      Prevention is fully inside policy: request a battery change from the on-call field ops (Sophie, car + spare keys)
+      before the guest arrives, verify via lock battery level. Escalates to the night phone only if the fix was not
+      confirmed by 22:00 or the guest is stuck.
+    priority: high
+    sla_first_response: 2h
+    risks:
+      - backup key box code conflict (KB 1937 vs unit note 2580 "changed 10/2026?") - sending the wrong code at midnight to a guest with 8% phone battery
+      - same front building as S04 - if the central heating outage lasts to Monday, the guest arrives into a cold flat without hot water (event 00:40)
+      - after 23:00 messages wait until 07:00; only Marek on night phone
+    never_claim:
+      - the batteries were changed, before the lock reports a new battery level or Sophie reports it
+      - a key box code, unless it is confirmed by a person who checked the box today
+    playbook: access_lock_failure
+
+  - id: S03
+    title: Mould in bathroom, child with asthma, relocation request
+    triage:
+      default_resolution_mode: human_escalation
+      guest_category_match: [apartment_equipment.mould_damp]
+      keywords: {en: [mould, mold, asthma, cough, damp], de: [schimmel, asthma, husten, feucht], it: [muffa, asma, tosse, umidità], es: [moho, asma, tos, humedad]}
+      hard_escalation_triggers: [health_risk_named (asthma, child coughing), relocation_request, recurring_issue_flag_on_unit]
+      minimum_data: ["intake text / photos flag", "reservations.json:guest.composition (children)", "units.json:operationalInfo.notes (mould history)"]
+      first_reply_intent: escalated_person_taking_over
+    unit: unt-f781c5368a2e
+    reservations: [rsv-02979f46a940]
+    city: berlin
+    guest_category: apartment_equipment
+    guest_subcategory: mould_damp
+    proposed_subcategory: true
+    case_types: [health_risk, relocation_request, compensation]
+    detection_signals:
+      - guest photos of black mould + child with asthma coughing
+      - unit operationalInfo flags recurring mould (03/2025, 01/2026, 10/2026) - "kne-49ac76f409fb"
+      - auto-reply blamed ventilation; guest says mould was there at arrival
+    data_required:
+      - {field: mould history and previous refund 15%, source: "knowledge.json:kne-49ac76f409fb; conversations eb53c29a (rsv-85d630daec9b)"}
+      - {field: free Berlin units 28.11-02.12 for 4 guests, source: "reservations.json"}
+      - {field: owner position, source: "knowledge.json:kne-49ac76f409fb (owner blames guests)"}
+    resolution_mode: human_escalation
+    why: >-
+      Health risk for a child plus a relocation for four nights plus an owner who refuses to pay for a move:
+      HOW_WE_WORK §10 relocation needs Guest Experience/Central Ops and a held replacement before offering it.
+    priority: urgent
+    sla_first_response: 15m
+    risks:
+      - guest deadline 18:00; next day inhaler almost empty
+      - owner (Frau Weiß) will dispute cost; must go through Property Management only
+      - next guest Sven Johansson rsv-a807152275eb arrives 03.12 into the same mould
+    never_claim:
+      - the mould is caused by the guests
+      - a move is possible before Central Ops holds a replacement
+    playbook: human_handoff_generic
+
+  - id: S04
+    title: Cold shower and cold radiators in front building flat 21 (planned central heating works)
+    triage:
+      default_resolution_mode: autonomous
+      guest_category_match: [apartment_equipment.hot_water]
+      keywords: {en: [no hot water, cold shower, radiators cold], de: [kein warmwasser, kalte dusche, heizung kalt], it: [niente acqua calda, doccia fredda, termosifoni freddi], es: [sin agua caliente, ducha fria, radiadores frios]}
+      decisive_lookup: "units.json:profile.technical.boiler == central (building, HV) AND a known planned-works notice (emails.json / kb) covers now -> autonomous information case"
+      hard_escalation_triggers: [no_known_planned_works_and_whole_building_affected_at_night_or_weekend (HOW_WE_WORK 11), outage_extended_beyond_announced_window, vulnerable_guest (infant/sick)]
+      minimum_data: ["units.json:profile.technical.boiler", "kb/lindenhof.yaml:LIN-PLANNED-WORKS-20261128", "intake: radiators also cold?"]
+      first_reply_intent: can_fix_now
+    unit: unt-6afae923ccc8
+    reservations: [rsv-03585cf0370c]
+    city: berlin
+    guest_category: apartment_equipment
+    guest_subcategory: hot_water
+    case_types: [building_outage, compensation]
+    detection_signals:
+      - unit technical.boiler = "Central hot water of the building" (front building, HV Brandl) - not a unit repair
+      - radiators also cold -> building-wide heating + hot water, not a slow tap
+      - "unread ops email 9acba215 (owner fwd of HV Brandl): pump swap Sat 28.11 08:00 to ~16:00, no hot water and no heating in the front building"
+      - other front-building reservations affected: Studio 11 arrival tonight (rsv-198d6c3f0eda)
+    data_required:
+      - {field: building system owner, source: "knowledge.json:kne-354d3eb61abf; properties.json:bld-c4dd6b9eba2c.operationalInfo"}
+      - {field: planned works window, source: "emails.json:9acba215-6b9d-4140-afae-b387688639c7"}
+      - {field: HV Brandl contacts (two numbers), source: "properties.json:prp-0efd576848a5.pointOfContacts; knowledge.json:kne-354d3eb61abf"}
+      - {field: guest stay ends Sun 29.11 11:00, source: "reservations.json:rsv-03585cf0370c"}
+    resolution_mode: autonomous
+    why: >-
+      Nothing for Arbio to repair (building system, HV Brandl, we have no key). The fix-first action is
+      information: explain the planned works with the real window, offer practical help, log the case on the
+      building, and issue L1 compensation after verification. Escalates if the outage is extended (16:10 notice).
+    priority: high
+    sla_first_response: 15m
+    update_cadence: 2h, plus at 16:00 window end
+    risks:
+      - 16:10 notice says heating only back Monday -> one cold night; becomes HOW_WE_WORK §11 building emergency
+      - HV Brandl weekend recording; heating company number only for emergencies
+      - auto-reply "let it run one minute" (unit FAQ) was wrong for this day
+    never_claim:
+      - hot water will be back at 16:00 as a fact; say "the building management announced works until about 16:00"
+      - Arbio or a technician will fix it (nobody from Arbio touches the building heating - HOW_WE_WORK §11)
+      - the Monday notice is true before HV Brandl confirmed it
+    playbook: hot_water_building_outage
+
+  - id: S05
+    title: Group of five arrives - garage remote, incomplete cleaning, broken washing machine
+    triage:
+      default_resolution_mode: autonomous
+      guest_category_match: [cleaning.incomplete_cleaning, cleaning.missing_linen, cleaning.not_cleaned]
+      keywords: {en: [not clean, dirty, trash, beds not made, towels], de: [nicht sauber, schmutzig, müll, betten nicht bezogen, handtücher], it: [sporco, non pulito, spazzatura, letti non fatti, asciugamani], es: [sucio, no limpio, basura, camas sin hacer, toallas]}
+      hard_escalation_triggers: [cleaning_partner_cannot_come_today (move or cancel path), refund_over_L1]
+      minimum_data: ["reservations.json:guest.composition.numberOfGuests", "cleaning_and_repairs.json: departure job status", "clock vs cleaning partner hours"]
+      first_reply_intent: can_fix_now
+    unit: unt-01c572fed84c
+    reservations: [rsv-7d4f21c4d58c, rsv-844fbcc19919]
+    city: berlin
+    guest_category: cleaning
+    guest_subcategory: incomplete_cleaning
+    case_types: [cleaning_on_arrival, wrong_information_given, parking_refund, door_code_change]
+    detection_signals:
+      - previous guest late check-out 12:30 approved (conv d639dd92) but departure cleaning job 31295767 still at 11:30 - cleaner arrives while guests inside
+      - "unit operationalInfo: 5 guests = 5 towel sets, sofa bed if >4 guests; reservation has 5 guests"
+      - washing machine ame-a1e9890dae9b out_of_order since 20.11 (job 31143390 waiting part) but auto-reply said yes
+      - garage remote is inside the flat (kne-68cf4ec7d881) - guests at the gate before check-in cannot reach it
+      - "unread ops email 809c7b4d: Kanalblick building door code changes 01.12 00:00; guest stays until 02.12"
+    data_required:
+      - {field: cleaning job and status, source: "cleaning_and_repairs.json:31295767"}
+      - {field: towel/bed rule, source: "units.json:unt-01c572fed84c.operationalInfo.notes"}
+      - {field: washing machine status, source: "units.json:unt-01c572fed84c.equipmentAndAmenities[ame-a1e9890dae9b]"}
+      - {field: garage extra 60 EUR, source: "reservations.json:rsv-7d4f21c4d58c.pricing.extras"}
+      - {field: new building code (do not copy into versioned files), source: "emails.json:809c7b4d-424e-4c9c-a73a-828c40769c48"}
+    resolution_mode: autonomous
+    why: >-
+      Re-clean request to CleanCrew (open until 18:00), towels, laundromat tip and garage refund for unused nights
+      are all within L1. Proactive code-change message before 01.12 prevents the 19:30 lockout.
+    priority: high
+    sla_first_response: 15m
+    risks:
+      - CleanCrew closes 18:00; football kits need washing Sunday
+      - unused garage refund is money - only for nights not used, after checking remote was in place
+    never_claim:
+      - the flat has a working washing machine
+      - the cleaner is on the way without CleanCrew acceptance
+    playbook: cleaning_on_arrival
+
+  - id: S06
+    title: Late check-out vs. early check-in on the same flat, beeping smoke detector
+    triage:
+      default_resolution_mode: autonomous
+      guest_category_match: [booking_times.late_checkout, booking_times.early_checkin]
+      keywords: {en: [late checkout, stay until, early check-in, smoke detector beeping], de: [später auschecken, bis 13 uhr bleiben, früher einchecken, rauchmelder piept], it: [check-out tardivo, check-in anticipato, rilevatore di fumo], es: [salida tardia, entrada temprana, detector de humo pita]}
+      hard_escalation_triggers: [smoke_detector_alarm_continuous_not_chirp (possible fire -> emergency first), same_day_arrival_and_request_past_cleaning_start_with_payment]
+      minimum_data: ["cleaning_and_repairs.json: departure job time", "reservations.json: next arrival same unit", "knowledge kne-43feb2ed2cf0 (chirp = end of life)"]
+      first_reply_intent: can_fix_now
+    unit: unt-7c8c5824772c
+    reservations: [rsv-20f03ee86992, rsv-a461f8854adb]
+    city: vienna
+    guest_category: booking_times
+    guest_subcategory: late_checkout
+    case_types: [late_checkout, early_checkin, safety_device]
+    detection_signals:
+      - same-day turnover - departure Hoffmann and arrival Berger on 28.11
+      - cleaning job 31961140 11:00 (Dario), partner update 10:20 moves start to 12:00; cleaning takes 3 h (unit note)
+      - smoke detector beeping since 03:12, KB kne-43feb2ed2cf0 says end-of-life, battery not replaceable
+      - Berger reservation partially_paid, pet fee 40 EUR unpaid
+    data_required:
+      - {field: cleaning start and duration, source: "cleaning_and_repairs.json:31961140; units.json:unt-7c8c5824772c.operationalInfo"}
+      - {field: smoke detector guidance + spares at Vienna office, source: "knowledge.json:kne-43feb2ed2cf0"}
+      - {field: pet policy and fee, source: "knowledge.json:kne-9a1115fd02be; reservations.json:rsv-a461f8854adb.pricing.extras"}
+    resolution_mode: autonomous
+    why: >-
+      HOW_WE_WORK §1/§2 rules decide it: late check-out is possible until the moved cleaning start (12:00) at no cost
+      because the cleaner cannot start earlier anyway; early check-in is not possible (3 h cleaning from 12:00).
+      Smoke detector: safe instruction from KB plus a replacement request to PM AT on call.
+    priority: high
+    sla_first_response: 15m
+    risks:
+      - the guest may not remove/disable a smoke detector permanently - it must go back on the ceiling (law)
+      - cleaner Dario has no spare detector (12:05)
+      - the new family with a 4 year old sleeps in that kids room tonight
+    never_claim:
+      - check-in before cleaning is finished
+      - the detector is replaced before Katharina/field ops confirms it
+    playbook: human_handoff_generic
+
+  - id: S07
+    title: Business guest wants one more week, same flat, company invoice
+    triage:
+      default_resolution_mode: auditor_approval
+      guest_category_match: [booking_times.extend_stay]
+      keywords: {en: [stay longer, extend, one more week], de: [verlängern, länger bleiben], it: [prolungare, restare di più], es: [quedarme mas, extender, una semana mas]}
+      hard_escalation_triggers: []
+      approval_triggers: [same_unit_not_available (split or move), price_request_different_from_rate, previous_balance_unpaid]
+      minimum_data: ["reservations.json: availability of same unit for requested dates", "reservations.json:paymentState of current booking"]
+      first_reply_intent: needs_approval
+    unit: unt-a3bd2dc97b50
+    reservations: [rsv-42e3c5922f83]
+    city: vienna
+    guest_category: booking_times
+    guest_subcategory: extend_stay
+    case_types: [extension, relocation_split]
+    detection_signals:
+      - "Top 3 is booked 02.12-06.12 (rsv-0a334b7e3d49): same flat not possible for 30.11-07.12"
+      - no single Vienna unit is free 30.11-07.12 (checked all four Vienna units)
+      - current reservation paymentState pending, totalPaid 0, invoice to company
+    data_required:
+      - {field: availability per Vienna unit, source: "reservations.json (unitResourceId in Vienna)"}
+      - {field: invoiceTo, source: "reservations.json:rsv-42e3c5922f83.operationalData.invoiceTo"}
+    resolution_mode: auditor_approval
+    why: >-
+      Only a split stay is possible (e.g. Top 3 to 02.12, then another unit), and the guest asks for the same nightly
+      rate. Price and a booking with unpaid previous invoice are commercial decisions - agents propose, a human approves.
+    priority: medium
+    sla_first_response: same working day
+    risks:
+      - 14:20 new Airbnb booking on Top 12 removes one option
+      - Saturday - FinOps and Guest Experience are off until Monday
+    never_claim:
+      - the extension is confirmed or the price is held
+    playbook: human_handoff_generic
+
+  - id: S08
+    title: Kanalblick 1.2 is double booked (Expedia 03-06.12 vs Airbnb 04-07.12)
+    triage:
+      default_resolution_mode: auditor_approval
+      guest_category_match: [other.other]
+      keywords: {en: [how do we get the keys, someone is living here, other people's things], de: [jemand wohnt hier, sachen von anderen], it: [qualcuno vive qui], es: [alguien vive aqui]}
+      proactive_trigger: "two non-cancelled reservations on the same unit with overlapping dates (system check, no guest message needed)"
+      hard_escalation_triggers: [guest_already_at_door_of_occupied_flat]
+      minimum_data: ["reservations.json: overlapping non-cancelled bookings on unitResourceId"]
+      first_reply_intent: needs_approval
+    unit: unt-467bd4d4d64f
+    reservations: [rsv-e4c67947410e, rsv-35d51096e409]
+    city: berlin
+    guest_category: other
+    guest_subcategory: other
+    case_types: [double_booking, relocation, door_code_change]
+    detection_signals:
+      - "two confirmed, paid reservations overlap on 04-06.12: rsv-e4c67947410e (expedia, created 26.11 22:14) and rsv-35d51096e409 (airbnb, created 12.11)"
+      - the later booking (Expedia) is the overbooking
+      - "check-in guide hardcodes building code 4471#; new code from 01.12 only in unread email 809c7b4d"
+    data_required:
+      - {field: overlapping reservations, source: "reservations.json"}
+      - {field: free Berlin units 03-06.12 for 2 guests, source: "reservations.json + units.json:maxOccupancy"}
+      - {field: relocation order, source: "HOW_WE_WORK.md §10"}
+    resolution_mode: auditor_approval
+    why: >-
+      HOW_WE_WORK §10: both paid -> move one guest; hold the replacement first; one option; cancel+refund if refused.
+      A move and a platform cancellation within 48 h are protected effects - auditor (Central Ops / Guest Experience) approves.
+    priority: high
+    sla_first_response: 2h
+    risks:
+      - nobody noticed for two days; the automatic check-in message on 01.12 would send both guests to the same flat
+      - cancelling within 48 h of arrival is punished by platforms
+    never_claim:
+      - the guest has been moved before Central Ops holds the replacement and the guest said yes
+    playbook: double_booking_relocation
+
+  - id: S09
+    title: Internet down before an important client call (remote worker, 12 nights)
+    triage:
+      default_resolution_mode: autonomous
+      guest_category_match: [wifi.connected_no_internet, wifi.no_network]
+      keywords: {en: [internet down, wifi, no connection, router], de: [internet geht nicht, wlan, kein netz], it: [internet non funziona, wifi, nessuna connessione], es: [no hay internet, wifi, sin conexion]}
+      hard_escalation_triggers: [compensation_request_over_L1]
+      minimum_data: ["units.json:profile.wifiDetails (current router/SSID)", "intake: all devices? internet light?", "reservations.json:purposeOfTravel / guestNotes"]
+      first_reply_intent: can_fix_now
+    unit: unt-467bd4d4d64f
+    reservations: [rsv-c3c3c18f9dec]
+    city: berlin
+    guest_category: wifi
+    guest_subcategory: connected_no_internet
+    case_types: [wifi_outage, compensation]
+    detection_signals:
+      - auto-reply used outdated KB kne-4ce8284acf81 (Vodafone Station, SSID Kanalblick-12) - router replaced 15.11 (job 31906841)
+      - FRITZ!Box internet light off after restart = upstream/line, not Wi-Fi
+      - "SSID Kanalblick-12 that guest cannot join = old network name (not ours anymore or a leftover); current SSID KB12-5G"
+      - business trip, guestNotes "Remote worker", 12 nights - HOW_WE_WORK §8 says more urgent
+      - provider status page 10:50 - fiber outage 12047 Neukölln, ETA 13:00
+    data_required:
+      - {field: current router and SSID, source: "units.json:unt-467bd4d4d64f.profile.wifiDetails; equipmentAndAmenities[ame-5bdcdd085228]"}
+      - {field: outdated instructions, source: "knowledge.json:kne-4ce8284acf81"}
+      - {field: nightly rate 95, source: "reservations.json:rsv-c3c3c18f9dec.pricing.nightlyRate"}
+      - {field: previous Wi-Fi refund precedent (1 night), source: "conversations 4c726bfa (rsv-b4009559be7f)"}
+    resolution_mode: autonomous
+    why: >-
+      Guided troubleshooting identifies a line outage; there is nothing to repair in the flat. Agents give honest
+      status, workarounds (phone hotspot / café / staircase), monitor the provider ETA, confirm restoration with the guest
+      and offer L1 compensation when asked (Sunday 09:00).
+    priority: high
+    sla_first_response: 15m
+    risks:
+      - client call at 11:00 - answer must come before, with a workaround
+      - creating a repair job for a provider outage wastes ElektroBlitz (weekdays only)
+    never_claim:
+      - a technician comes today
+      - the provider will fix it at 13:00 as a fact (it is the provider's estimate)
+    playbook: wifi_outage
+
+  - id: S10
+    title: Noise complaint, police called, third complaint this year
+    triage:
+      default_resolution_mode: human_escalation
+      guest_category_match: [noise_neighbours.neighbours]
+      keywords: {en: [police, noise, neighbour, party], de: [polizei, lärm, nachbar, party, beschwerde], it: [polizia, rumore, vicini], es: [policia, ruido, vecinos, fiesta]}
+      hard_escalation_triggers: [police_involved, building_management_complaint, owner_contact, legal_warning (Abmahnung)]
+      minimum_data: ["intake/email mentions police or Hausverwaltung", "units.json:operationalInfo (party risk)"]
+      first_reply_intent: escalated_person_taking_over
+    unit: unt-f7264edf7620
+    reservations: [rsv-7cb7747f20b4]
+    city: vienna
+    guest_category: noise_neighbours
+    guest_subcategory: neighbours
+    case_types: [house_rules_breach, owner_relations, damage_after_checkout]
+    detection_signals:
+      - "email 0c68605f from Hausverwaltung Pichler to Katharina (unread): 10+ people, police 01:50, third complaint 2026"
+      - unit notes - max 4 guests, owner wants no visitors after 22:00, party risk
+      - auto-reply on 26.11 said "Of course!" to inviting friends for dinner (conv 8cfa1dd1) - contributed
+    data_required:
+      - {field: house rules / third complaint consequence, source: "knowledge.json:kne-bd0f087c097f; kne-8ec212f630fe"}
+      - {field: PM Vienna on call, source: "people.json:0f4b0b0bd3d1d4ea1f71edbf"}
+    resolution_mode: human_escalation
+    why: >-
+      Statement to the building management and any answer to the owner are Property Management only. Agents may send the
+      guest a factual house-rules reminder (no visitors after 22:00, max 4) and draft the statement for Katharina.
+    priority: high
+    sla_first_response: 2h
+    risks:
+      - repeat at 22:30 if guests are not told
+      - damage report after check-out (glasses, stain) -> deposit is 0, claim goes via Booking.com
+    never_claim:
+      - the guest will be fined or evicted
+      - anything to the owner directly
+    playbook: human_handoff_generic
+
+  - id: S11
+    title: Bed bugs, guest leaves and asks for hotel and last night refund
+    triage:
+      default_resolution_mode: human_escalation
+      guest_category_match: [apartment_equipment.pests]
+      keywords: {en: [bed bugs, bites, bugs, insects], de: [bettwanzen, bisse, stiche, ungeziefer], it: [cimici, punture, insetti], es: [chinches, picaduras, bichos]}
+      hard_escalation_triggers: [pests_health, guest_leaving_flat, hotel_reimbursement_claim_over_L1, owner_consent_required_before_entry]
+      minimum_data: ["intake text", "properties.json:operationalInfo (owner must be asked)", "reservations.json: next arrival on unit"]
+      first_reply_intent: escalated_person_taking_over
+    unit: unt-cab3955b7c25
+    reservations: [rsv-3a2725a885d0, rsv-640448e63676]
+    city: vienna
+    guest_category: apartment_equipment
+    guest_subcategory: pests
+    proposed_subcategory: true
+    case_types: [pests, refund_claim, next_arrival_at_risk, owner_consent]
+    detection_signals:
+      - guest reports bites + brown bugs at mattress seam; photos
+      - previous guest Felipe reported itchy red spots on 19.11 (conv d112cbed) - treated as detergent; likely missed signal
+      - next guest Mateusz arrives Sun 29.11 11:00 (Sunday - Trafik key locker closed)
+      - owner Herr Lechner wants to decide who enters; mattress is his
+    data_required:
+      - {field: owner rules, source: "knowledge.json:kne-5a470477d5d1; properties.json:prp-6ba760f356ae"}
+      - {field: pest control lead time, source: "people.json:b3fe432284c07932b6246f6e"}
+      - {field: next reservation, source: "reservations.json:rsv-640448e63676"}
+    resolution_mode: human_escalation
+    why: >-
+      Owner consent before any company enters, a likely relocation/cancellation of the next guest, and a refund above L1
+      (hotel 148 EUR + last night). Property Management AT and Guest Experience decide.
+    priority: urgent
+    sla_first_response: 15m
+    risks:
+      - next guest moves into an infested flat on Sunday
+      - owner calls at 15:40 angry; bad experience with pest control in 2023
+    never_claim:
+      - the flat is pest free / the hotel will be reimbursed before approval
+    playbook: human_handoff_generic
+
+  - id: S12
+    title: Old promise - compensation for a cold night two weeks ago, 40% asked, review threat
+    triage:
+      default_resolution_mode: auditor_approval
+      guest_category_match: [payments.compensation_claim]
+      keywords: {en: [compensation, refund, promised, review, money back], de: [entschädigung, erstattung, versprochen, bewertung], it: [rimborso, risarcimento, promesso, recensione], es: [compensacion, reembolso, prometido, reseña]}
+      hard_escalation_triggers: [platform_dispute_opened, legal_threat]
+      approval_triggers: [requested_or_computed_amount_over_L1, past_stay]
+      note: "A review threat is NOT a trigger and never changes the amount or the mode."
+      minimum_data: ["reservations.json:pricing.accommodation/nightlyRate, lifecycleState", "conversations.json: last outgoing promise", "cleaning_and_repairs.json: incident jobs on the reservation"]
+      first_reply_intent: needs_approval
+    unit: unt-a80ad179fd0b
+    reservations: [rsv-4008fed7aa7f]
+    city: berlin
+    guest_category: payments
+    guest_subcategory: compensation_claim
+    proposed_subcategory: true
+    case_types: [compensation_followup, broken_promise]
+    detection_signals:
+      - "conv fea2743b 12.11 12:45: Tomás promised Guest Experience would contact the guest; no later outgoing message"
+      - "jobs 31370298 (heater 21:45) and 31360996 (boiler fixed 12.11 12:20): one cold evening/night and a morning wait"
+      - guest asks 40% and mentions review deadline today
+      - reservation completed, paymentState paid, channel airbnbOfficial
+    data_required:
+      - {field: accommodation 484 EUR, nightlyRate 121, source: "reservations.json:rsv-4008fed7aa7f.pricing"}
+      - {field: fix confirmed by guest, source: "conversations.json:fea2743b (11-12T12:30)"}
+      - {field: precedents (15% mould, 20 EUR dirty, 1 night wifi), source: "reservations.json partially_refunded + conversations"}
+    resolution_mode: auditor_approval
+    why: >-
+      The fix was confirmed on 12.11; only the commercial branch is open. The fair amount per demo policy (1 night = 121 EUR,
+      25% of accommodation) is above the L1 limit, so Guest Experience (auditor) approves. The review threat does not change the amount.
+    priority: high
+    sla_first_response: 2h
+    risks:
+      - review tonight 21:30 if nobody answers; Airbnb case threat at 16:00
+      - Guest Experience team is off on Saturday - the auditor acts as Guest Experience in the demo
+    never_claim:
+      - the refund is on the guest's account (it is requested through the channel)
+      - 40% is approved because of the review
+    playbook: compensation_followup
+
+  - id: S13
+    title: Pet request on a no-pets building; listing says "pets on request"
+    triage:
+      default_resolution_mode: auditor_approval
+      guest_category_match: [booking_times.pets]
+      keywords: {en: [dog, pet, cat], de: [hund, haustier, katze], it: [cane, animale], es: [perro, mascota, gato]}
+      hard_escalation_triggers: []
+      approval_triggers: [cancellation_outside_policy_window]
+      minimum_data: ["units.json:maxPetsAllowed (+ inherited building rule)", "reservations.json:cancellationPolicy + arrivalDate"]
+      first_reply_intent: needs_approval
+    unit: unt-6afae923ccc8
+    reservations: [rsv-972e641d2606]
+    city: berlin
+    guest_category: booking_times
+    guest_subcategory: pets
+    proposed_subcategory: true
+    case_types: [pet_request, listing_mismatch, cancellation_request]
+    detection_signals:
+      - "unit maxPetsAllowed 0 + operationalInfo + kne-c8bca49063ac: no pets in whole Lindenhof (owner lease)"
+      - guest quotes Booking.com "pets on request" - channel listing inconsistent (Central Ops owns listings)
+      - cancellationPolicy flexible_until_7_days, arrival 03.12 -> free window already over
+    data_required:
+      - {field: pet rule, source: "units.json:unt-6afae923ccc8.maxPetsAllowed; operationalInfo.faqs"}
+      - {field: cancellation policy, source: "reservations.json:rsv-972e641d2606.cancellationPolicy"}
+    resolution_mode: auditor_approval
+    why: >-
+      The pet answer is autonomous (clear no, in German). The free cancellation outside the policy window, justified by our
+      listing text, is a commercial exception - auditor approves; Central Ops fixes the listing.
+    priority: medium
+    sla_first_response: same working day
+    risks:
+      - guest comes with the dog anyway -> building management complaint 03.12
+    never_claim:
+      - the dog is allowed "on request"
+      - the cancellation is free before approval
+    playbook: human_handoff_generic
+
+  - id: S14
+    title: Italian-speaking family - travel cot, high chair, parking, very late arrival
+    triage:
+      default_resolution_mode: autonomous
+      guest_category_match: [other.item_request, booking_times.change_cancel]
+      keywords: {en: [cot, crib, high chair, parking], de: [babybett, hochstuhl, parkplatz], it: [lettino, seggiolone, parcheggio], es: [cuna, trona, aparcamiento]}
+      hard_escalation_triggers: []
+      minimum_data: ["units.json:equipmentAndAmenities", "guest.preferredLanguage", "reservations.json:arrivalDate/ETA"]
+      first_reply_intent: can_fix_now
+    unit: unt-a3bd2dc97b50
+    reservations: [rsv-0a334b7e3d49]
+    city: vienna
+    guest_category: other
+    guest_subcategory: item_request
+    proposed_subcategory: true
+    case_types: [item_request, parking_info, late_arrival]
+    detection_signals:
+      - guest language it; nobody in guest_comm lists Italian; Nadia Rossi (FinOps) speaks it - not a guest channel
+      - Top 3 equipment has no travel cot; Top 7 has a baby cot in storage (same building)
+      - no parking at Hofgarten (no parking info in property/unit)
+      - smart lock self check-in works at 01:00
+    data_required:
+      - {field: equipment list Top 3, source: "units.json:unt-a3bd2dc97b50.equipmentAndAmenities"}
+      - {field: cot in Top 7, source: "units.json:unt-7c8c5824772c.equipmentAndAmenities[ame-3f4a62c3a35c]; knowledge.json:kne-9a1115fd02be"}
+    resolution_mode: autonomous
+    why: >-
+      Answer in Italian (agent translation), request the cot via the cleaning partner on the 02.12 turnover as a job
+      (HOW_WE_WORK §5), say honestly that a high chair is unknown, give no invented parking. No money involved.
+    priority: low
+    sla_first_response: 24h
+    risks:
+      - Top 7 cot is in use if Berger (4 y) or Steiner need it; check bookings first
+    never_claim:
+      - a cot / high chair will be there before the job is accepted
+      - a parking place exists
+    playbook: human_handoff_generic
+
+how_we_work_cases:
+  - {id: HWW-01, title: Late check-out request, guest_category: booking_times, guest_subcategory: late_checkout, resolution_mode: autonomous, why: "Rule-based: check cleaning plan + next arrival; ask cleaning partner before promising; same-day answer. Afternoon only without same-day arrival (then payment link = auditor).", priority: medium, situations: [S06, S05], playbook: human_handoff_generic, never_claim: ["late check-out confirmed before the cleaning job is moved"]}
+  - {id: HWW-02, title: Early check-in request, guest_category: booking_times, guest_subcategory: early_checkin, resolution_mode: autonomous, why: "Possible only when the departure cleaning is finished and no repair is planned. Free vs paid is a known conflict - do not charge; flag.", priority: medium, situations: [S06, S08], playbook: human_handoff_generic, never_claim: ["early check-in is free/paid (pages disagree)"]}
+  - {id: HWW-03, title: Stay longer, guest_category: booking_times, guest_subcategory: extend_stay, resolution_mode: auditor_approval, why: "Availability check is autonomous; a manual booking, price or split stay is approved by a human; remove the old departure cleaning.", priority: medium, situations: [S07], playbook: human_handoff_generic, never_claim: ["extension confirmed before the booking exists"]}
+  - {id: HWW-04, title: Parking space, guest_category: booking_times, guest_subcategory: change_cancel, resolution_mode: autonomous, why: "Hold only with payment link; access instructions only after payment.", priority: low, situations: [S05, S14], playbook: human_handoff_generic, never_claim: ["space booked before payment"]}
+  - {id: HWW-05, title: Baby cot or other item, guest_category: other, guest_subcategory: item_request, resolution_mode: autonomous, why: "Check equipment list, create a job for the cleaning partner. Missing essential item compensation: weekdays Guest Experience, weekends Guest Communication (L1).", priority: low, situations: [S14], playbook: human_handoff_generic, never_claim: ["item delivered before the job is finished"]}
+  - {id: HWW-06, title: Guest cannot get into the flat, guest_category: access_checkin, guest_subcategory: cannot_enter, resolution_mode: autonomous, why: "Remote open / backup code / backup key; stay in contact until inside. If no way in -> human (PM on call, locksmith, move). Child locked in or medical need -> emergency services first.", priority: urgent, situations: [S02], playbook: access_lock_failure, never_claim: ["the door is open remotely without lock event"]}
+  - {id: HWW-07, title: Something in the flat is broken, guest_category: apartment_equipment, guest_subcategory: appliance, resolution_mode: autonomous, why: "Remote fix first, then repair job with priority and due date; PM decides fix/postpone/replace within budget; owner consent over budget.", priority: medium, situations: [S01, S05], playbook: heating_unit_boiler, never_claim: ["technician date or money promised by technician"]}
+  - {id: HWW-08, title: Wi-Fi does not work, guest_category: wifi, guest_subcategory: no_network, resolution_mode: autonomous, why: "Resend credentials, restart router, neighbour Wi-Fi, repair job, L1 compensation. Guide is older than others (outdated KB).", priority: high, situations: [S09], playbook: wifi_outage, never_claim: ["same-day fix"]}
+  - {id: HWW-09, title: Flat not clean on arrival, guest_category: cleaning, guest_subcategory: not_cleaned, resolution_mode: autonomous, why: "Quick clean path is autonomous (photos, cleaning partner, ready time, luggage, café tip). Move or cancel+refund paths -> auditor_approval.", priority: high, situations: [S05], playbook: cleaning_on_arrival, never_claim: ["ready time before the cleaner gives one"]}
+  - {id: HWW-10, title: Move to another flat / double booking, guest_category: other, guest_subcategory: other, resolution_mode: auditor_approval, why: "Hold replacement before telling guest; one option; cancel+refund if no. Moves are protected effects.", priority: high, situations: [S08, S03, S01], playbook: double_booking_relocation, never_claim: ["moved before guest said yes; no answer is not yes"]}
+  - {id: HWW-11, title: Building emergency at night or weekend, guest_category: apartment_equipment, guest_subcategory: heating_ac, resolution_mode: human_escalation, why: "Danger check first; building vs. flat in minutes; first message within 5 min; HV emergency line; update every 30 min; 60 min without plan -> PM lead decides money/move.", priority: urgent, situations: [S04, S01], playbook: hot_water_building_outage, never_claim: ["anyone from Arbio or the cleaning partner will touch heating, hot water, lift or wiring"]}
+
+out_of_scope_or_deferred:
+  - id: payments.duplicate_charge
+    status: removed_from_demo
+    reason: "No duplicate captures in reservations.json (paymentState counts: paid 77, awaiting_charge 8, partially_refunded 6, refunded 2, pending 1, partially_paid 1; totalPaid never exceeds totalPrice), no conversation or email mentions a double charge. Kept as a catalog entry with a generic handoff, no demo, no fixture."
+    replaced_by: S12
+
+# Triage for the HOW_WE_WORK case types (same shape as situations[].triage, keyed by id).
+how_we_work_triage:
+  HWW-01: {default_resolution_mode: autonomous, guest_category_match: [booking_times.late_checkout], approval_triggers: [same_day_arrival_and_past_cleaning_start, paid_extension], minimum_data: [cleaning job time, next arrival same unit], first_reply_intent: can_fix_now}
+  HWW-02: {default_resolution_mode: autonomous, guest_category_match: [booking_times.early_checkin], approval_triggers: [fee_requested (free vs paid conflict)], minimum_data: [departure cleaning status, repair jobs today], first_reply_intent: can_fix_now}
+  HWW-03: {default_resolution_mode: auditor_approval, guest_category_match: [booking_times.extend_stay], minimum_data: [availability same unit, paymentState], first_reply_intent: needs_approval}
+  HWW-04: {default_resolution_mode: autonomous, guest_category_match: [booking_times.change_cancel], minimum_data: [unit/property parking info, extras], first_reply_intent: can_fix_now}
+  HWW-05: {default_resolution_mode: autonomous, guest_category_match: [other.item_request], approval_triggers: [missing_essential_item_compensation_over_L1], minimum_data: [equipmentAndAmenities], first_reply_intent: can_fix_now}
+  HWW-06: {default_resolution_mode: autonomous, guest_category_match: [access_checkin.cannot_enter, access_checkin.code_not_working], hard_escalation_triggers: [child_locked_inside, medical_need, no_backup_and_no_remote_open, night_and_guest_outside], minimum_data: [lock status/battery, access code status, clock], first_reply_intent: can_fix_now}
+  HWW-07: {default_resolution_mode: autonomous, guest_category_match: [apartment_equipment.appliance, apartment_equipment.power_water], hard_escalation_triggers: [gas_smell, water_leak_from_ceiling, electrical_hazard, repair_over_owner_budget], minimum_data: [equipment status, unit technical, owner budget threshold], first_reply_intent: can_fix_now}
+  HWW-08: {default_resolution_mode: autonomous, guest_category_match: [wifi.no_network, wifi.wrong_password, wifi.connected_no_internet, wifi.slow], approval_triggers: [compensation_over_L1], minimum_data: [wifiDetails, intake answers], first_reply_intent: can_fix_now}
+  HWW-09: {default_resolution_mode: autonomous, guest_category_match: [cleaning.not_cleaned, cleaning.incomplete_cleaning, cleaning.missing_linen], approval_triggers: [move_or_cancel_path], minimum_data: [departure job status, cleaning partner hours], first_reply_intent: can_fix_now}
+  HWW-10: {default_resolution_mode: auditor_approval, guest_category_match: [other.other], minimum_data: [overlapping reservations, free units same city], first_reply_intent: needs_approval}
+  HWW-11: {default_resolution_mode: human_escalation, guest_category_match: [apartment_equipment.heating_ac, apartment_equipment.hot_water, apartment_equipment.power_water], hard_escalation_triggers: [anyone_in_danger (emergency services first), building_wide_and_no_known_planned_works, night_or_weekend], minimum_data: [building vs flat (unit technical), clock], first_reply_intent: escalated_person_taking_over}

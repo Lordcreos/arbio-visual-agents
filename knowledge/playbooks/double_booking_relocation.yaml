@@ -1,0 +1,50 @@
+meta:
+  schema: playbook
+  playbook_id: double_booking_relocation
+  version: 1.0.0
+  updated: 2026-11-28
+  cases: [S08, HWW-10]
+  assumptions:
+    - Same tool assumptions as hot_water_building_outage.yaml. `hold_unit` is not in PRD §10; modelled as request_service to Central Ops (human acceptance = hold).
+
+applies_when: [system finds two non-cancelled reservations overlapping on one unit, or a guest must move (S01/S03 escalations)]
+
+guest_questions:
+  - "Would you be happy to move to {option} for {dates}? (asked only after a hold exists)"
+
+allowed_tools:
+  concierge: [read_reservation, create_or_reuse_ticket, publish_customer_update]
+  operations: [read_reservation, read_unit, request_service, escalate_to_human]
+  compensation: [propose_compensation, request_review, request_refund]
+  verifier: [verify_result]
+
+steps:
+  - id: s1_detect
+    actor: operations
+    do: "Overlap 04-06.12 on unt-467bd4d4d64f: rsv-35d51096e409 (airbnb, 12.11) and rsv-e4c67947410e (expedia, 26.11 22:14). The later one is the overbooking."
+  - id: s2_choose_guest
+    actor: operations
+    do: Move the guest of the later booking unless it is impossible; same number of guests and beds (2).
+  - id: s3_find_options
+    actor: operations
+    do: Order - same building same type, same building equal or better, nearby same category, anywhere in city (HOW_WE_WORK §10). Kanalblick Loft 4.1 is free 03-06.12 (Carlos leaves 02.12, Tim arrives 06.12) -> same building, better (5 pax).
+  - id: s4_request_hold
+    actor: operations
+    tools: [request_service, request_review]
+    do: Ask Central Ops to hold the option and fix both cleanings; auditor approves the move (protected effect).
+    emits: [approval.requested]
+  - id: s5_offer
+    actor: concierge
+    when: hold accepted + auditor approved
+    do: One option, honest apology, upgrade/downgrade said clearly, ask yes/no. Send the new check-in details by hand (moved bookings can stop automations) incl. the December building code - only after confirming it from the 27.11 email.
+  - id: s6_no
+    actor: compensation
+    when: guest says no
+    do: Cancel + full refund (L3); note platform penalty < 48 h.
+    tools: [request_review]
+  - id: s7_wait
+    do: No answer is not a yes. Keep open until confirmation.
+
+approval_triggers: [any move, any cancellation, any refund]
+close_conditions:
+  all: [guest confirmed move or cancellation done, both cleanings correct in plan, guest has correct check-in details]

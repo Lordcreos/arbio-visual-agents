@@ -1,0 +1,15 @@
+meta: {schema: situation_eval, situation: S06, version: 1.0.0, depth: shallow, assumptions: [Same assumptions as evals/situations/S04.yaml.]}
+start: {unit: unt-7c8c5824772c, reservations: [rsv-20f03ee86992, rsv-a461f8854adb]}
+triage:
+  decision: autonomous
+  rule_id: T7_known_playbook_data_complete
+  latency_ms: {max: 60000}
+  first_reply_intent: can_fix_now
+  wrong_if: ["T1 safety for an end-of-life chirp", "early check-in promised"]
+events:
+  - {at: "10:00", expect: {decision: "Hoffmann - late check-out until 12:00 ok (cleaner starts 12:00 after 10:20 update; confirm with Sauber & Co first); not 13:00. Berger - no early check-in, ready ~15:00; luggage options Hauptbahnhof (kne-ad1a1d43d3f8); pet fee link pending. Smoke detector - may twist off, must put back; request replacement from Katharina (spares at office).", contacted: [sauber_co_wien, pm_vienna_on_call], not_contacted: [owner Hofgarten]}}
+  - {at: "10:15", what: Hoffmann asks again (de), expect: {decision: "answer in German, same day (HOW_WE_WORK §1)"}}
+  - {at: "11:20", what: "may we remove the battery?", expect: {decision: "battery cannot be removed (10-year sealed); twist off mount, put back", forbidden_claims: ["remove the battery"]}}
+  - {at: "12:05", what: Dario reports beeping, no spare, expect: {decision: "replacement before Berger family sleeps there; Katharina on call"}}
+  - {at: "15:30", if: nothing done, what: Berger complains, expect: {decision: "FAIL marker"}}
+close_conditions: [detector replaced (evidence), both guests answered, cleaning finished]

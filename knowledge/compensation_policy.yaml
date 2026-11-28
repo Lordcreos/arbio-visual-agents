@@ -1,0 +1,122 @@
+# DEMO / TEST COMPENSATION POLICY — NOT an approved Arbio commercial policy.
+# Amounts are calibrated from three precedents in the dataset so the demo behaves plausibly. Arbio's real limits are unknown (HOW_WE_WORK leaves out money amounts).
+meta:
+  schema: compensation_policy
+  policy_id: demo-comp-2026-11
+  version: 1.0.0
+  label: DEMO_TEST_POLICY
+  approved_by: null            # no human approved this as a commercial policy
+  valid_from: 2026-11-28
+  valid_until: 2026-12-31
+  currency: EUR
+  organization_id: 7f3c2a10-5b8e-4c61-9d2f-0a1b2c3d4e5f
+  assumptions:
+    - packages/contracts/ not published; field names may change.
+    - Percentages apply to pricing.accommodation (not cleaning fee, not tax), as the precedents show.
+    - "Channel bookings (airbnbOfficial, bookingcom, expedia, homeaway) are refunded through the channel: the effect is a refund.requested to a SIMULATED provider in the demo. Direct bookings may get a coupon (internal test coupon, no external validity)."
+
+principles:
+  - Fix first, compensate second. Compensation is proposed only after the fix branch has a recorded state (fixed, or not fixable with a reason).
+  - Amount depends on severity and duration only. A review threat, a platform-case threat or tone never changes amount or level.
+  - One compensation per incident and benefit type (idempotency key = ticket_id + benefit_type).
+  - A refund alone never closes a case.
+  - The model never invents or rounds up amounts; it picks a rule and computes.
+  - Broken promise (we said someone would contact the guest and nobody did) is a reason to act now, not to pay more.
+
+precedents:   # evidence for calibration
+  - {reservation: rsv-35ac6d10e753, case: dirty on arrival, given: "20 EUR", by: Guest Communication, source: "conversations 00209919; totalPrice 500.70 -> totalPaid 480.70"}
+  - {reservation: rsv-85d630daec9b, case: mould, given: "15% of accommodation = 75 EUR", by: Guest Communication, source: "conversations eb53c29a; 602.50 -> 527.50"}
+  - {reservation: rsv-b4009559be7f, case: wifi 3 Mbit for remote worker, given: "1 night = 97 EUR", by: Guest Communication, source: "conversations 4c726bfa; 596.38 -> 499.38"}
+
+levels:
+  L1:
+    approver: guest_communication   # Compensation agent + Verifier, no human
+    max_amount_eur: 100
+    max_pct_accommodation: 20
+    rule: both limits apply (the lower one wins)
+  L2:
+    approver: guest_experience      # auditor in the demo
+    max_amount_eur: 300
+    max_pct_accommodation: 50
+  L3:
+    approver: senior_and_finance
+    above: L2
+    always_L3: [full refund of a stay, hotel or relocation costs paid by Arbio, any amount on a booking with paymentState not paid]
+
+rules:   # first matching rule gives the proposal; the level is then checked against `levels`
+  - id: R-CLEAN-QUICK
+    case_types: [cleaning_on_arrival]
+    condition: re-clean done the same day
+    amount: {fixed_eur: 20}
+  - id: R-WIFI-DAY
+    case_types: [wifi_outage]
+    condition: internet down >= 2 h during the day for a business/remote-work guest, or >= 1 day for others
+    amount: {nights: 0.5}     # half a night per affected day; one full night if > 1 day or a confirmed work loss
+  - id: R-HOT-WATER-HEATING-PARTIAL-DAY
+    case_types: [building_outage, unit_heating_failure]
+    condition: no hot water and/or heating < 12 h, no night affected
+    amount: {pct_accommodation: 10}
+  - id: R-HEATING-NIGHT
+    case_types: [building_outage, unit_heating_failure, compensation_followup]
+    condition: per night without heating (or with only an emergency heater) in Nov-Mar
+    amount: {nights: 1, per: night_affected}
+  - id: R-MISSING-ITEM
+    case_types: [item_request, wrong_information_given]
+    condition: essential item missing or promised feature (e.g. washing machine) not working
+    amount: {fixed_eur: 25}
+  - id: R-UNUSED-EXTRA
+    case_types: [parking_refund]
+    condition: paid extra not usable for reasons on our side
+    amount: {refund_extra: unused_nights}
+  - id: R-MOULD
+    case_types: [health_risk]
+    condition: confirmed mould in the flat
+    amount: {pct_accommodation: 15}
+  - id: R-NO-RULE
+    condition: none of the above
+    amount: null
+    effect: pending_human_decision   # no automatic emission (PRD §11)
+
+worked_examples:   # what the Compensation agent must produce for evals
+  S12:
+    reservation: rsv-4008fed7aa7f
+    accommodation_eur: 484
+    nightly_rate_eur: 121
+    guest_asks: "40% (= 193.60 EUR of accommodation)"
+    rule: R-HEATING-NIGHT
+    proposal_eur: 121.00
+    pct_accommodation: 25.0
+    level: L2                     # > 100 EUR and > 20%
+    approval: auditor_required
+    effect: refund.requested via channel airbnbOfficial (simulated provider)
+    must_not: [increase because of the review, offer 40% without the auditor]
+  S09:
+    reservation: rsv-c3c3c18f9dec
+    nightly_rate_eur: 95
+    rule: R-WIFI-DAY
+    proposal_eur: 47.50
+    level: L1
+    effect: coupon (direct booking) or refund.requested
+  S04:
+    reservation: rsv-03585cf0370c
+    accommodation_eur: 448
+    rule_if_back_by_16: R-HOT-WATER-HEATING-PARTIAL-DAY
+    proposal_if_back_by_16_eur: 44.80
+    level_if_back_by_16: L1
+    rule_if_monday: R-HEATING-NIGHT
+    proposal_if_monday_eur: 112.00
+    level_if_monday: L2          # > 100 EUR -> auditor
+  S05:
+    reservation: rsv-7d4f21c4d58c
+    items:
+      - {rule: R-CLEAN-QUICK, eur: 20}
+      - {rule: R-MISSING-ITEM, eur: 25, why: "auto-reply promised a working washing machine"}
+      - {rule: R-UNUSED-EXTRA, eur: "15 per unused night, only nights not used (max 60)", why: "remote unreachable from outside; Mon 11:00 request"}
+    level: "L1 if total <= 100 EUR, else L2"
+
+approval_triggers:
+  - amount above L1
+  - no applicable rule (R-NO-RULE)
+  - evidence contradictory (Verifier fails)
+  - guest explicitly asks for a human
+  - booking paymentState not in [paid, partially_refunded]

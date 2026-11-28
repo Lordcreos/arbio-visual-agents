@@ -1,0 +1,41 @@
+meta:
+  schema: playbook
+  playbook_id: human_handoff_generic
+  version: 1.0.0
+  updated: 2026-11-28
+  cases: [S03, S06, S07, S10, S11, S13, S14, HWW-01, HWW-02, HWW-03, HWW-04, HWW-05, payments.duplicate_charge]
+  assumptions:
+    - Same tool assumptions as hot_water_building_outage.yaml.
+    - These cases are covered with a shallow, safe flow in v1. Case-specific notes are in cases.yaml and evals; dedicated playbooks come in v2 if time allows.
+
+guest_questions: [What happened and since when?, Is anyone in danger or unwell?, What would help you most right now?]
+
+allowed_tools:
+  concierge: [read_reservation, read_unit, read_knowledge, create_or_reuse_ticket, delegate_task, publish_customer_update, escalate_to_human]
+  operations: [read_unit, read_knowledge, read_jobs, read_reservation, request_service, escalate_to_human]
+  compensation: [propose_compensation, request_review]
+  verifier: [verify_result]
+
+steps:
+  - id: s1_triage
+    actor: concierge
+    do: Apply triage.yaml within 60 s and send the matching first reply. Safety line first if T1.
+  - id: s2_brief
+    actor: operations
+    do: Build a decision card for the routed team (routing.yaml) - facts with sources, conflicts, options, what the guest asked, deadlines (e.g. S03 "before 18:00").
+    tools: [escalate_to_human, request_service]
+  - id: s3_autonomous_parts
+    actor: concierge
+    do: >-
+      Do the parts that are safe without a person, e.g. S06 late check-out until 12:00 (cleaner starts 12:00) and no early check-in;
+      smoke detector - may be twisted off the mount, must be put back (kne-43feb2ed2cf0); S10 factual house-rules reminder; S13 "no pets" in German;
+      S14 answer in Italian, request cot via job, no invented parking/high chair.
+    tools: [publish_customer_update, request_service]
+  - id: s4_keep_informed
+    actor: concierge
+    do: Tell the guest the real waiting state and owner team; update before any deadline the guest named.
+  - id: s5_resume
+    do: When the human releases control, continue only valid tasks from confirmed state.
+
+close_conditions:
+  all: [human or team recorded the outcome, guest informed]

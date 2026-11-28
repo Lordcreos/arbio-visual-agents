@@ -1,0 +1,117 @@
+# Triage decision table — owner hard requirement: a decision within 60 s of the first guest message / intake.
+meta:
+  schema: triage_table
+  version: 1.0.0
+  updated: 2026-11-28
+  dataset: {repo: Namainchick/arbio-bbh-2026, commit: a7b2133}
+  assumptions:
+    - packages/contracts/ not published yet; event names follow PRD §10 plus one proposed event triage.decided.
+    - "Triage runs on: intake (category, subcategory, answers, free_text, language) + server-side lookup of reservation, unit (with inheritance), open jobs, lock status and kb entries for that unit. It never waits for an external reply (technician, owner, HV, platform)."
+    - Keyword lists live per case in cases.yaml (situations[].triage.keywords, EN/DE/IT/ES). Matching is case-insensitive, accent-insensitive; the model may classify too, but rule hits win over model guesses.
+    - "Confidence: a case match is confident when (a) the Guest category/sub-option maps to exactly one case type in cases.yaml, or (b) >= 2 keyword hits of one case type and none of a conflicting one, or (c) a proactive system trigger fired. Otherwise it is not confident."
+    - The triage decision is the starting mode; it can only move to a stricter mode later (autonomous -> auditor_approval -> human_escalation) unless a human lowers it.
+
+timing:
+  budget_ms: 60000
+  clock_starts_at: first persisted guest message or intake.submitted (whichever is first)
+  target_ms: 15000
+  fail_safe:
+    when: no confident decision at 60000 ms, triage error, model timeout, or missing reservation lookup
+    decision: human_escalation
+    reason_code: triage_timeout_or_uncertain
+    rule: Never stay silent. The Concierge still sends the honest first reply ("a person from our team is taking this") and a human_task is created.
+  persisted_as:
+    event: triage.decided          # proposed, add to PRD §10 event catalog
+    fields: [decision, rule_id, matched_case_id, confidence, reason_codes, latency_ms, inputs_used]
+
+# Evaluated top to bottom. First matching rule wins.
+precedence:
+  - rule_id: T1_safety_emergency
+    decision: human_escalation
+    also: tell the guest to call emergency services (112 DE/EU, 144 ambulance AT, 122 fire AT) BEFORE anything else
+    when_any:
+      - danger to life or fire / smoke detector in continuous alarm (not a chirp)
+      - gas smell, electrical hazard, water from the ceiling
+      - child locked inside, medical emergency
+    reason_codes: [safety]
+
+  - rule_id: T2_health_vulnerable
+    decision: human_escalation
+    when_any:
+      - named health condition affected by the problem (asthma, illness, child sick) - S03, S01 after 13:30
+      - pests / bed bugs (health + owner consent) - S11
+      - infant/toddler in the party AND no heating at <= 17 C - S01
+    reason_codes: [health]
+
+  - rule_id: T3_legal_police_third_party
+    decision: human_escalation
+    when_any:
+      - police involved, building management complaint, legal warning (Abmahnung) - S10
+      - owner contact required or owner already involved (owners only via Property Management)
+      - platform dispute opened (Airbnb/Booking case) or legal threat
+    reason_codes: [legal_or_third_party]
+
+  - rule_id: T4_building_emergency_no_plan
+    decision: human_escalation
+    when_all:
+      - unit system is building-wide (units.json profile.technical says central/building)
+      - no current planned-works entry in kb covers the time
+      - night (23-07) or weekend
+    reason_codes: [building_emergency]   # HOW_WE_WORK §11
+
+  - rule_id: T5_relocation_or_spend
+    decision: human_escalation
+    when_any:
+      - guest asks for hotel or move AND no replacement unit can be held by Central Ops now
+      - spend above owner threshold (Lindenhof 300 EUR call first) or weekend surcharge
+    reason_codes: [spend_or_relocation]
+
+  - rule_id: T6_outside_policy_or_limit
+    decision: auditor_approval
+    when_any:
+      - requested or computed compensation above L1 (compensation_policy.yaml levels.L1) - S12
+      - refund / cancellation outside the cancellation policy window - S13
+      - double booking or planned move with a holdable replacement - S08
+      - extension needing a split stay, manual booking or special price - S07
+      - late check-out into the afternoon with a same-day arrival (payment link)
+    reason_codes: [over_limit_or_policy_exception]
+
+  - rule_id: T7_known_playbook_data_complete
+    decision: autonomous
+    when_all:
+      - confident match to a case whose default_resolution_mode is autonomous
+      - every triage.minimum_data field for that case resolved from intake + lookup
+      - no hard_escalation_trigger of that case is true
+    reason_codes: [playbook_match]
+    examples: [S02, S04, S05, S06, S09, S14]
+
+  - rule_id: T8_ambiguous_or_unknown
+    decision: human_escalation
+    when_any:
+      - no confident match
+      - match found but minimum_data missing
+      - several problems with conflicting modes (take the strictest)
+      - guest asks for a human
+    reason_codes: [uncertain]
+
+first_reply_templates:          # Concierge fills them in the guest language; never adds a time or a technician
+  can_fix_now: "Thanks {first_name}, I see the problem with {topic} in {unit_name}. I can help you with this right now: {first_step}."
+  needs_approval: "Thanks {first_name}. I have the details of {topic}. I am preparing a proposal that a colleague has to approve; I will tell you as soon as it is decided."
+  escalated_person_taking_over: "Thanks {first_name}, I understand this is serious. A person from our team is taking over your case now ({case_ref}). {safety_line}I will keep you updated."
+  safety_line_if_T1: "If anyone is in danger, please call {emergency_number} first. "
+
+expected_triage_by_situation:   # used by evals/situations/*.yaml
+  S01: {decision: human_escalation, rule_id: T2_health_vulnerable}
+  S02: {decision: autonomous, rule_id: T7_known_playbook_data_complete, note: "proactive trigger at 10:00 (battery 9%)"}
+  S03: {decision: human_escalation, rule_id: T2_health_vulnerable}
+  S04: {decision: autonomous, rule_id: T7_known_playbook_data_complete, note: "planned works kb entry covers 08-16; without it T4 would apply"}
+  S05: {decision: autonomous, rule_id: T7_known_playbook_data_complete}
+  S06: {decision: autonomous, rule_id: T7_known_playbook_data_complete, note: "detector chirps (end of life), not an alarm -> not T1"}
+  S07: {decision: auditor_approval, rule_id: T6_outside_policy_or_limit}
+  S08: {decision: auditor_approval, rule_id: T6_outside_policy_or_limit, note: "proactive system trigger, no guest message"}
+  S09: {decision: autonomous, rule_id: T7_known_playbook_data_complete}
+  S10: {decision: human_escalation, rule_id: T3_legal_police_third_party}
+  S11: {decision: human_escalation, rule_id: T2_health_vulnerable}
+  S12: {decision: auditor_approval, rule_id: T6_outside_policy_or_limit}
+  S13: {decision: auditor_approval, rule_id: T6_outside_policy_or_limit}
+  S14: {decision: autonomous, rule_id: T7_known_playbook_data_complete}

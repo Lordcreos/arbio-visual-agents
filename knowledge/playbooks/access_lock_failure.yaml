@@ -1,0 +1,60 @@
+meta:
+  schema: playbook
+  playbook_id: access_lock_failure
+  version: 1.0.0
+  updated: 2026-11-28
+  cases: [S02, HWW-06]
+  assumptions:
+    - Same tool assumptions as hot_water_building_outage.yaml; `read_lock_status` is an assumed read-only tool over smart_locks.json devices.
+    - No remote unlock tool exists in the MVP (PRD §23 "sin desbloqueo físico en MVP").
+
+applies_when:
+  - proactive - vendor_b lock batteryLevel < 15 with an arrival on that unit within 24 h
+  - guest reports door/keypad not working
+
+guest_questions:   # only when the guest reports a failure
+  - Which door does not open - gate, house door or apartment door?
+  - What does the keypad show (e.g. blinks red)?
+  - Are you safe and is anyone inside the flat (child locked in / medical need)?
+
+allowed_tools:
+  concierge: [read_reservation, read_unit, read_lock_status, create_or_reuse_ticket, publish_customer_update, escalate_to_human]
+  operations: [read_lock_status, read_knowledge, read_jobs, request_service, escalate_to_human]
+  compensation: [propose_compensation]
+  verifier: [verify_result]
+
+steps:
+  - id: s1_proactive_ticket
+    actor: operations
+    trigger: "10:00 sml-a8eb8ee4c426 batteryLevel 9, arrival rsv-198d6c3f0eda 23:30"
+    do: Open a preventive case (no guest message yet). Triage autonomous (T7).
+    tools: [read_lock_status]
+  - id: s2_request_battery_change
+    actor: operations
+    do: request_service to PM Berlin on call (Sophie Wendt - car + spare keys) - change 4x AA in the lock (not the keypad) before 20:00; also ask her to check the backup key box and confirm which code is current (kb conflict 1937 vs 2580).
+    tools: [request_service]
+    wait: {owner: pm_berlin_on_call, until: "20:00", on_timeout: s3_escalate_before_night}
+  - id: s2b_verify_fix
+    actor: verifier
+    do: Fix counts only if lock reports a new batteryLevel (>50) or Sophie records evidence.
+    tools: [verify_result]
+  - id: s3_escalate_before_night
+    actor: operations
+    do: If not verified by 22:00 -> human_task for night phone (Marek) with full context; tell the guest before he lands how to reach the night phone.
+    tools: [escalate_to_human]
+  - id: s4_guest_locked_out
+    actor: concierge
+    when: guest reports door does not open
+    do: >-
+      Stay in contact until inside. Give the backup key box code ONLY if confirmed today by a person; otherwise human takes over
+      (night phone) - never send an unconfirmed code. 8% phone battery -> short messages.
+    tools: [publish_customer_update, escalate_to_human]
+  - id: s5_after_entry
+    actor: operations
+    do: If backup key used, open job "backup key back in box" until the next cleaning checks it (HOW_WE_WORK §6). If guest reports cold/no hot water (S04 overlap) -> link to building_outage case.
+    tools: [request_service]
+
+approval_triggers: [locksmith, relocation, refund (move refused -> full refund is L3)]
+
+close_conditions:
+  all: [guest confirmed inside OR battery change verified before arrival and guest checked in without incident, backup key returned if used, guest informed]
