@@ -2,15 +2,20 @@ import type { TranslationDictionary } from './en';
 import { auditEs } from './es/audit';
 import { guestEs } from './es/guest';
 import { guestCatalogEs } from './es/guest-catalog';
+import { guestStatusEs } from './es/guest-status';
 
 export const es: TranslationDictionary = {
   ...auditEs,
   ...guestEs,
   ...guestCatalogEs,
+  ...guestStatusEs,
   // App & shell
   'app.name': 'Arbio Visual Agents',
   'app.skip_to_content': 'Saltar al contenido principal',
   'app.loading': 'Cargando…',
+  'app.menu': 'Menú',
+  'app.menu_open': 'Abrir menú',
+  'app.menu_close': 'Cerrar menú',
   'app.sign_out': 'Cerrar sesión',
   'app.language_label': 'Idioma',
   'app.theme_label': 'Tema',
@@ -43,7 +48,10 @@ export const es: TranslationDictionary = {
   'login.email_label': 'Correo electrónico',
   'login.email_placeholder': 'tu@ejemplo.com',
   'login.send_code': 'Enviar código',
+  'login.send_code_in': 'Enviar código en {{seconds}} s',
   'login.sending_code': 'Enviando código…',
+  'login.cooldown_active': 'Ya se pidió un código para este correo. Espera {{seconds}} s antes de pedir otro.',
+  'login.already_have_code': 'Ya tengo el código',
   'login.code_label': 'Código de 6 dígitos',
   'login.code_placeholder': '000000',
   'login.code_hint': 'Introduce o pega el código de 6 dígitos enviado a tu correo.',
@@ -141,6 +149,7 @@ export const es: TranslationDictionary = {
   'errors.otp_incomplete': 'Introduce el código de 6 dígitos.',
   'errors.otp_invalid_or_expired': 'Ese código no es válido o ha caducado. Solicita uno nuevo e inténtalo de nuevo.',
   'errors.otp_rate_limited': 'Demasiadas solicitudes de código. Espera antes de intentarlo de nuevo.',
+  'errors.otp_rate_limited_retry': 'Demasiadas solicitudes de código. Espera {{seconds}} s antes de intentarlo de nuevo.',
   'errors.otp_send_failed': 'No se pudo enviar el código de acceso. Inténtalo de nuevo.',
   'errors.auth_failed': 'Error de autenticación. Inténtalo de nuevo.',
   'errors.unknown': 'Ocurrió un error inesperado.',

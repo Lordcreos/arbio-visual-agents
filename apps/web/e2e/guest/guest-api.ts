@@ -74,10 +74,10 @@ export const reservations = GuestReservationsResponse.parse({
   ],
 });
 
-/** S04-like case: building heating, local team requested (not confirmed), gesture under review. */
+/** Building-heating case: building heating, local team requested (not confirmed), gesture under review. */
 export const liveCase = PublicCase.parse({
   id: IDS.case,
-  reference: 'AV-S04-0281',
+  reference: 'AV-2611-0281',
   category: 'apartment_equipment',
   subcategory: 'hot_water',
   status: 'service_requested',
@@ -87,7 +87,7 @@ export const liveCase = PublicCase.parse({
   refunds: [],
   humanInControl: false,
   messages: [
-    { id: 'a0415d77-3061-4d84-8fa1-6cbd4e5f6a05', author: 'system', channel: 'chat', body: 'Case opened · AV-S04-0281', seq: 1, createdAt: '2026-11-28T10:03:00+01:00' },
+    { id: 'a0415d77-3061-4d84-8fa1-6cbd4e5f6a05', author: 'system', channel: 'chat', body: 'Case opened · AV-2611-0281', seq: 1, createdAt: '2026-11-28T10:03:00+01:00' },
     {
       id: 'b1526e88-4172-4e95-90b2-7dce5f6a7b06',
       author: 'assistant',
@@ -232,7 +232,7 @@ export async function setupGuest(page: Page, opts: SetupGuestOptions = {}): Prom
   return counters;
 }
 
-/** Walks the intake to a given step on the real catalog (S04: no hot water). */
+/** Walks the intake to a given step on the real catalog (no hot water). */
 export async function walkIntake(page: Page, until: 'questions' | 'check' | 'channel', labels = EN): Promise<void> {
   await page.getByRole('button', { name: new RegExp(labels.category) }).click();
   await page.getByRole('button', { name: new RegExp(labels.subcategory) }).click();

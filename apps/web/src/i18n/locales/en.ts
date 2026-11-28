@@ -1,15 +1,20 @@
 import { auditEn } from './en/audit';
 import { guestEn } from './en/guest';
 import { guestCatalogEn } from './en/guest-catalog';
+import { guestStatusEn } from './en/guest-status';
 
 export const en = {
   ...auditEn,
   ...guestEn,
   ...guestCatalogEn,
+  ...guestStatusEn,
   // App & shell
   'app.name': 'Arbio Visual Agents',
   'app.skip_to_content': 'Skip to main content',
   'app.loading': 'Loading…',
+  'app.menu': 'Menu',
+  'app.menu_open': 'Open menu',
+  'app.menu_close': 'Close menu',
   'app.sign_out': 'Sign out',
   'app.language_label': 'Language',
   'app.theme_label': 'Theme',
@@ -42,7 +47,10 @@ export const en = {
   'login.email_label': 'Email',
   'login.email_placeholder': 'you@example.com',
   'login.send_code': 'Send code',
+  'login.send_code_in': 'Send code in {{seconds}}s',
   'login.sending_code': 'Sending code…',
+  'login.cooldown_active': 'A code was already requested for this email. Wait {{seconds}}s before requesting another.',
+  'login.already_have_code': 'I already have the code',
   'login.code_label': '6-digit code',
   'login.code_placeholder': '000000',
   'login.code_hint': 'Enter or paste the 6-digit code sent to your email.',
@@ -140,6 +148,7 @@ export const en = {
   'errors.otp_incomplete': 'Enter the 6-digit code.',
   'errors.otp_invalid_or_expired': 'That code is invalid or has expired. Request a new code and try again.',
   'errors.otp_rate_limited': 'Too many code requests. Please wait before trying again.',
+  'errors.otp_rate_limited_retry': 'Too many code requests. Please wait {{seconds}}s before trying again.',
   'errors.otp_send_failed': 'Could not send the sign-in code. Please try again.',
   'errors.auth_failed': 'Authentication failed. Please try again.',
   'errors.unknown': 'An unexpected error occurred.',

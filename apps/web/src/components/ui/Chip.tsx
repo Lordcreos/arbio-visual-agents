@@ -11,11 +11,11 @@ import { cn } from '../../lib/cn';
 export type ChipTone = 'neutral' | 'waiting' | 'success' | 'changed' | 'blocked';
 
 const TONE_CLASSES: Readonly<Record<ChipTone, string>> = {
-  neutral: 'bg-surface-sunken text-text-muted',
-  waiting: 'bg-waiting-tint text-waiting',
-  success: 'bg-success-tint text-success',
-  changed: 'bg-changed-tint text-changed-text',
-  blocked: 'bg-blocked text-on-blocked',
+  neutral: 'border-border bg-surface-sunken text-text-muted',
+  waiting: 'border-border bg-waiting-tint text-waiting',
+  success: 'border-success/30 bg-success-tint text-success',
+  changed: 'border-changed/35 bg-changed-tint text-changed-text',
+  blocked: 'border-blocked bg-blocked text-on-blocked',
 };
 
 export interface ChipProps {
@@ -29,8 +29,8 @@ export function Chip({ tone = 'neutral', children, className }: ChipProps) {
     <span
       data-tone={tone}
       className={cn(
-        'inline-flex items-center rounded-sm px-2 py-1 font-code text-[12.5px] leading-tight font-semibold',
-        'transition-colors duration-[180ms] motion-reduce:transition-none',
+        'inline-flex items-center gap-1.5 rounded-sm border px-2.5 py-1 font-code text-xs leading-tight font-semibold tracking-[0.02em] tabular-nums',
+        'transition-colors duration-150 ease-standard motion-reduce:transition-none',
         TONE_CLASSES[tone],
         className,
       )}
@@ -43,7 +43,7 @@ export function Chip({ tone = 'neutral', children, className }: ChipProps) {
 /** Small "test provider" tag required on every simulated service, benefit and refund (PRD §18). */
 export function SimulatedTag({ children }: { readonly children: ReactNode }) {
   return (
-    <span className="inline-flex items-center rounded-xs border border-dashed border-border-strong px-1.5 py-0.5 text-[11px] font-bold tracking-[0.06em] text-text-muted uppercase">
+    <span className="inline-flex items-center rounded-xs border border-dashed border-border-strong bg-surface-sunken/70 px-1.5 py-0.5 font-code text-[11px] font-semibold tracking-[0.06em] text-text-muted uppercase">
       {children}
     </span>
   );

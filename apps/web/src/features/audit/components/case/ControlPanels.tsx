@@ -14,15 +14,21 @@ export function TakeControlButton({
 }) {
   const { t } = useI18n();
   return (
-    <Button variant="quiet" disabled={pending !== null} onClick={onTake}>
+    <Button
+      variant="quiet"
+      size="sm"
+      disabled={pending !== null}
+      onClick={onTake}
+      className="font-board text-[15px] tracking-[0.06em] uppercase"
+    >
       {pending === 'takeover' ? t('audit.control.taking') : t('audit.control.take')}
     </Button>
   );
 }
 
 /**
- * Human-in-control banner (AC16): board colour with a 3px signal rule, what it means, and the
- * hand-back form (summary required). The composer is only rendered in this state.
+ * Human-in-control banner (AC16): sticky board-colour bar with a 3px signal rule, what it means,
+ * and the hand-back form (summary required). The composer is only rendered in this state.
  */
 export function ControlBanner({
   pending,
@@ -64,31 +70,38 @@ export function ControlBanner({
     <div className="flex flex-col gap-4">
       <section
         aria-labelledby="control-banner-title"
-        className="sticky top-0 z-[var(--z-control-banner)] rounded-lg border-b-[3px] border-signal bg-board px-6 py-3 text-board-text shadow-raised"
+        className="audit-z-control sticky top-0 rounded-lg border border-board-border border-b-[3px] border-b-signal bg-board px-6 py-3.5 text-board-text shadow-raised"
       >
         <div className="flex flex-wrap items-center justify-between gap-3">
-          <div className="min-w-0">
-            <h2
-              id="control-banner-title"
-              className="font-board text-[19px] font-bold tracking-[0.06em] text-signal uppercase"
-            >
-              {t('audit.control.banner_title')}
-            </h2>
-            <p className="text-sm text-board-text-muted">{t('audit.control.banner_body')}</p>
+          <div className="flex min-w-0 items-start gap-3">
+            <span aria-hidden="true" className="mt-1.5 size-2.5 shrink-0 rounded-full bg-signal" />
+            <div className="min-w-0">
+              <h2
+                id="control-banner-title"
+                className="font-board text-[19px] leading-tight font-bold tracking-[0.06em] text-signal uppercase"
+              >
+                {t('audit.control.banner_title')}
+              </h2>
+              <p className="mt-0.5 text-sm text-board-text-muted">{t('audit.control.banner_body')}</p>
+            </div>
           </div>
           {!handingBack && (
             <button
               type="button"
               onClick={() => setHandingBack(true)}
               disabled={pending !== null}
-              className="min-h-11 rounded-md border border-signal px-4 text-sm font-bold text-signal hover:bg-board-raised disabled:opacity-45"
+              className="min-h-11 rounded-md border border-signal bg-board-raised px-4 font-board text-[15px] font-bold tracking-[0.06em] text-signal uppercase transition-colors duration-[180ms] hover:bg-board-high disabled:opacity-45 motion-reduce:transition-none"
             >
               {t('audit.control.hand_back')}
             </button>
           )}
         </div>
         {handingBack && (
-          <form onSubmit={handleRelease} noValidate className="mt-3 flex flex-col gap-3 rounded-md bg-surface-raised p-3 text-text">
+          <form
+            onSubmit={handleRelease}
+            noValidate
+            className="mt-3.5 flex flex-col gap-3 rounded-md border border-border bg-surface-raised p-4 text-text"
+          >
             <TextField
               label={t('audit.control.handback_label')}
               value={summary}
@@ -113,7 +126,7 @@ export function ControlBanner({
 
       <form
         onSubmit={handleSend}
-        className="flex flex-col gap-2 rounded-lg border-2 border-signal bg-surface-raised p-4"
+        className="flex flex-col gap-3 rounded-lg border-2 border-signal bg-surface-raised p-5 shadow-raised"
       >
         <TextField label={t('audit.composer.label')} value={draft} onChange={setDraft} maxLength={4000} rows={3} />
         <Button type="submit" className="self-end" disabled={pending !== null || draft.trim().length === 0}>
@@ -154,9 +167,15 @@ export function EscalatePanel({
   };
 
   return (
-    <section aria-labelledby="escalate-heading" className="flex flex-col gap-3 rounded-lg border border-border bg-surface-raised p-5">
+    <section
+      aria-labelledby="escalate-heading"
+      className="flex flex-col gap-3 rounded-lg border border-border bg-surface-raised p-5 shadow-raised"
+    >
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <h2 id="escalate-heading" className="font-board text-[17px] font-bold tracking-[0.08em] uppercase">
+        <h2
+          id="escalate-heading"
+          className="font-board text-[17px] font-bold tracking-[0.08em] text-text-muted uppercase"
+        >
           {t('audit.escalate.heading')}
         </h2>
         {!open && (
@@ -166,7 +185,7 @@ export function EscalatePanel({
         )}
       </div>
       {open && (
-        <form onSubmit={handleSubmit} noValidate className="flex flex-col gap-3">
+        <form onSubmit={handleSubmit} noValidate className="flex flex-col gap-3 border-t border-border pt-3">
           <TextField
             label={t('audit.escalate.queue_label')}
             value={queue}

@@ -18,11 +18,12 @@ test.describe('Guest intake and case (WP-P2 / WP-P3)', () => {
     await page.goto(`/guest/case/${IDS.case}`);
     const log = page.getByRole('log', { name: 'Conversation' });
     await expect(log).toContainText("We'd really like to shower before that.");
-    await expect(page.getByText('Repair visit: requested, not confirmed yet')).toBeVisible();
+    const pass = page.getByRole('article', { name: 'Your case pass' });
+    await expect(pass.getByText('Repair visit: requested, not confirmed yet')).toBeVisible();
 
     await page.reload();
     await expect(log).toContainText("We'd really like to shower before that.");
-    await expect(page.getByText('AV-S04-0281').first()).toBeVisible();
+    await expect(page.getByText('AV-2611-0281').first()).toBeVisible();
   });
 
   test('case load failure shows an honest error with retry', { tag: ['@e2e', '@guest'] }, async ({ page }) => {

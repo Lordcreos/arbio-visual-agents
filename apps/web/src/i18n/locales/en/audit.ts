@@ -204,6 +204,8 @@ export const auditEn = {
   'audit.event.stay_change.proposed': 'Stay change proposed',
   'audit.event.stay_change.applied': 'Stay change applied',
   'audit.event.unit.hold_requested': 'Unit hold requested',
+  'audit.event.guest.human_requested': 'Guest asked for a person',
+  'audit.event.guest.resolution_feedback': 'Guest resolution feedback',
   'audit.event.fact.updated': 'Case fact updated',
   'audit.event.kb.conflict_flagged': 'Knowledge conflict flagged',
 

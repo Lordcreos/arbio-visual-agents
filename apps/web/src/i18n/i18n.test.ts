@@ -3,6 +3,7 @@ import {
   AGENT_STATUSES,
   AGENTS,
   API_ERROR_CODES,
+  GUEST_NOTIFICATION_KINDS,
   PUBLIC_CASE_STATUSES,
   UI_LOCALES,
 } from '@arbio/contracts';
@@ -74,6 +75,13 @@ describe('i18n dictionaries (en/es/de parity)', () => {
   it('covers all contract PUBLIC_CASE_STATUSES (guest.status.*) keys in every locale', () => {
     for (const status of PUBLIC_CASE_STATUSES) {
       const key = `guest.status.${status}`;
+      expect(isTranslationKey(key), `missing ${key}`).toBe(true);
+    }
+  });
+
+  it('covers all contract GUEST_NOTIFICATION_KINDS (guest.notification.*) keys in every locale', () => {
+    for (const kind of GUEST_NOTIFICATION_KINDS) {
+      const key = `guest.notification.${kind}`;
       expect(isTranslationKey(key), `missing ${key}`).toBe(true);
     }
   });

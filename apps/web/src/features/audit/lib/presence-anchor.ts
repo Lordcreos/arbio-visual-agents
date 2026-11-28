@@ -62,16 +62,16 @@ export interface PresenceLayout {
 /**
  * Geometry constants aligned with DESIGN.md › Presence tab & Layout:
  * - Gutter above every card is 28px (--gutter-presence).
- * - Tab is 20px tall, docked 4px above card top edge → 4px clear below card above, never overlaps card text.
- * - Multiple agents line up right-to-left 8px from the card's right edge with 4px gap.
+ * - Tab is 22px tall, docked 4px above card top edge → 2px clear below card above, never overlaps card text.
+ * - Multiple agents line up right-to-left 8px from the card's right edge with 5px gap.
  * - Focus ring sits 3px outside the card's border so it never touches card text.
  */
 export const PRESENCE_GEOMETRY = {
-  tabHeight: 20,
-  tabGap: 4,
+  tabHeight: 22,
+  tabGap: 5,
   tabRightInset: 8,
   tabVerticalGap: 4,
-  defaultTabWidth: 46,
+  defaultTabWidth: 58,
   ringOutset: 3,
 } as const;
 

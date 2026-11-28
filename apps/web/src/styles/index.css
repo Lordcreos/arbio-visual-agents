@@ -8,53 +8,53 @@
  */
 @theme {
   /* Surfaces */
-  --color-surface: oklch(0.955 0.006 250);
-  --color-surface-raised: oklch(0.993 0.003 90);
-  --color-surface-sunken: oklch(0.925 0.008 250);
+  --color-surface: oklch(0.958 0.005 250);
+  --color-surface-raised: oklch(0.996 0.002 90);
+  --color-surface-sunken: oklch(0.93 0.007 250);
 
   /* Text */
-  --color-text: oklch(0.2 0.022 260);
-  --color-text-muted: oklch(0.43 0.02 260);
-  --color-text-subtle: oklch(0.53 0.018 260);
+  --color-text: oklch(0.185 0.022 260);
+  --color-text-muted: oklch(0.42 0.02 260);
+  --color-text-subtle: oklch(0.52 0.018 260);
 
   /* Lines & focus */
-  --color-border: oklch(0.86 0.01 260);
-  --color-border-strong: oklch(0.74 0.014 260);
-  --color-focus: oklch(0.55 0.18 255);
+  --color-border: oklch(0.87 0.009 260);
+  --color-border-strong: oklch(0.745 0.013 260);
+  --color-focus: oklch(0.54 0.18 255);
 
   /* Accent */
-  --color-accent: oklch(0.2 0.022 260);
-  --color-accent-hover: oklch(0.29 0.024 260);
-  --color-on-accent: oklch(0.993 0.003 90);
+  --color-accent: oklch(0.185 0.022 260);
+  --color-accent-hover: oklch(0.275 0.024 260);
+  --color-on-accent: oklch(0.996 0.002 90);
 
   /* Board */
-  --color-board: oklch(0.205 0.026 262);
-  --color-board-raised: oklch(0.25 0.028 262);
-  --color-board-high: oklch(0.3 0.028 262);
-  --color-board-border: oklch(0.34 0.026 262);
-  --color-board-text: oklch(0.95 0.012 85);
-  --color-board-text-muted: oklch(0.76 0.02 262);
-  --color-signal: oklch(0.83 0.155 80);
-  --color-on-signal: oklch(0.205 0.026 262);
+  --color-board: oklch(0.185 0.026 262);
+  --color-board-raised: oklch(0.232 0.028 262);
+  --color-board-high: oklch(0.285 0.028 262);
+  --color-board-border: oklch(0.325 0.025 262);
+  --color-board-text: oklch(0.955 0.011 85);
+  --color-board-text-muted: oklch(0.76 0.018 262);
+  --color-signal: oklch(0.825 0.155 78);
+  --color-on-signal: oklch(0.185 0.026 262);
 
   /* State: changed / alert (ONLY for "changed since last Seen") */
   --color-changed: oklch(0.66 0.2 38);
-  --color-changed-text: oklch(0.5 0.17 38);
-  --color-changed-tint: oklch(0.66 0.2 38 / 0.14);
+  --color-changed-text: oklch(0.49 0.17 38);
+  --color-changed-tint: oklch(0.66 0.2 38 / 0.13);
   --color-changed-on-board: oklch(0.74 0.17 42);
   --color-changed-tint-board: oklch(0.66 0.2 38 / 0.22);
   --color-alert: var(--color-changed);
   --color-alert-text: var(--color-changed-text);
 
   /* State: success / waiting / blocked / human */
-  --color-success: oklch(0.52 0.12 155);
-  --color-success-tint: oklch(0.52 0.12 155 / 0.12);
-  --color-waiting: oklch(0.48 0.02 260);
-  --color-waiting-tint: oklch(0.925 0.008 250);
-  --color-blocked: oklch(0.3 0.03 260);
-  --color-on-blocked: oklch(0.993 0.003 90);
-  --color-human: oklch(0.2 0.022 260);
-  --color-on-human: oklch(0.993 0.003 90);
+  --color-success: oklch(0.51 0.125 155);
+  --color-success-tint: oklch(0.51 0.125 155 / 0.12);
+  --color-waiting: oklch(0.46 0.02 260);
+  --color-waiting-tint: oklch(0.93 0.007 250);
+  --color-blocked: oklch(0.28 0.028 260);
+  --color-on-blocked: oklch(0.996 0.002 90);
+  --color-human: oklch(0.185 0.022 260);
+  --color-on-human: oklch(0.996 0.002 90);
 
   /* Agent identities (registry-driven; hues clear of change 38 and signal 80) */
   --color-agent-triage: oklch(0.66 0.14 305);
@@ -71,7 +71,7 @@
   --color-agent-compensation-text: oklch(0.5 0.17 345);
   --color-agent-verifier-text: oklch(0.48 0.1 210);
   --color-agent-sentinel-text: oklch(0.47 0.09 232);
-  --color-on-agent: oklch(0.205 0.026 262);
+  --color-on-agent: oklch(0.185 0.026 262);
 
   /* Fonts */
   --font-ui: "Atkinson Hyperlegible Next", system-ui, -apple-system, "Segoe UI", sans-serif;
@@ -88,8 +88,8 @@
   --radius-pill: 999px;
 
   /* Shadows */
-  --shadow-raised: 0 1px 2px oklch(0.2 0.02 260 / 0.06), 0 8px 24px -8px oklch(0.2 0.02 260 / 0.14);
-  --shadow-lift: 0 2px 4px oklch(0.2 0.02 260 / 0.1), 0 18px 40px -12px oklch(0.2 0.02 260 / 0.35);
+  --shadow-raised: 0 1px 2px oklch(0.185 0.02 260 / 0.05), 0 10px 28px -10px oklch(0.185 0.02 260 / 0.13);
+  --shadow-lift: 0 2px 6px oklch(0.185 0.02 260 / 0.1), 0 20px 44px -12px oklch(0.185 0.02 260 / 0.32);
 
   /* Motion easings */
   --ease-out: cubic-bezier(0.16, 1, 0.3, 1);
@@ -103,6 +103,7 @@
     background-color: var(--color-surface);
     color: var(--color-text);
     -webkit-font-smoothing: antialiased;
+    text-rendering: optimizeLegibility;
   }
 
   body {
@@ -121,5 +122,55 @@
     html {
       scroll-behavior: auto;
     }
+
+    *,
+    *::before,
+    *::after {
+      animation-duration: 0.01ms !important;
+      animation-iteration-count: 1 !important;
+      transition-duration: 0.01ms !important;
+      scroll-behavior: auto !important;
+    }
+  }
+}
+
+@layer components {
+  /* Travel-document perforated tear line with concave semicircular side notches. */
+  .pass-perforation {
+    position: relative;
+    display: flex;
+    align-items: center;
+    height: 1.5rem;
+  }
+
+  .pass-perforation::before,
+  .pass-perforation::after {
+    content: "";
+    position: absolute;
+    top: 50%;
+    width: 22px;
+    height: 22px;
+    border-radius: var(--radius-pill);
+    background-color: var(--notch-bg, var(--color-surface));
+    border: 1px solid var(--color-border);
+    transform: translateY(-50%);
+    pointer-events: none;
+  }
+
+  .pass-perforation::before {
+    left: -12px;
+  }
+
+  .pass-perforation::after {
+    right: -12px;
+  }
+
+  /* Subtle architectural dot grid for night-blue Gate Board showcase panels. */
+  .board-dot-grid {
+    background-image: radial-gradient(
+      color-mix(in oklch, var(--color-board-border) 75%, transparent) 1px,
+      transparent 1px
+    );
+    background-size: 24px 24px;
   }
 }

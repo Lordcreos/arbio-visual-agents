@@ -116,7 +116,7 @@ export function buildReservation() {
 export function buildPublicCase(overrides: Partial<PublicCaseType> = {}): PublicCaseType {
   return PublicCase.parse({
     id: IDS.case,
-    reference: 'AV-S04-0281',
+    reference: 'AV-2611-0281',
     category: 'apartment_equipment',
     subcategory: 'hot_water',
     status: 'received',
@@ -165,6 +165,8 @@ export function buildApi(overrides: Partial<ApiClient> = {}): ApiClient {
     getGuestCase: unexpected(),
     sendGuestMessage: unexpected(),
     getGuestUpdates: unexpected(),
+    requestGuestHuman: unexpected(),
+    sendGuestResolutionFeedback: unexpected(),
     createVoiceSession: unexpected(),
     getAuditBoard: unexpected(),
     getAuditCase: unexpected(),

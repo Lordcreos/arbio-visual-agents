@@ -104,3 +104,39 @@ describe('compensation track', () => {
     expect(compensationSummary(c)).toBe('in_progress');
   });
 });
+
+describe('repair track times (GUEST_STATUS_UX §3.4)', () => {
+  it('uses persisted v2 timestamps and keeps the visit time unconfirmed', () => {
+    const steps = repairSteps(
+      buildPublicCase({
+        status: 'service_requested',
+        createdAt: '2026-11-28T10:00:00+01:00',
+        triage: { state: 'decided', handledBy: 'assistant', decidedAt: '2026-11-28T10:01:00+01:00' },
+        services: [{ kind: 'maintenance', status: 'requested', scheduledFor: null, simulated: true, requestedAt: '2026-11-28T10:04:00+01:00' }],
+      }),
+    );
+    expect(steps.map((s) => [s.id, s.state, s.at])).toEqual([
+      ['received', 'done', '2026-11-28T10:00:00+01:00'],
+      ['triage', 'done', '2026-11-28T10:01:00+01:00'],
+      ['service-0', 'current', '2026-11-28T10:04:00+01:00'],
+      ['service-0-schedule', 'future', null],
+      ['fix', 'future', null],
+    ]);
+  });
+
+  it('builds past steps only from the public timeline when present (no invented times)', () => {
+    const steps = repairSteps(
+      buildPublicCase({
+        status: 'being_handled',
+        triage: { state: 'decided', handledBy: 'assistant', decidedAt: '2026-11-28T10:01:00+01:00' },
+        timeline: [
+          { id: '0e6f1a2b-3c4d-4e5f-8a9b-0c1d2e3f4a51', seq: 1, track: 'general', at: '2026-11-28T10:00:00+01:00', summary: { key: 'guest.timeline.case_created', params: {} } },
+          { id: '0e6f1a2b-3c4d-4e5f-8a9b-0c1d2e3f4a52', seq: 4, track: 'compensation', at: '2026-11-28T10:02:00+01:00', summary: { key: 'x', params: {} } },
+        ],
+      }),
+    );
+    expect(steps[0]).toMatchObject({ state: 'done', at: '2026-11-28T10:00:00+01:00', text: { dynamicKey: 'guest.timeline.case_created' } });
+    expect(steps.some((s) => s.text.dynamicKey === 'x')).toBe(false);
+    expect(steps.filter((s) => s.state === 'future').every((s) => s.at === null)).toBe(true);
+  });
+});

@@ -4,3 +4,76 @@
 .audit-feed-mask {
   mask-image: linear-gradient(to bottom, black calc(100% - 3rem), transparent);
 }
+
+/* Layering tokens from tokens.css (avoids CSS var() in Tailwind utility classes). */
+.audit-z-lift {
+  z-index: var(--z-card-lift);
+}
+
+.audit-z-ring {
+  z-index: var(--z-focus-ring);
+}
+
+.audit-z-ring-spotlight {
+  z-index: calc(var(--z-focus-ring) + 2);
+}
+
+.audit-z-presence {
+  z-index: var(--z-presence);
+}
+
+.audit-z-presence-spotlight {
+  z-index: calc(var(--z-presence) + 5);
+}
+
+.audit-z-control {
+  z-index: var(--z-control-banner);
+}
+
+/* Multi-agent cursor badge: crisp cutout stroke against dark board columns (zero neon glow). */
+.audit-cursor-badge {
+  box-shadow:
+    0 0 0 1.5px var(--color-board),
+    0 2px 6px oklch(0 0 0 / 0.34);
+}
+
+.audit-cursor-badge-spotlight {
+  box-shadow:
+    0 0 0 2px var(--color-board),
+    0 4px 12px oklch(0 0 0 / 0.45);
+}
+
+/* Agent focus ring around active target cards: crisp perimeter + cutout hairline, lift only when active. */
+.audit-focus-ring {
+  border-radius: calc(var(--radius-md) + 2px);
+  box-shadow: 0 0 0 1px var(--color-board);
+}
+
+.audit-focus-ring-active {
+  box-shadow:
+    0 0 0 1px var(--color-board),
+    var(--shadow-lift);
+}
+
+/* Subtle live activity pulse for actively working agent cursor dots and live feed indicator. */
+@keyframes audit-live-pulse {
+  0%,
+  100% {
+    opacity: 1;
+    transform: scale(1);
+  }
+  50% {
+    opacity: 0.4;
+    transform: scale(0.75);
+  }
+}
+
+.audit-live-dot {
+  animation: audit-live-pulse 1.8s var(--ease-standard) infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .audit-live-dot {
+    animation: none;
+  }
+}

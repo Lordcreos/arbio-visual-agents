@@ -299,6 +299,50 @@ describe('AuditBoardScreen (WP-P4 / WP-P6 / contracts v2)', () => {
     expect(await screen.findByRole('region', { name: /^In progress/ })).toBeInTheDocument();
   });
 
+  it('spotlights an acting agent cursor, focus ring, and target card when hovered in AgentStrip', async () => {
+    const user = userEvent.setup();
+    const cardA = buildCard({ reference: 'ARB-3001', operationalStatus: 'in_progress' });
+    const cardB = buildCard({ reference: 'ARB-3002', operationalStatus: 'reviewing', category: 'noise' });
+
+    renderAudit(<AuditBoardScreen />, {
+      getAuditBoard: vi.fn().mockResolvedValue(
+        buildBoard({
+          cases: [cardA, cardB],
+          agents: buildAgents({
+            operations: {
+              status: 'working',
+              currentCaseId: cardA.case.id,
+              targetRef: `case:${cardA.case.reference}`,
+            },
+            verifier: {
+              status: 'waiting',
+              currentCaseId: cardB.case.id,
+              targetRef: `case:${cardB.case.reference}`,
+            },
+          }),
+        }),
+      ),
+      getAuditEvents: vi.fn().mockResolvedValue({ events: [], nextAfterSeq: 0 }),
+    });
+
+    await screen.findByRole('region', { name: /^In progress/ });
+    const opsAgentCard = document.querySelector('[data-agent="operations"]')!;
+    const opsTab = document.querySelector('[data-presence-tab="operations"]')!;
+    const opsRing = document.querySelector(`[data-agent-focus-ring="${cardA.case.id}"]`)!;
+
+    expect(opsTab).toHaveAttribute('data-presence-working', 'true');
+    expect(opsTab).not.toHaveAttribute('data-spotlight');
+
+    await user.hover(opsAgentCard);
+    expect(opsAgentCard).toHaveAttribute('data-spotlight', 'true');
+    expect(opsTab).toHaveAttribute('data-spotlight', 'true');
+    expect(opsRing).toHaveAttribute('data-spotlight', 'true');
+
+    await user.unhover(opsAgentCard);
+    expect(opsAgentCard).not.toHaveAttribute('data-spotlight');
+    expect(opsTab).not.toHaveAttribute('data-spotlight');
+  });
+
   it('renders German labels for the longest locale', async () => {
     renderAudit(
       <AuditBoardScreen />,

@@ -5,6 +5,7 @@ import { CasePass, PassHead, PassSegment, Perforation } from '../../../../compon
 import { Chip } from '../../../../components/ui/Chip';
 import { TextField } from '../../../../components/ui/Field';
 import { useI18n } from '../../../../i18n';
+import { cn } from '../../../../lib/cn';
 import { formatDateTime, formatMoney } from '../../../../lib/format';
 import { useAgentLabels } from '../../lib/agents';
 import { keys, proposalAmount } from '../../lib/labels';
@@ -22,7 +23,11 @@ function ParamValue({ value }: { readonly value: unknown }) {
 
 const FIELD_LABEL = 'text-xs font-bold tracking-[0.06em] text-text-muted uppercase';
 
-/** The proposal pass: exact action, amount, params, policy + version, evidence, Verifier result. */
+/**
+ * Perforated Proposal Pass (matching Stitch Case Detail & DESIGN.md):
+ * Night-blue header, 40px mono amount + agent badge, itemized breakdown table, dashed perforation
+ * dividers, Policy & Evidence block, Verifier Evidence Checklist, and calm verdict callout.
+ */
 export function ProposalPass({ review }: { readonly review: ApprovalRequest }) {
   const { t, locale } = useI18n();
   const amount = proposalAmount(review.params);
@@ -40,32 +45,56 @@ export function ProposalPass({ review }: { readonly review: ApprovalRequest }) {
           </>
         }
       />
-      <PassSegment className="flex flex-col gap-3">
-        <div className="flex flex-wrap items-center gap-3">
-          <AgentAvatar agentId={review.requestedByAgent} />
-          <div className="min-w-0">
-            <p className="font-board text-[22px] leading-tight font-semibold tracking-[0.03em] uppercase">
-              {t(keys.action(review.action))}
-            </p>
+
+      <PassSegment className="flex flex-col gap-4 px-6 py-5">
+        <div className="flex flex-wrap items-start justify-between gap-4">
+          <div className="flex min-w-0 flex-col gap-1">
             {amount && (
-              <p className="font-code text-[40px] leading-none font-semibold tabular-nums" data-testid="proposal-amount">
+              <p
+                className="font-code text-[32px] leading-none font-semibold tracking-[-0.02em] text-text tabular-nums sm:text-[40px]"
+                data-testid="proposal-amount"
+              >
                 {formatMoney(amount, locale)}
               </p>
             )}
+            <p className="font-board text-[21px] leading-tight font-semibold tracking-[0.04em] text-text uppercase">
+              {t(keys.action(review.action))}
+            </p>
           </div>
-          {review.status !== 'pending' && <Chip>{t(keys.approval(review.status))}</Chip>}
+          <div className="flex shrink-0 items-center gap-2">
+            {review.status !== 'pending' && (
+              <Chip
+                tone={
+                  review.status === 'approved'
+                    ? 'success'
+                    : review.status === 'changes_requested'
+                      ? 'changed'
+                      : 'neutral'
+                }
+                className="uppercase"
+              >
+                {t(keys.approval(review.status))}
+              </Chip>
+            )}
+            <AgentAvatar agentId={review.requestedByAgent} />
+          </div>
         </div>
-        <p className="max-w-[60ch] text-base">{review.summary}</p>
+
+        <p className="max-w-[60ch] text-base leading-[1.5] text-text-muted">{review.summary}</p>
+
         <div>
           <h3 className={FIELD_LABEL}>{t('audit.case.params_heading')}</h3>
           {params.length === 0 ? (
-            <p className="mt-1 text-sm text-text-muted">{t('audit.case.params_empty')}</p>
+            <p className="mt-1.5 text-sm text-text-muted">{t('audit.case.params_empty')}</p>
           ) : (
-            <dl className="mt-1 divide-y divide-border">
+            <dl className="mt-2 flex flex-col gap-1.5">
               {params.map(([key, value]) => (
-                <div key={key} className="grid grid-cols-[minmax(7rem,auto)_1fr] gap-x-4 py-1.5 text-sm">
-                  <dt className="font-code text-[12px] text-text-muted">{key}</dt>
-                  <dd className="min-w-0 text-right">
+                <div
+                  key={key}
+                  className="grid grid-cols-[minmax(7rem,auto)_1fr] items-baseline gap-x-4 rounded-sm border border-border/60 bg-surface-sunken/60 px-3.5 py-2 text-sm"
+                >
+                  <dt className="font-code text-[12px] font-medium text-text-muted">{key}</dt>
+                  <dd className="min-w-0 text-right text-text">
                     <ParamValue value={value} />
                   </dd>
                 </div>
@@ -74,30 +103,38 @@ export function ProposalPass({ review }: { readonly review: ApprovalRequest }) {
           )}
         </div>
       </PassSegment>
+
       <Perforation />
-      <PassSegment className="grid gap-3 sm:grid-cols-2">
+
+      <PassSegment className="grid gap-4 px-6 py-4 sm:grid-cols-2">
         <div>
           <h3 className={FIELD_LABEL}>{t('audit.case.policy_label')}</h3>
-          <p className="mt-1 font-code text-sm font-semibold">
+          <p className="mt-1.5 inline-flex items-center rounded-sm border border-border bg-surface-sunken px-2.5 py-1 font-code text-[13px] font-semibold text-text">
             {review.policyId && review.policyVersion !== null
               ? t('audit.case.policy_value', { id: review.policyId, version: review.policyVersion })
               : t('audit.case.policy_none')}
           </p>
         </div>
+
         <div className="min-w-0">
           <h3 className={FIELD_LABEL}>{t('audit.case.evidence_label')}</h3>
           {review.evidenceIds.length === 0 ? (
-            <p className="mt-1 text-sm text-text-muted">{t('audit.case.evidence_none')}</p>
+            <p className="mt-1.5 text-sm text-text-muted">{t('audit.case.evidence_none')}</p>
           ) : (
-            <ul className="mt-1 flex flex-col gap-0.5">
+            <ul className="mt-1.5 flex flex-wrap gap-1.5">
               {review.evidenceIds.map((id) => (
-                <li key={id} className="truncate font-code text-[12px]" title={id}>
+                <li
+                  key={id}
+                  className="max-w-full truncate rounded-xs border border-border bg-surface-sunken px-2 py-0.5 font-code text-[12px] text-text"
+                  title={id}
+                >
                   {id}
                 </li>
               ))}
             </ul>
           )}
         </div>
+
         <div className="min-w-0 sm:col-span-2">
           <h3 className={FIELD_LABEL}>{t('audit.case.hash_label')}</h3>
           <p className="mt-1 truncate font-code text-[12px] text-text-muted" title={review.proposalHash}>
@@ -105,26 +142,104 @@ export function ProposalPass({ review }: { readonly review: ApprovalRequest }) {
           </p>
         </div>
       </PassSegment>
+
       <Perforation />
-      <PassSegment className="flex flex-col gap-2">
-        <h3 className={FIELD_LABEL}>{t('audit.case.verifier_label')}</h3>
+
+      <PassSegment className="flex flex-col gap-3 px-6 py-5">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <h3 className={FIELD_LABEL}>{t('audit.case.verifier_label')}</h3>
+          {review.verifierResult !== null && (
+            <Chip
+              tone={review.verifierResult.passed ? 'success' : 'changed'}
+              className="gap-1.5 uppercase"
+            >
+              {review.verifierResult.passed ? (
+                <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true" className="shrink-0">
+                  <path
+                    d="M8 1.5a6.5 6.5 0 1 0 0 13 6.5 6.5 0 0 0 0-13Zm2.97 4.72-3.6 3.75a.75.75 0 0 1-1.08 0L5.03 8.66a.75.75 0 1 1 1.08-1.04l.72.75 3.06-3.19a.75.75 0 0 1 1.08 1.04Z"
+                    fill="currentColor"
+                  />
+                </svg>
+              ) : (
+                <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true" className="shrink-0">
+                  <path
+                    d="M7.13 2.5a1 1 0 0 1 1.74 0l5.4 9.5A1 1 0 0 1 13.4 13.5H2.6a1 1 0 0 1-.87-1.5l5.4-9.5ZM8 6a.75.75 0 0 0-.75.75v2.5a.75.75 0 0 0 1.5 0v-2.5A.75.75 0 0 0 8 6Zm0 5.75a.85.85 0 1 0 0-1.7.85.85 0 0 0 0 1.7Z"
+                    fill="currentColor"
+                  />
+                </svg>
+              )}
+              {t(review.verifierResult.passed ? 'audit.case.verifier_passed' : 'audit.case.verifier_failed')}
+            </Chip>
+          )}
+        </div>
+
         {review.verifierResult === null ? (
           <p className="text-sm text-text-muted">{t('audit.case.verifier_none')}</p>
         ) : (
-          <>
-            <Chip tone={review.verifierResult.passed ? 'success' : 'neutral'} className="w-fit">
-              {t(review.verifierResult.passed ? 'audit.case.verifier_passed' : 'audit.case.verifier_failed')}
-            </Chip>
-            {review.verifierResult.reasons.length > 0 && (
-              <ul className="flex list-disc flex-col gap-1 pl-5 text-sm">
-                {review.verifierResult.reasons.map((reason) => (
-                  <li key={reason}>{reason}</li>
-                ))}
-              </ul>
-            )}
-          </>
+          review.verifierResult.reasons.length > 0 && (
+            <ul className="flex flex-col gap-2 text-sm">
+              {review.verifierResult.reasons.map((reason) => {
+                const passed = review.verifierResult?.passed ?? false;
+                return (
+                  <li
+                    key={reason}
+                    className={cn(
+                      'flex items-start gap-2.5 rounded-sm border px-3 py-2',
+                      passed
+                        ? 'border-border/70 bg-surface-sunken/50 text-text'
+                        : 'border-changed/40 bg-changed-tint text-text',
+                    )}
+                  >
+                    {passed ? (
+                      <svg
+                        viewBox="0 0 16 16"
+                        width="16"
+                        height="16"
+                        aria-hidden="true"
+                        className="mt-0.5 shrink-0 text-success"
+                      >
+                        <path
+                          d="M8 1.5a6.5 6.5 0 1 0 0 13 6.5 6.5 0 0 0 0-13Zm2.97 4.72-3.6 3.75a.75.75 0 0 1-1.08 0L5.03 8.66a.75.75 0 1 1 1.08-1.04l.72.75 3.06-3.19a.75.75 0 0 1 1.08 1.04Z"
+                          fill="currentColor"
+                        />
+                      </svg>
+                    ) : (
+                      <svg
+                        viewBox="0 0 16 16"
+                        width="16"
+                        height="16"
+                        aria-hidden="true"
+                        className="mt-0.5 shrink-0 text-changed-text"
+                      >
+                        <path
+                          d="M7.13 2.5a1 1 0 0 1 1.74 0l5.4 9.5A1 1 0 0 1 13.4 13.5H2.6a1 1 0 0 1-.87-1.5l5.4-9.5ZM8 6a.75.75 0 0 0-.75.75v2.5a.75.75 0 0 0 1.5 0v-2.5A.75.75 0 0 0 8 6Zm0 5.75a.85.85 0 1 0 0-1.7.85.85 0 0 0 0 1.7Z"
+                          fill="currentColor"
+                        />
+                      </svg>
+                    )}
+                    <span className="min-w-0 flex-1">{reason}</span>
+                  </li>
+                );
+              })}
+            </ul>
+          )
         )}
-        <p className="rounded-md bg-surface-sunken px-3 py-2 text-sm text-text-muted">{t('audit.case.verifier_note')}</p>
+
+        <div className="flex items-center gap-2.5 rounded-md border border-border bg-surface-sunken px-3.5 py-2.5 text-sm text-text-muted">
+          <svg
+            viewBox="0 0 16 16"
+            width="16"
+            height="16"
+            aria-hidden="true"
+            className="shrink-0 text-text"
+          >
+            <path
+              d="M8 1.5 2.5 3.7v4.1c0 3.24 2.34 5.95 5.5 6.7 3.16-.75 5.5-3.46 5.5-6.7V3.7L8 1.5Zm2.58 5.2-3 3.1a.75.75 0 0 1-1.08 0L5.42 8.7a.75.75 0 0 1 1.08-1.04l.54.56 2.46-2.54a.75.75 0 1 1 1.08 1.04Z"
+              fill="currentColor"
+            />
+          </svg>
+          <span>{t('audit.case.verifier_note')}</span>
+        </div>
       </PassSegment>
     </CasePass>
   );
@@ -182,13 +297,23 @@ export function DecisionPanel({ review, busy, onDecide, takeControl }: DecisionP
   return (
     <section
       aria-labelledby="decision-heading"
-      className="flex flex-col gap-3 rounded-lg border border-border bg-surface-raised p-5"
+      className="flex flex-col gap-4 rounded-lg border border-border bg-surface-raised p-6 shadow-raised"
     >
-      <h2 id="decision-heading" className="font-board text-[22px] font-semibold tracking-[0.03em] uppercase">
+      <h2
+        id="decision-heading"
+        className="font-board text-[17px] font-bold tracking-[0.08em] text-text-muted uppercase"
+      >
         {t('audit.decision.heading')}
       </h2>
-      <div className="flex flex-wrap gap-2">
-        <Button disabled={disabled} onClick={() => void submit('approve', null)} data-decision="approve">
+
+      <div className="flex flex-wrap items-center gap-2.5">
+        <Button
+          size="md"
+          disabled={disabled}
+          onClick={() => void submit('approve', null)}
+          data-decision="approve"
+          className="px-6 tracking-[0.02em]"
+        >
           {amount
             ? t('audit.decision.approve_amount', { amount: formatMoney(amount, locale) })
             : t('audit.decision.approve')}
@@ -197,20 +322,28 @@ export function DecisionPanel({ review, busy, onDecide, takeControl }: DecisionP
           <Button
             key={kind}
             variant="secondary"
+            size="md"
             disabled={disabled}
             aria-expanded={mode === kind}
             onClick={() => {
               setMode(kind);
               setReasonError(false);
             }}
+            className={cn(mode === kind && 'border-text bg-surface-sunken')}
           >
             {t(REASON_LABEL[kind])}
           </Button>
         ))}
         {takeControl && <span className="sm:ml-auto">{takeControl}</span>}
       </div>
+
       {mode && !disabled && (
-        <form ref={formRef} onSubmit={handleReasonSubmit} className="flex flex-col gap-3" noValidate>
+        <form
+          ref={formRef}
+          onSubmit={handleReasonSubmit}
+          className="flex flex-col gap-3 rounded-md border border-border-strong bg-surface-sunken/55 p-4"
+          noValidate
+        >
           <TextField
             label={`${t(REASON_LABEL[mode])} · ${t('audit.decision.reason_label')}`}
             value={reason}

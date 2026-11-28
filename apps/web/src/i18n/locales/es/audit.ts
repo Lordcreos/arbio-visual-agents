@@ -189,6 +189,8 @@ export const auditEs: AuditDictionary = {
   'audit.event.stay_change.proposed': 'Cambio de estancia propuesto',
   'audit.event.stay_change.applied': 'Cambio de estancia aplicado',
   'audit.event.unit.hold_requested': 'Bloqueo de apartamento solicitado',
+  'audit.event.guest.human_requested': 'El huésped pidió una persona',
+  'audit.event.guest.resolution_feedback': 'Valoración del cierre del huésped',
   'audit.event.fact.updated': 'Dato del caso actualizado',
   'audit.event.kb.conflict_flagged': 'Conflicto de conocimiento señalado',
 

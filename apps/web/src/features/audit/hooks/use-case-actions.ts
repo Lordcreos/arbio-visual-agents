@@ -89,6 +89,7 @@ export function useCaseActions(data: AuditCaseData | null, reload: () => void) {
           decision,
           reason: decision === 'approve' ? null : reason,
           expectedProposalVersion: review.proposalVersion,
+          expectedProposalHash: review.proposalHash,
           idempotencyKey,
         }),
       (result) => ({

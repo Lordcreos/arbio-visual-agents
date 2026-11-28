@@ -6,7 +6,7 @@ import { Button } from '../../components/ui/Button';
 import { OptionPill } from '../../components/ui/OptionPill';
 import { StatePanel } from '../../components/ui/StatePanel';
 import { useI18n } from '../../i18n';
-import { ChevronIcon } from './intake/CategoryIcon';
+import { ChevronIcon, TicketIcon } from './intake/CategoryIcon';
 import { IntakeFlow } from './intake/IntakeFlow';
 import { StayBand, formatStay } from './StayBand';
 import { useGuestPortalData } from './use-guest-portal-data';
@@ -67,64 +67,77 @@ export function GuestPortal() {
   }));
   const catalog = data.catalog.status === 'ready' ? data.catalog.data : null;
 
+  const guestDisplayName = reservation.guestFirstName ?? me?.displayName ?? null;
+
   return (
     <MotionConfig reducedMotion="user">
-      <div className="flex flex-col">
-        <StayBand guestName={me?.displayName ?? null} reservation={reservation} />
+      <div className="mx-auto flex w-full max-w-[1200px] flex-col">
+        <StayBand guestName={guestDisplayName} reservation={reservation} />
 
-      {(reservations.length > 1 || openCases.length > 0) && (
-        <div className="flex flex-col gap-5 pt-6">
-          {reservations.length > 1 && (
-            <fieldset className="flex flex-col gap-2">
-              <legend className="mb-2 text-sm font-bold">{t('guest.portal.choose_stay')}</legend>
-              <div className="flex flex-wrap gap-2">
-                {reservations.map((r) => (
-                  <OptionPill
-                    key={r.reservationId}
-                    pressed={r.reservationId === reservation.reservationId}
-                    onClick={() => setSelectedId(r.reservationId)}
-                  >
-                    {r.unitName} · {formatStay(r, locale, t)}
-                  </OptionPill>
-                ))}
-              </div>
-            </fieldset>
-          )}
-          {openCases.length > 0 && (
-            <section aria-labelledby="open-cases-title" className="flex flex-col gap-2">
-              <h2 id="open-cases-title" className="font-board text-[17px] font-bold tracking-[0.08em] uppercase">
-                {t('guest.portal.open_cases_title')}
-              </h2>
-              <ul className="flex flex-wrap gap-2">
-                {openCases.map((c) => (
-                  <li key={c.caseId}>
-                    <Link
-                      to={`/guest/case/${encodeURIComponent(c.caseId)}`}
-                      className="inline-flex min-h-11 items-center gap-2 rounded-md border border-border-strong bg-surface-raised px-4 text-sm font-bold hover:bg-surface-sunken"
+        {(reservations.length > 1 || openCases.length > 0) && (
+          <div className="flex flex-col gap-5 pt-5">
+            {reservations.length > 1 && (
+              <fieldset className="flex flex-col gap-2.5 rounded-lg border border-border bg-surface-raised p-4 shadow-raised">
+                <legend className="px-1 font-board text-sm font-bold tracking-[0.06em] text-text-muted uppercase">
+                  {t('guest.portal.choose_stay')}
+                </legend>
+                <div className="flex flex-wrap gap-2">
+                  {reservations.map((r) => (
+                    <OptionPill
+                      key={r.reservationId}
+                      pressed={r.reservationId === reservation.reservationId}
+                      onClick={() => setSelectedId(r.reservationId)}
                     >
-                      {t('guest.portal.open_case_link', { ref: c.reference ?? c.caseId.slice(0, 8) })}
-                      <ChevronIcon className="size-4" />
-                    </Link>
-                  </li>
-                ))}
-              </ul>
-            </section>
-          )}
-        </div>
-      )}
+                      {r.unitName} · {formatStay(r, locale, t)}
+                    </OptionPill>
+                  ))}
+                </div>
+              </fieldset>
+            )}
+            {openCases.length > 0 && (
+              <section
+                aria-labelledby="open-cases-title"
+                className="flex flex-col gap-3 rounded-lg border border-border bg-surface-raised p-4 shadow-raised"
+              >
+                <div className="flex items-center gap-2">
+                  <TicketIcon className="size-4 shrink-0 text-text-muted" />
+                  <h2 id="open-cases-title" className="font-board text-base font-bold tracking-[0.08em] text-text uppercase">
+                    {t('guest.portal.open_cases_title')}
+                  </h2>
+                </div>
+                <ul className="flex flex-wrap gap-2.5">
+                  {openCases.map((c) => (
+                    <li key={c.caseId}>
+                      <Link
+                        to={`/guest/case/${encodeURIComponent(c.caseId)}`}
+                        className="group inline-flex min-h-12 items-center gap-2.5 rounded-md border border-border-strong bg-surface-sunken px-4 py-2 text-sm font-bold text-text transition-colors duration-[180ms] hover:border-text hover:bg-surface-raised motion-reduce:transition-none"
+                      >
+                        <span aria-hidden="true" className="size-2 shrink-0 rounded-full bg-success" />
+                        <span className="font-code text-xs font-semibold tabular-nums">
+                          {t('guest.portal.open_case_link', { ref: c.reference ?? c.caseId.slice(0, 8) })}
+                        </span>
+                        <ChevronIcon className="size-4 text-text-muted transition-transform duration-[180ms] group-hover:translate-x-0.5 motion-reduce:transition-none" />
+                      </Link>
+                    </li>
+                  ))}
+                </ul>
+              </section>
+            )}
+          </div>
+        )}
 
-      <IntakeFlow
-        key={reservation.reservationId}
-        api={apiClient}
-        catalog={catalog}
-        catalogFailed={data.catalog.status === 'error'}
-        onRetryCatalog={data.reloadCatalog}
-        reservation={reservation}
-        guestName={me?.displayName ?? null}
-        onSubmitted={(response, channel) => {
-          void navigate(`/guest/case/${encodeURIComponent(response.caseId)}${channel === 'voice' ? '?channel=voice' : ''}`);
-        }}
-      />
+        <IntakeFlow
+          key={reservation.reservationId}
+          api={apiClient}
+          catalog={catalog}
+          catalogFailed={data.catalog.status === 'error'}
+          onRetryCatalog={data.reloadCatalog}
+          reservation={reservation}
+          guestName={guestDisplayName}
+          onSubmitted={(response, channel) => {
+            void navigate(`/guest/case/${encodeURIComponent(response.caseId)}${channel === 'voice' ? '?channel=voice' : ''}`);
+          }}
+        />
       </div>
     </MotionConfig>
   );

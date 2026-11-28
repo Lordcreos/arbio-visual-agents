@@ -14,60 +14,60 @@
   color-scheme: light;
 
   /* ── Surfaces (the "paper" world: guest case pass, auditor side panels) ── */
-  --color-surface: oklch(0.955 0.006 250);          /* page background */
-  --color-surface-raised: oklch(0.993 0.003 90);    /* pass, cards, chat box, inputs */
-  --color-surface-sunken: oklch(0.925 0.008 250);   /* wells, bot bubbles, quiet chips */
+  --color-surface: oklch(0.958 0.005 250);          /* cool alabaster page backdrop */
+  --color-surface-raised: oklch(0.996 0.002 90);    /* crisp travel-document paper */
+  --color-surface-sunken: oklch(0.93 0.007 250);    /* architectural wells, quiet chips */
 
   /* ── Text ── */
-  --color-text: oklch(0.2 0.022 260);
-  --color-text-muted: oklch(0.43 0.02 260);         /* secondary copy, field labels */
-  --color-text-subtle: oklch(0.53 0.018 260);       /* placeholders, empty fields, meta */
+  --color-text: oklch(0.185 0.022 260);             /* deep architectural ink */
+  --color-text-muted: oklch(0.42 0.02 260);         /* secondary copy, field labels */
+  --color-text-subtle: oklch(0.52 0.018 260);       /* placeholders, empty fields, meta */
 
   /* ── Lines ── */
-  --color-border: oklch(0.86 0.01 260);
-  --color-border-strong: oklch(0.74 0.014 260);     /* inputs, perforation, option pills */
-  --color-focus: oklch(0.55 0.18 255);              /* 3px focus ring */
+  --color-border: oklch(0.87 0.009 260);            /* crisp hairline dividers */
+  --color-border-strong: oklch(0.745 0.013 260);    /* inputs, perforation, option pills */
+  --color-focus: oklch(0.54 0.18 255);              /* 3px focus ring */
 
   /* ── Accent (primary action). Light: ink-on-paper. Dark: board amber. ── */
-  --color-accent: oklch(0.2 0.022 260);
-  --color-accent-hover: oklch(0.29 0.024 260);
-  --color-on-accent: oklch(0.993 0.003 90);
+  --color-accent: oklch(0.185 0.022 260);
+  --color-accent-hover: oklch(0.275 0.024 260);
+  --color-on-accent: oklch(0.996 0.002 90);
 
   /* ── Board (the night-blue departures panel; inset in light, everywhere in dark) ── */
-  --color-board: oklch(0.205 0.026 262);
-  --color-board-raised: oklch(0.25 0.028 262);      /* board cards, call controls */
-  --color-board-high: oklch(0.3 0.028 262);         /* chips on board cards, hovered controls */
-  --color-board-border: oklch(0.34 0.026 262);
-  --color-board-text: oklch(0.95 0.012 85);
-  --color-board-text-muted: oklch(0.76 0.02 262);
-  --color-signal: oklch(0.83 0.155 80);             /* board amber: times, refs, counts on board */
-  --color-on-signal: oklch(0.205 0.026 262);
+  --color-board: oklch(0.185 0.026 262);
+  --color-board-raised: oklch(0.232 0.028 262);     /* board cards, call controls */
+  --color-board-high: oklch(0.285 0.028 262);       /* chips on board cards, hovered controls */
+  --color-board-border: oklch(0.325 0.025 262);
+  --color-board-text: oklch(0.955 0.011 85);
+  --color-board-text-muted: oklch(0.76 0.018 262);
+  --color-signal: oklch(0.825 0.155 78);            /* board amber: times, refs, counts on board */
+  --color-on-signal: oklch(0.185 0.026 262);
 
   /* ── State: changed / alert. ONE red-orange, reserved for "this changed". Held until "Seen". ── */
   --color-changed: oklch(0.66 0.2 38);              /* solid fill, dots, borders */
-  --color-changed-text: oklch(0.5 0.17 38);         /* text on paper / on --color-changed-tint */
-  --color-changed-tint: oklch(0.66 0.2 38 / 0.14);
+  --color-changed-text: oklch(0.49 0.17 38);        /* text on paper / on --color-changed-tint */
+  --color-changed-tint: oklch(0.66 0.2 38 / 0.13);
   --color-changed-on-board: oklch(0.74 0.17 42);    /* border + text on board */
   --color-changed-tint-board: oklch(0.66 0.2 38 / 0.22);
   --color-alert: var(--color-changed);              /* alias: same hue, same rule */
   --color-alert-text: var(--color-changed-text);
 
   /* ── State: success (persisted, verified facts only) ── */
-  --color-success: oklch(0.52 0.12 155);
-  --color-success-tint: oklch(0.52 0.12 155 / 0.12);
+  --color-success: oklch(0.51 0.125 155);
+  --color-success-tint: oklch(0.51 0.125 155 / 0.12);
 
   /* ── State: waiting (on a provider, guest, building, human) ── */
-  --color-waiting: oklch(0.48 0.02 260);
-  --color-waiting-tint: oklch(0.925 0.008 250);
+  --color-waiting: oklch(0.46 0.02 260);
+  --color-waiting-tint: oklch(0.93 0.007 250);
 
   /* ── State: blocked / error. Inverted ink chip + hatch, never the changed hue. ── */
-  --color-blocked: oklch(0.3 0.03 260);
-  --color-on-blocked: oklch(0.993 0.003 90);
-  --color-blocked-hatch: repeating-linear-gradient(135deg, oklch(0.3 0.03 260 / 0.14) 0 6px, transparent 6px 12px);
+  --color-blocked: oklch(0.28 0.028 260);
+  --color-on-blocked: oklch(0.996 0.002 90);
+  --color-blocked-hatch: repeating-linear-gradient(135deg, oklch(0.28 0.028 260 / 0.14) 0 6px, transparent 6px 12px);
 
   /* ── Human in control (auditor took over) ── */
-  --color-human: oklch(0.2 0.022 260);
-  --color-on-human: oklch(0.993 0.003 90);
+  --color-human: oklch(0.185 0.022 260);
+  --color-on-human: oklch(0.996 0.002 90);
 
   /* ── Agents: fill = chips, dots, presence tabs, avatars (text on them: --color-on-agent).
         -text = the agent colour used as text on paper. Hues stay clear of change (38) and signal (80). ── */
@@ -85,7 +85,7 @@
   --color-agent-compensation-text: oklch(0.5 0.17 345);
   --color-agent-verifier-text: oklch(0.48 0.1 210);
   --color-agent-sentinel-text: oklch(0.47 0.09 232);
-  --color-on-agent: oklch(0.205 0.026 262);
+  --color-on-agent: oklch(0.185 0.026 262);
 
   /* Contract aliases matching AGENTS[id].colorToken ("agent-triage", "agent-concierge", etc.) */
   --agent-triage: var(--color-agent-triage);
@@ -97,33 +97,33 @@
   --agent-sentinel: var(--color-agent-sentinel);
 
   /* ── Elevation ── */
-  --shadow-raised: 0 1px 2px oklch(0.2 0.02 260 / 0.06), 0 8px 24px -8px oklch(0.2 0.02 260 / 0.14);
-  --shadow-lift: 0 2px 4px oklch(0.2 0.02 260 / 0.1), 0 18px 40px -12px oklch(0.2 0.02 260 / 0.35);
+  --shadow-raised: 0 1px 2px oklch(0.185 0.02 260 / 0.05), 0 10px 28px -10px oklch(0.185 0.02 260 / 0.13);
+  --shadow-lift: 0 2px 6px oklch(0.185 0.02 260 / 0.1), 0 20px 44px -12px oklch(0.185 0.02 260 / 0.32);
 }
 
-/* Dark: the whole surface becomes the night board. Same names, new values. */
+/* Dark: the whole surface becomes the night board. Same names, crisp layered dark values. */
 :root[data-theme="dark"] {
   color-scheme: dark;
-  --color-surface: oklch(0.18 0.02 260);
-  --color-surface-raised: oklch(0.235 0.024 260);
-  --color-surface-sunken: oklch(0.215 0.022 260);
-  --color-text: oklch(0.95 0.012 85);
-  --color-text-muted: oklch(0.78 0.018 260);
-  --color-text-subtle: oklch(0.66 0.02 260);
-  --color-border: oklch(0.33 0.025 260);
-  --color-border-strong: oklch(0.44 0.025 260);
-  --color-focus: oklch(0.83 0.155 80);
-  --color-accent: oklch(0.83 0.155 80);
+  --color-surface: oklch(0.165 0.018 260);
+  --color-surface-raised: oklch(0.215 0.021 260);
+  --color-surface-sunken: oklch(0.188 0.019 260);
+  --color-text: oklch(0.955 0.011 85);
+  --color-text-muted: oklch(0.775 0.016 260);
+  --color-text-subtle: oklch(0.67 0.018 260);
+  --color-border: oklch(0.3 0.022 260);
+  --color-border-strong: oklch(0.415 0.023 260);
+  --color-focus: oklch(0.825 0.155 78);
+  --color-accent: oklch(0.825 0.155 78);
   --color-accent-hover: oklch(0.87 0.14 82);
-  --color-on-accent: oklch(0.18 0.02 260);
-  --color-board: oklch(0.155 0.02 262);
-  --color-board-raised: oklch(0.2 0.022 262);
-  --color-board-high: oklch(0.255 0.024 262);
-  --color-board-border: oklch(0.3 0.024 262);
-  --color-board-text: oklch(0.95 0.012 85);
-  --color-board-text-muted: oklch(0.76 0.02 262);
-  --color-signal: oklch(0.83 0.155 80);
-  --color-on-signal: oklch(0.155 0.02 262);
+  --color-on-accent: oklch(0.155 0.02 262);
+  --color-board: oklch(0.138 0.019 262);
+  --color-board-raised: oklch(0.188 0.021 262);
+  --color-board-high: oklch(0.242 0.023 262);
+  --color-board-border: oklch(0.29 0.022 262);
+  --color-board-text: oklch(0.955 0.011 85);
+  --color-board-text-muted: oklch(0.76 0.018 262);
+  --color-signal: oklch(0.825 0.155 78);
+  --color-on-signal: oklch(0.145 0.02 262);
   --color-changed: oklch(0.66 0.2 38);
   --color-changed-text: oklch(0.8 0.14 48);
   --color-changed-tint: oklch(0.66 0.2 38 / 0.2);
@@ -131,13 +131,13 @@
   --color-changed-tint-board: oklch(0.66 0.2 38 / 0.22);
   --color-success: oklch(0.8 0.13 155);
   --color-success-tint: oklch(0.76 0.13 155 / 0.14);
-  --color-waiting: oklch(0.7 0.02 260);
-  --color-waiting-tint: oklch(0.215 0.022 260);
-  --color-blocked: oklch(0.88 0.02 85);
-  --color-on-blocked: oklch(0.155 0.02 262);
-  --color-blocked-hatch: repeating-linear-gradient(135deg, oklch(0.88 0.02 85 / 0.12) 0 6px, transparent 6px 12px);
-  --color-human: oklch(0.95 0.012 85);
-  --color-on-human: oklch(0.155 0.02 262);
+  --color-waiting: oklch(0.71 0.018 260);
+  --color-waiting-tint: oklch(0.188 0.019 260);
+  --color-blocked: oklch(0.89 0.018 85);
+  --color-on-blocked: oklch(0.145 0.02 262);
+  --color-blocked-hatch: repeating-linear-gradient(135deg, oklch(0.89 0.018 85 / 0.12) 0 6px, transparent 6px 12px);
+  --color-human: oklch(0.955 0.011 85);
+  --color-on-human: oklch(0.145 0.02 262);
   --color-agent-triage: oklch(0.76 0.13 305);
   --color-agent-concierge: oklch(0.72 0.13 262);
   --color-agent-operations: oklch(0.74 0.13 155);
@@ -152,35 +152,35 @@
   --color-agent-compensation-text: oklch(0.74 0.14 345);
   --color-agent-verifier-text: oklch(0.78 0.1 205);
   --color-agent-sentinel-text: oklch(0.78 0.08 232);
-  --color-on-agent: oklch(0.155 0.02 262);
-  --shadow-raised: 0 1px 2px oklch(0 0 0 / 0.3), 0 10px 28px -10px oklch(0 0 0 / 0.6);
-  --shadow-lift: 0 2px 6px oklch(0 0 0 / 0.4), 0 20px 44px -12px oklch(0 0 0 / 0.75);
+  --color-on-agent: oklch(0.145 0.02 262);
+  --shadow-raised: 0 1px 0 oklch(1 0 0 / 0.04) inset, 0 2px 4px oklch(0 0 0 / 0.34), 0 14px 32px -12px oklch(0 0 0 / 0.65);
+  --shadow-lift: 0 1px 0 oklch(1 0 0 / 0.06) inset, 0 4px 10px oklch(0 0 0 / 0.44), 0 22px 48px -12px oklch(0 0 0 / 0.8);
 }
 
 /* No explicit choice → follow the OS. Mirrors the [data-theme="dark"] block exactly. */
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme]) {
     color-scheme: dark;
-    --color-surface: oklch(0.18 0.02 260);
-    --color-surface-raised: oklch(0.235 0.024 260);
-    --color-surface-sunken: oklch(0.215 0.022 260);
-    --color-text: oklch(0.95 0.012 85);
-    --color-text-muted: oklch(0.78 0.018 260);
-    --color-text-subtle: oklch(0.66 0.02 260);
-    --color-border: oklch(0.33 0.025 260);
-    --color-border-strong: oklch(0.44 0.025 260);
-    --color-focus: oklch(0.83 0.155 80);
-    --color-accent: oklch(0.83 0.155 80);
+    --color-surface: oklch(0.165 0.018 260);
+    --color-surface-raised: oklch(0.215 0.021 260);
+    --color-surface-sunken: oklch(0.188 0.019 260);
+    --color-text: oklch(0.955 0.011 85);
+    --color-text-muted: oklch(0.775 0.016 260);
+    --color-text-subtle: oklch(0.67 0.018 260);
+    --color-border: oklch(0.3 0.022 260);
+    --color-border-strong: oklch(0.415 0.023 260);
+    --color-focus: oklch(0.825 0.155 78);
+    --color-accent: oklch(0.825 0.155 78);
     --color-accent-hover: oklch(0.87 0.14 82);
-    --color-on-accent: oklch(0.18 0.02 260);
-    --color-board: oklch(0.155 0.02 262);
-    --color-board-raised: oklch(0.2 0.022 262);
-    --color-board-high: oklch(0.255 0.024 262);
-    --color-board-border: oklch(0.3 0.024 262);
-    --color-board-text: oklch(0.95 0.012 85);
-    --color-board-text-muted: oklch(0.76 0.02 262);
-    --color-signal: oklch(0.83 0.155 80);
-    --color-on-signal: oklch(0.155 0.02 262);
+    --color-on-accent: oklch(0.155 0.02 262);
+    --color-board: oklch(0.138 0.019 262);
+    --color-board-raised: oklch(0.188 0.021 262);
+    --color-board-high: oklch(0.242 0.023 262);
+    --color-board-border: oklch(0.29 0.022 262);
+    --color-board-text: oklch(0.955 0.011 85);
+    --color-board-text-muted: oklch(0.76 0.018 262);
+    --color-signal: oklch(0.825 0.155 78);
+    --color-on-signal: oklch(0.145 0.02 262);
     --color-changed: oklch(0.66 0.2 38);
     --color-changed-text: oklch(0.8 0.14 48);
     --color-changed-tint: oklch(0.66 0.2 38 / 0.2);
@@ -188,13 +188,13 @@
     --color-changed-tint-board: oklch(0.66 0.2 38 / 0.22);
     --color-success: oklch(0.8 0.13 155);
     --color-success-tint: oklch(0.76 0.13 155 / 0.14);
-    --color-waiting: oklch(0.7 0.02 260);
-    --color-waiting-tint: oklch(0.215 0.022 260);
-    --color-blocked: oklch(0.88 0.02 85);
-    --color-on-blocked: oklch(0.155 0.02 262);
-    --color-blocked-hatch: repeating-linear-gradient(135deg, oklch(0.88 0.02 85 / 0.12) 0 6px, transparent 6px 12px);
-    --color-human: oklch(0.95 0.012 85);
-    --color-on-human: oklch(0.155 0.02 262);
+    --color-waiting: oklch(0.71 0.018 260);
+    --color-waiting-tint: oklch(0.188 0.019 260);
+    --color-blocked: oklch(0.89 0.018 85);
+    --color-on-blocked: oklch(0.145 0.02 262);
+    --color-blocked-hatch: repeating-linear-gradient(135deg, oklch(0.89 0.018 85 / 0.12) 0 6px, transparent 6px 12px);
+    --color-human: oklch(0.955 0.011 85);
+    --color-on-human: oklch(0.145 0.02 262);
     --color-agent-triage: oklch(0.76 0.13 305);
     --color-agent-concierge: oklch(0.72 0.13 262);
     --color-agent-operations: oklch(0.74 0.13 155);
@@ -209,9 +209,9 @@
     --color-agent-compensation-text: oklch(0.74 0.14 345);
     --color-agent-verifier-text: oklch(0.78 0.1 205);
     --color-agent-sentinel-text: oklch(0.78 0.08 232);
-    --color-on-agent: oklch(0.155 0.02 262);
-    --shadow-raised: 0 1px 2px oklch(0 0 0 / 0.3), 0 10px 28px -10px oklch(0 0 0 / 0.6);
-    --shadow-lift: 0 2px 6px oklch(0 0 0 / 0.4), 0 20px 44px -12px oklch(0 0 0 / 0.75);
+    --color-on-agent: oklch(0.145 0.02 262);
+    --shadow-raised: 0 1px 0 oklch(1 0 0 / 0.04) inset, 0 2px 4px oklch(0 0 0 / 0.34), 0 14px 32px -12px oklch(0 0 0 / 0.65);
+    --shadow-lift: 0 1px 0 oklch(1 0 0 / 0.06) inset, 0 4px 10px oklch(0 0 0 / 0.44), 0 22px 48px -12px oklch(0 0 0 / 0.8);
   }
 }
 

@@ -33,8 +33,8 @@ export interface StatusTrackProps {
 
 const MARKER: Readonly<Record<TrackStepState, string>> = {
   done: 'bg-text border-text',
-  current: 'bg-changed border-changed',
-  future: 'bg-transparent border-border-strong',
+  current: 'bg-changed border-changed ring-3 ring-changed-tint',
+  future: 'bg-surface-raised border-border-strong',
 };
 
 /**
@@ -54,21 +54,22 @@ export function StatusTrack({ title, chip, steps, note, stateLabels, className, 
 
   return (
     <section className={cn('flex flex-col gap-3', className)}>
-      <div className="flex flex-wrap items-center justify-between gap-2">
+      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border/80 pb-2">
         <h3
           ref={headingRef}
           tabIndex={headingRef ? -1 : undefined}
-          className="font-board text-[17px] font-bold tracking-[0.08em] uppercase outline-none"
+          className="font-board text-[17px] font-bold tracking-[0.09em] text-text uppercase outline-none"
         >
           {title}
         </h3>
         {chip}
       </div>
-      <ol className="flex flex-col gap-2">
-        {steps.map((step) => {
+      <ol className="flex flex-col gap-2.5">
+        {steps.map((step, index) => {
           const prevState = prevStates.get(step.id);
           const isNew = !isFirstPaint && prevState === undefined;
           const stateAdvanced = !isFirstPaint && prevState !== undefined && prevState !== step.state;
+          const hasNext = index < steps.length - 1;
           return (
             <motion.li
               key={step.id}
@@ -77,7 +78,7 @@ export function StatusTrack({ title, chip, steps, note, stateLabels, className, 
               initial={reduceMotion || !isNew ? false : { opacity: 0, y: 8 }}
               animate={{ opacity: 1, y: 0 }}
               transition={reduceMotion ? TRANSITION_INSTANT : TRANSITION_ENTER}
-              className="relative grid grid-cols-[12px_3.25rem_1fr] items-baseline gap-x-3 rounded-xs py-0.5 text-sm"
+              className="relative grid grid-cols-[14px_3.5rem_1fr] items-baseline gap-x-3 rounded-xs py-0.5 text-sm"
             >
               {(isNew || stateAdvanced) && !reduceMotion && (
                 <motion.span
@@ -85,7 +86,16 @@ export function StatusTrack({ title, chip, steps, note, stateLabels, className, 
                   initial={{ opacity: 1 }}
                   animate={{ opacity: 0 }}
                   transition={{ duration: DURATION_FLASH_S, ease: EASE_STANDARD }}
-                  className="pointer-events-none absolute -inset-x-1 inset-y-0 rounded-xs bg-changed-tint"
+                  className="pointer-events-none absolute -inset-x-1.5 inset-y-0 rounded-xs bg-changed-tint"
+                />
+              )}
+              {hasNext && (
+                <span
+                  aria-hidden="true"
+                  className={cn(
+                    'pointer-events-none absolute top-[18px] bottom-[-14px] left-[6px] w-[1.5px]',
+                    step.state === 'done' ? 'bg-border-strong' : 'bg-border',
+                  )}
                 />
               )}
               <motion.span
@@ -95,21 +105,33 @@ export function StatusTrack({ title, chip, steps, note, stateLabels, className, 
                 animate={{ scale: 1 }}
                 transition={reduceMotion ? TRANSITION_INSTANT : SPRING_SETTLE}
                 className={cn(
-                  'relative size-3 translate-y-0.5 rounded-full border-2 transition-colors duration-[180ms] motion-reduce:transition-none',
+                  'relative z-10 size-3 translate-y-0.5 justify-self-center rounded-full border-2 transition-colors duration-150 ease-standard motion-reduce:transition-none',
                   MARKER[step.state],
                 )}
               />
-              <span className="relative font-code text-[13px] text-text-muted tabular-nums">{step.time ?? '—'}</span>
-              <span className={cn('relative min-w-0 break-words', step.state === 'future' ? 'text-text-muted' : 'text-text')}>
+              <span
+                className={cn(
+                  'relative font-code text-xs font-semibold tabular-nums',
+                  step.time ? 'text-text-muted' : 'text-text-subtle',
+                )}
+              >
+                {step.time ?? '—'}
+              </span>
+              <span
+                className={cn(
+                  'relative min-w-0 leading-snug break-words',
+                  step.state === 'future' ? 'text-text-muted' : 'font-medium text-text',
+                )}
+              >
                 <span className="sr-only">{stateLabels[step.state]}: </span>
                 {step.text}
-                {step.extra && <span className="mt-1 flex flex-wrap items-center gap-2">{step.extra}</span>}
+                {step.extra && <span className="mt-1.5 flex flex-wrap items-center gap-2">{step.extra}</span>}
               </span>
             </motion.li>
           );
         })}
       </ol>
-      {note && <p className="text-sm text-text-muted">{note}</p>}
+      {note && <p className="border-t border-border/60 pt-2 text-xs leading-relaxed text-text-muted">{note}</p>}
     </section>
   );
 }

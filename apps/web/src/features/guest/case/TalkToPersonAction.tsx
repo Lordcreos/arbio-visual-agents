@@ -1,0 +1,141 @@
+import { useEffect, useId, useRef, useState, type FormEvent } from 'react';
+import type { PublicCase } from '@arbio/contracts';
+import { Button } from '../../../components/ui/Button';
+import { useI18n } from '../../../i18n';
+import type { ApiClient } from '../../../lib/api-client';
+import { alreadyWithPerson, canRequestHuman } from './status-model';
+
+const MAX_NOTE = 500;
+
+export interface TalkToPersonActionProps {
+  readonly api: ApiClient;
+  readonly publicCase: PublicCase;
+  readonly open: boolean;
+  readonly onOpenChange: (open: boolean) => void;
+  /** Fresher case returned by the API (status becomes escalated_to_team). */
+  readonly onCase: (publicCase: PublicCase, serverTime: string) => void;
+}
+
+/**
+ * "Talk to a person" (GUEST_STATUS_UX §3.6): always reachable, inline confirmation without
+ * leaving the case, idempotent send (same key on retry and double click), and a confirmed state
+ * once the case is with the team.
+ */
+export function TalkToPersonAction({ api, publicCase, open, onOpenChange, onCase }: TalkToPersonActionProps) {
+  const { t } = useI18n();
+  const noteId = useId();
+  const [note, setNote] = useState('');
+  const [sending, setSending] = useState(false);
+  const [failed, setFailed] = useState(false);
+  const idempotencyKeyRef = useRef<string | null>(null);
+  const triggerRef = useRef<HTMLButtonElement | null>(null);
+  const panelHeadingRef = useRef<HTMLHeadingElement | null>(null);
+  const inFlightRef = useRef(false);
+
+  useEffect(() => {
+    if (open) requestAnimationFrame(() => panelHeadingRef.current?.focus());
+  }, [open]);
+
+  if (alreadyWithPerson(publicCase)) {
+    return (
+      <div role="status" data-talk-to-person="done" className="rounded-md border border-border bg-surface-sunken px-4 py-3">
+        <p className="flex items-center gap-2 text-sm font-bold text-text">
+          <span aria-hidden="true" className="size-2.5 shrink-0 rounded-full bg-human" />
+          <span>{t('guest.human.done')}</span>
+        </p>
+        <p className="mt-1 text-xs leading-relaxed text-text-muted sm:text-sm">{t('guest.human.done_body')}</p>
+      </div>
+    );
+  }
+  if (!canRequestHuman(publicCase)) return null;
+
+  const close = () => {
+    onOpenChange(false);
+    setFailed(false);
+    requestAnimationFrame(() => triggerRef.current?.focus());
+  };
+
+  const submit = async (event: FormEvent) => {
+    event.preventDefault();
+    if (inFlightRef.current) return;
+    inFlightRef.current = true;
+    // One key per request intent: a retry or a double click replays instead of escalating twice.
+    idempotencyKeyRef.current ??= globalThis.crypto.randomUUID();
+    setSending(true);
+    setFailed(false);
+    try {
+      const trimmed = note.trim();
+      const response = await api.requestGuestHuman(publicCase.id, {
+        note: trimmed.length > 0 ? trimmed : null,
+        idempotencyKey: idempotencyKeyRef.current,
+      });
+      onCase(response.case, response.serverTime);
+      onOpenChange(false);
+    } catch {
+      setFailed(true);
+    } finally {
+      inFlightRef.current = false;
+      setSending(false);
+    }
+  };
+
+  if (!open) {
+    return (
+      <Button
+        ref={triggerRef}
+        variant="secondary"
+        data-talk-to-person="closed"
+        className="min-h-12 w-full"
+        aria-expanded={false}
+        onClick={() => onOpenChange(true)}
+      >
+        <span aria-hidden="true" className="size-2 shrink-0 rounded-full bg-human" />
+        {t('guest.human.cta')}
+      </Button>
+    );
+  }
+
+  return (
+    <form
+      onSubmit={(event) => void submit(event)}
+      data-talk-to-person="open"
+      aria-labelledby={`${noteId}-title`}
+      className="rounded-md border border-border-strong bg-surface-sunken/50 p-4"
+    >
+      <h3
+        id={`${noteId}-title`}
+        ref={panelHeadingRef}
+        tabIndex={-1}
+        className="font-board text-base font-bold tracking-[0.05em] text-text uppercase outline-none"
+      >
+        {t('guest.human.title')}
+      </h3>
+      <p className="mt-1.5 text-sm leading-relaxed text-text">{t('guest.human.body')}</p>
+      <p className="mt-1 text-xs text-text-muted sm:text-sm">{t('guest.human.expectation')}</p>
+      <label htmlFor={noteId} className="mt-3 block text-xs font-bold tracking-[0.06em] text-text-muted uppercase">
+        {t('guest.human.note_label')}
+      </label>
+      <input
+        id={noteId}
+        type="text"
+        value={note}
+        maxLength={MAX_NOTE}
+        onChange={(event) => setNote(event.target.value)}
+        className="mt-1.5 min-h-12 w-full rounded-md border border-border-strong bg-surface-raised px-3.5 text-base text-text placeholder:text-text-subtle"
+      />
+      {failed && (
+        <p role="alert" className="mt-3 rounded-sm bg-blocked px-3 py-2 text-sm text-on-blocked">
+          {t('guest.human.error')}
+        </p>
+      )}
+      <div className="mt-4 flex flex-col gap-2 min-[420px]:flex-row min-[420px]:flex-wrap">
+        <Button type="submit" disabled={sending} className="min-h-12 flex-1">
+          {sending ? t('guest.human.sending') : t('guest.human.confirm')}
+        </Button>
+        <Button type="button" variant="ghost" className="min-h-12" onClick={close} disabled={sending}>
+          {t('guest.human.cancel')}
+        </Button>
+      </div>
+    </form>
+  );
+}

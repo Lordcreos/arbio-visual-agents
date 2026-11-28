@@ -7,7 +7,11 @@ import {
   EventsPageResponse,
   GuestCaseResponse,
   GuestCatalog,
+  GuestRequestHumanRequest,
+  GuestRequestHumanResponse,
   GuestReservationsResponse,
+  GuestResolutionFeedbackRequest,
+  GuestResolutionFeedbackResponse,
   GuestUpdatesResponse,
   HumanTask,
   MarkCaseSeenRequest,
@@ -35,6 +39,10 @@ import {
   type AuditBoardResponse as AuditBoardResponseType,
   type ConversationControl as ConversationControlType,
   type GuestCatalog as GuestCatalogType,
+  type GuestRequestHumanRequest as GuestRequestHumanRequestType,
+  type GuestRequestHumanResponse as GuestRequestHumanResponseType,
+  type GuestResolutionFeedbackRequest as GuestResolutionFeedbackRequestType,
+  type GuestResolutionFeedbackResponse as GuestResolutionFeedbackResponseType,
   type GuestUpdatesResponse as GuestUpdatesResponseType,
   type HumanTask as HumanTaskType,
   type OtpRequestBody as OtpRequestBodyType,
@@ -66,6 +74,10 @@ export type ServiceAcceptanceRequestType = z.infer<typeof ServiceAcceptanceReque
 export type MarkCaseSeenRequestType = z.infer<typeof MarkCaseSeenRequest>;
 export type MarkCaseSeenResponseType = z.infer<typeof MarkCaseSeenResponse>;
 export type {
+  GuestRequestHumanRequestType,
+  GuestRequestHumanResponseType,
+  GuestResolutionFeedbackRequestType,
+  GuestResolutionFeedbackResponseType,
   GuestUpdatesResponseType,
   OtpRequestBodyType,
   OtpRequestResponseType,
@@ -75,10 +87,15 @@ export type {
 
 export type ApiErrorCode = ApiErrorPayload['error']['code'];
 
-const GuestCasesResponse = z.object({
-  cases: z.array(PublicCase),
-});
-export type GuestCasesResponseType = z.infer<typeof GuestCasesResponse>;
+/**
+ * GET /api/guest/cases has no response schema in @arbio/contracts yet. The API answers
+ * `{ cases: GuestCaseResponse[] }` (case + conversationId); older builds answered `PublicCase[]`.
+ * Both are validated with contract schemas and normalised to PublicCase[].
+ */
+const GuestCasesResponse = z
+  .object({ cases: z.array(z.union([GuestCaseResponse, PublicCase])) })
+  .transform(({ cases }) => ({ cases: cases.map((item) => ('case' in item ? item.case : item)) }));
+export type GuestCasesResponseType = z.output<typeof GuestCasesResponse>;
 
 export interface ApiClientErrorInit {
   readonly status: number;
@@ -127,7 +144,7 @@ interface RequestOptions<TResponse> {
   readonly path: string;
   readonly query?: Record<string, string | number | undefined>;
   readonly body?: unknown;
-  readonly responseSchema: z.ZodType<TResponse>;
+  readonly responseSchema: z.ZodType<TResponse, unknown>;
   readonly signal?: AbortSignal;
   /** Defaults to true. Public OTP auth routes set this to false (no bearer token). */
   readonly requiresAuth?: boolean;
@@ -155,6 +172,13 @@ function mapStatusToError(status: number): { code: ApiErrorCode; messageKey: str
     default:
       return { code: 'internal', messageKey: 'errors.internal' };
   }
+}
+
+function parseRetryAfterHeader(response: Response): number | null {
+  const raw = response.headers.get('retry-after');
+  if (!raw) return null;
+  const seconds = Number.parseInt(raw.trim(), 10);
+  return Number.isFinite(seconds) && seconds > 0 ? seconds : null;
 }
 
 function isAbortError(err: unknown): boolean {
@@ -195,6 +219,18 @@ export interface ApiClient {
     afterSeq: number,
     signal?: AbortSignal,
   ) => Promise<GuestUpdatesResponseType>;
+  /** v2.1: idempotent "talk to a person" on an open case (GUEST_STATUS_UX §3.6). */
+  requestGuestHuman: (
+    caseId: string,
+    body: GuestRequestHumanRequestType,
+    signal?: AbortSignal,
+  ) => Promise<GuestRequestHumanResponseType>;
+  /** v2.1: idempotent "it's fixed" / "still broken · reopen" (GUEST_STATUS_UX §5.4). */
+  sendGuestResolutionFeedback: (
+    caseId: string,
+    body: GuestResolutionFeedbackRequestType,
+    signal?: AbortSignal,
+  ) => Promise<GuestResolutionFeedbackResponseType>;
   createVoiceSession: (
     conversationId: string,
     signal?: AbortSignal,
@@ -309,6 +345,7 @@ export function createApiClient(config: ApiClientConfig): ApiClient {
     }
 
     if (!response.ok) {
+      const headerRetryAfter = parseRetryAfterHeader(response);
       const parsedError = ApiError.safeParse(rawJson);
       if (parsedError.success) {
         throw new ApiClientError({
@@ -317,7 +354,7 @@ export function createApiClient(config: ApiClientConfig): ApiClient {
           messageKey: parsedError.data.error.messageKey,
           detail: parsedError.data.error.detail,
           currentVersion: parsedError.data.error.currentVersion ?? null,
-          retryAfterSeconds: parsedError.data.error.retryAfterSeconds ?? null,
+          retryAfterSeconds: parsedError.data.error.retryAfterSeconds ?? headerRetryAfter,
         });
       }
       const mapped = mapStatusToError(response.status);
@@ -326,6 +363,7 @@ export function createApiClient(config: ApiClientConfig): ApiClient {
         code: mapped.code,
         messageKey: mapped.messageKey,
         detail: `HTTP ${response.status}`,
+        retryAfterSeconds: headerRetryAfter,
       });
     }
 
@@ -436,6 +474,24 @@ export function createApiClient(config: ApiClientConfig): ApiClient {
         path: `/api/guest/cases/${encodeSegment(caseId)}/updates`,
         query: { afterSeq },
         responseSchema: GuestUpdatesResponse,
+        signal,
+      }),
+
+    requestGuestHuman: (caseId, body, signal) =>
+      request({
+        method: HTTP_METHOD.POST,
+        path: `/api/guest/cases/${encodeSegment(caseId)}/request-human`,
+        body: GuestRequestHumanRequest.parse(body),
+        responseSchema: GuestRequestHumanResponse,
+        signal,
+      }),
+
+    sendGuestResolutionFeedback: (caseId, body, signal) =>
+      request({
+        method: HTTP_METHOD.POST,
+        path: `/api/guest/cases/${encodeSegment(caseId)}/resolution-feedback`,
+        body: GuestResolutionFeedbackRequest.parse(body),
+        responseSchema: GuestResolutionFeedbackResponse,
         signal,
       }),
 

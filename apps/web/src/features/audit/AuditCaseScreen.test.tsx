@@ -88,7 +88,12 @@ describe('AuditCaseScreen (WP-P5)', () => {
     expect(submitReviewDecision).toHaveBeenCalledTimes(1);
     expect(submitReviewDecision).toHaveBeenCalledWith(
       review.id,
-      expect.objectContaining({ decision: 'approve', expectedProposalVersion: 2, reason: null }),
+      expect.objectContaining({
+        decision: 'approve',
+        expectedProposalVersion: 2,
+        expectedProposalHash: review.proposalHash,
+        reason: null,
+      }),
     );
     await waitFor(() => expect(getAuditCase).toHaveBeenCalledTimes(2));
   });

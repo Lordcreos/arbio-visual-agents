@@ -2,12 +2,13 @@ import { useEffect, useReducer, useRef, useState, type ReactNode } from 'react';
 import { motion, useReducedMotion } from 'motion/react';
 import type { Channel, GuestCatalog } from '@arbio/contracts';
 import { Button } from '../../../components/ui/Button';
+import { DURATION_ENTER_S, EASE_OUT, TRANSITION_INSTANT } from '../../../components/ui/motion';
 import { StatePanel } from '../../../components/ui/StatePanel';
 import { Stepper } from '../../../components/ui/Stepper';
 import { useI18n } from '../../../i18n';
 import type { ApiClient, SubmitIntakeResponseType } from '../../../lib/api-client';
-import { DURATION_ENTER_S, EASE_OUT, TRANSITION_INSTANT } from '../../../components/ui/motion';
 import type { GuestReservation } from '../StayBand';
+import { ArrowLeftIcon } from './CategoryIcon';
 import { DraftPass, PassStub } from './DraftPass';
 import { createIntakeReducer, INITIAL_INTAKE_STATE, INTAKE_STEPS, stepIndex, type IntakeStep } from './intake-model';
 import { CategoryStep, ChannelStep, CheckStep, QuestionsStep, StepHeading, SubcategoryStep, UrgentPanel } from './IntakeSteps';
@@ -147,53 +148,60 @@ export function IntakeFlow({
   }
 
   return (
-    <div className="grid gap-7 pt-6 min-[1100px]:grid-cols-[minmax(0,1fr)_380px] min-[1100px]:gap-10">
-      <div className="flex min-w-0 flex-col gap-6 @container">
-        <div role="status" aria-live="polite" aria-atomic="true" className="sr-only">
-          {stepAnnouncement}
-        </div>
+    <div className="flex flex-col gap-6 pt-5">
+      <div role="status" aria-live="polite" aria-atomic="true" className="sr-only">
+        {stepAnnouncement}
+      </div>
+
+      <div className="border-b border-border pb-4">
         <Stepper
           label={t('guest.intake.steps_label')}
           steps={INTAKE_STEPS.map((step) => t(STEPPER_KEYS[step]))}
           current={currentIdx}
         />
-        <div className="min-[1100px]:hidden">
-          <PassStub reservation={reservation} />
-        </div>
-
-        <motion.div
-          key={state.step}
-          initial={reduceMotion ? false : { opacity: 0, x: directionRef.current * 16 }}
-          animate={{ opacity: 1, x: 0 }}
-          transition={reduceMotion ? TRANSITION_INSTANT : { duration: DURATION_ENTER_S, ease: EASE_OUT }}
-          className="flex flex-col gap-6 will-change-transform"
-        >
-          <StepHeading headingRef={headingRef} title={t(STEP_TITLE_KEYS[state.step])} lead={t(STEP_LEAD_KEYS[state.step])} />
-          {body}
-        </motion.div>
-
-        {submission.status === 'error' && (
-          <div role="alert" className="flex flex-col gap-1 rounded-md border-l-4 border-blocked bg-surface-raised p-4">
-            <p className="font-bold">
-              {t(submission.failedAction === 'save' ? 'guest.intake.save_error' : 'guest.intake.submit_error')}
-            </p>
-            {submission.errorKey && <p className="text-sm text-text-muted">{tDynamic(submission.errorKey)}</p>}
-          </div>
-        )}
-
-        {state.step !== 'category' && (
-          <Button variant="ghost" className="self-start" disabled={busy} onClick={() => dispatch({ type: 'back' })}>
-            {t('guest.intake.back')}
-          </Button>
-        )}
-
-        {showUrgent && <UrgentPanel onUrgent={() => dispatch({ type: 'urgent' })} />}
       </div>
 
-      <div className="hidden min-[1100px]:block">
-        <div className="sticky top-6">
-          <DraftPass catalog={catalog} state={state} reservation={reservation} guestName={guestName} />
+      <div className="min-[1100px]:hidden">
+        <PassStub reservation={reservation} catalog={catalog} state={state} guestName={guestName} />
+      </div>
+
+      <div className="grid items-start gap-7 min-[1100px]:grid-cols-[minmax(0,1fr)_400px] min-[1100px]:gap-9">
+        <div className="flex min-w-0 flex-col gap-6 @container">
+          <motion.div
+            key={state.step}
+            initial={reduceMotion ? false : { opacity: 0, x: directionRef.current * 14 }}
+            animate={{ opacity: 1, x: 0 }}
+            transition={reduceMotion ? TRANSITION_INSTANT : { duration: DURATION_ENTER_S, ease: EASE_OUT }}
+            className="flex flex-col gap-6 will-change-transform"
+          >
+            <StepHeading headingRef={headingRef} title={t(STEP_TITLE_KEYS[state.step])} lead={t(STEP_LEAD_KEYS[state.step])} />
+            {body}
+          </motion.div>
+
+          {submission.status === 'error' && (
+            <div role="alert" className="flex flex-col gap-1 rounded-md border border-border border-l-4 border-l-blocked bg-surface-raised p-4 shadow-raised">
+              <p className="font-bold text-text">
+                {t(submission.failedAction === 'save' ? 'guest.intake.save_error' : 'guest.intake.submit_error')}
+              </p>
+              {submission.errorKey && <p className="text-sm text-text-muted">{tDynamic(submission.errorKey)}</p>}
+            </div>
+          )}
+
+          {state.step !== 'category' && (
+            <Button variant="ghost" className="self-start" disabled={busy} onClick={() => dispatch({ type: 'back' })}>
+              <ArrowLeftIcon className="size-4" />
+              {t('guest.intake.back')}
+            </Button>
+          )}
+
+          {showUrgent && <UrgentPanel onUrgent={() => dispatch({ type: 'urgent' })} />}
         </div>
+
+        <aside className="hidden min-[1100px]:block">
+          <div className="sticky top-6">
+            <DraftPass catalog={catalog} state={state} reservation={reservation} guestName={guestName} />
+          </div>
+        </aside>
       </div>
     </div>
   );

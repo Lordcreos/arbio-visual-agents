@@ -21,16 +21,14 @@ export function CasePass({
   readonly reveal?: boolean;
 }) {
   const reduceMotion = useReducedMotion();
+  const baseClassName = cn(
+    'relative overflow-hidden rounded-lg border border-border bg-surface-raised text-text shadow-raised',
+    className,
+  );
 
   if (!reveal) {
     return (
-      <article
-        aria-label={label}
-        className={cn(
-          'relative overflow-hidden rounded-lg border border-border bg-surface-raised text-text shadow-raised',
-          className,
-        )}
-      >
+      <article aria-label={label} className={baseClassName}>
         {children}
       </article>
     );
@@ -43,10 +41,7 @@ export function CasePass({
       initial={reduceMotion ? false : { opacity: 0, y: 12 }}
       animate={{ opacity: 1, y: 0 }}
       transition={reduceMotion ? TRANSITION_INSTANT : TRANSITION_ENTER}
-      className={cn(
-        'relative overflow-hidden rounded-lg border border-border bg-surface-raised text-text shadow-raised will-change-transform',
-        className,
-      )}
+      className={cn(baseClassName, 'will-change-transform')}
     >
       {children}
     </motion.article>
@@ -55,9 +50,16 @@ export function CasePass({
 
 export function PassHead({ title, meta }: { readonly title: ReactNode; readonly meta?: ReactNode }) {
   return (
-    <header className="flex items-center justify-between gap-3 bg-board px-5 py-3.5 text-board-text">
-      <h2 className="font-board text-lg font-bold tracking-[0.08em] uppercase">{title}</h2>
-      {meta && <span className="text-right font-code text-[13px] text-signal tabular-nums">{meta}</span>}
+    <header className="flex items-center justify-between gap-3 border-b border-board-border bg-board px-5 py-3.5 text-board-text">
+      <div className="flex min-w-0 items-center gap-2.5">
+        <span aria-hidden="true" className="size-2 shrink-0 rounded-full bg-signal" />
+        <h2 className="truncate font-board text-lg font-bold tracking-[0.09em] uppercase">{title}</h2>
+      </div>
+      {meta && (
+        <span className="shrink-0 rounded-xs border border-board-border bg-board-raised px-2 py-0.5 text-right font-code text-xs font-semibold tracking-wider text-signal tabular-nums">
+          {meta}
+        </span>
+      )}
     </header>
   );
 }
@@ -66,17 +68,12 @@ export function PassSegment({ children, className }: { readonly children: ReactN
   return <div className={cn('px-5 py-4', className)}>{children}</div>;
 }
 
-/** 2px dashed rule with two half-circle notches cut from the pass edges. */
+/** 2px dashed rule with two concave half-circle notches cut from the pass edges. */
 export function Perforation() {
   return (
-    <div
-      aria-hidden="true"
-      className={cn(
-        'relative mx-4 border-t-2 border-dashed border-border-strong',
-        "before:absolute before:top-[-12px] before:left-[calc(-1rem-11px)] before:size-[22px] before:rounded-full before:border before:border-border before:bg-surface before:content-['']",
-        "after:absolute after:top-[-12px] after:right-[calc(-1rem-11px)] after:size-[22px] after:rounded-full before:border-border after:border after:border-border after:bg-surface after:content-['']",
-      )}
-    />
+    <div aria-hidden="true" className="pass-perforation">
+      <span className="mx-4 block w-full border-t-2 border-dashed border-border-strong/80" />
+    </div>
   );
 }
 
@@ -104,7 +101,7 @@ export function PassField({ label, value, mono = false, className, action }: Pas
 
   return (
     <div className={cn('min-w-0', className)}>
-      <dt className="text-xs font-bold tracking-[0.06em] text-text-muted uppercase">{label}</dt>
+      <dt className="text-[11px] font-bold tracking-[0.08em] text-text-muted uppercase">{label}</dt>
       <dd className="mt-1 flex flex-wrap items-baseline justify-between gap-x-3">
         <motion.span
           key={valueKey}
@@ -114,10 +111,10 @@ export function PassField({ label, value, mono = false, className, action }: Pas
           className={cn(
             'min-w-0 break-words',
             empty
-              ? 'font-board text-[21px] text-text-subtle'
+              ? 'font-board text-[21px] leading-tight text-text-subtle'
               : mono
-                ? 'font-code text-[17px] font-semibold tabular-nums'
-                : 'font-board text-[21px] leading-tight font-semibold tracking-[0.03em] uppercase',
+                ? 'font-code text-[16px] font-semibold tracking-tight text-text tabular-nums'
+                : 'font-board text-[21px] leading-tight font-semibold tracking-[0.03em] text-text uppercase',
           )}
         >
           {empty ? '—' : value}
@@ -128,22 +125,26 @@ export function PassField({ label, value, mono = false, className, action }: Pas
   );
 }
 
-/** Deterministic decorative barcode generated from the reference (aria-hidden). */
+/** Deterministic decorative boarding-pass barcode generated from the reference (aria-hidden). */
 export function CodeStrip({ value, className }: { readonly value: string; readonly className?: string }) {
   const bars: number[] = [];
-  for (const char of value) {
+  const source = value.length > 0 ? value : 'ARB-0000';
+  for (const char of source) {
     const code = char.charCodeAt(0);
-    bars.push((code % 3) + 1, ((code >> 2) % 2) + 1);
+    bars.push((code % 3) + 1, ((code >> 2) % 2) + 1, ((code >> 4) % 2) + 1);
   }
   return (
-    <div aria-hidden="true" className={cn('flex h-12 items-stretch gap-[3px] overflow-hidden', className)}>
+    <div aria-hidden="true" className={cn('flex h-10 items-stretch gap-[2px] overflow-hidden', className)}>
       {bars.map((width, index) => (
         <span
           // Bars are static and derived from the reference string; index is stable.
           // eslint-disable-next-line react/no-array-index-key
           key={index}
-          className={cn('shrink-0 bg-text', index % 2 === 1 && 'opacity-0')}
-          style={{ width: `${width * 3}px` }}
+          className={cn(
+            'shrink-0 rounded-[0.5px] bg-text/85',
+            index % 2 === 1 && 'opacity-0',
+          )}
+          style={{ width: `${width * 2}px` }}
         />
       ))}
     </div>
@@ -159,7 +160,7 @@ export function Stamp({ children }: { readonly children: ReactNode }) {
       initial={reduceMotion ? false : { opacity: 0, scale: 1.06, rotate: -1.5 }}
       animate={{ opacity: 1, scale: 1, rotate: -1.5 }}
       transition={reduceMotion ? TRANSITION_INSTANT : SPRING_SETTLE}
-      className="inline-block -rotate-[1.5deg] rounded-sm border-[1.5px] border-text-muted px-2 py-1 text-xs font-bold tracking-[0.06em] text-text-muted uppercase"
+      className="inline-block -rotate-[1.5deg] rounded-sm border-[1.5px] border-border-strong bg-surface-sunken/70 px-2.5 py-1 font-code text-[11px] font-semibold tracking-[0.08em] text-text-muted uppercase"
     >
       {children}
     </motion.span>

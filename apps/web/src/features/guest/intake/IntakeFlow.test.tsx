@@ -12,7 +12,7 @@ const submitted = SubmitIntakeResponse.parse({
   intakeId: IDS.intake,
   conversationId: IDS.conversation,
   caseId: IDS.case,
-  caseReference: 'AV-S04-0281',
+  caseReference: 'AV-2611-0281',
   replayed: false,
 });
 
@@ -139,5 +139,20 @@ describe('IntakeFlow (WP-P2)', () => {
     renderFlow({}, 'de');
     expect(screen.getByRole('heading', { level: 1, name: 'Wie können wir helfen?' })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: /Vorrangige Hilfe anfordern/ })).toBeInTheDocument();
+  });
+
+  it('expands and collapses the mobile pass stub on tap', async () => {
+    const user = userEvent.setup();
+    renderFlow({});
+    const toggle = screen.getByRole('button', { name: 'Show pass details' });
+    expect(toggle).toHaveAttribute('aria-expanded', 'false');
+    expect(document.querySelector('#mobile-draft-pass')).toBeNull();
+
+    await user.click(toggle);
+    expect(toggle).toHaveAttribute('aria-expanded', 'true');
+    expect(document.querySelector('#mobile-draft-pass')).not.toBeNull();
+
+    await user.click(screen.getByRole('button', { name: 'Hide pass details' }));
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Show pass details' })).toHaveAttribute('aria-expanded', 'false'));
   });
 });

@@ -12,7 +12,7 @@ const FEED_KEY: Readonly<Record<LiveFeedStatus, TranslationKey>> = {
   error: 'feed.status.error',
 };
 
-/** Honest connection line: says when updates are not live, offers a manual reconnect. */
+/** Honest connection pill: says when updates are not live, offers a manual reconnect. */
 export function FeedStatusLine({
   status,
   onReconnect,
@@ -25,25 +25,34 @@ export function FeedStatusLine({
   const { t } = useI18n();
   const live = status === 'live';
   return (
-    <p role="status" className={cn('flex flex-wrap items-center gap-2 text-sm text-text-muted', className)}>
+    <div
+      role="status"
+      className={cn(
+        'inline-flex flex-wrap items-center gap-2 rounded-md border border-border bg-surface-raised px-3 py-1.5 text-sm text-text-muted',
+        className,
+      )}
+    >
       <span
         aria-hidden="true"
-        className={cn('size-2 rounded-full', live ? 'bg-success' : 'border border-border-strong bg-transparent')}
+        className={cn(
+          'size-2 shrink-0 rounded-full',
+          live ? 'audit-live-dot bg-success' : 'border border-border-strong bg-transparent',
+        )}
       />
-      {t(FEED_KEY[status])}
+      <span className={cn('text-[13px] font-medium', live && 'text-text')}>{t(FEED_KEY[status])}</span>
       {(status === 'reconnecting' || status === 'error') && (
         <Button variant="ghost" size="sm" onClick={onReconnect}>
           {t('feed.reconnect')}
         </Button>
       )}
-    </p>
+    </div>
   );
 }
 
 export function LoadingBlock({ label }: { readonly label: string }) {
   return (
-    <div role="status" aria-live="polite" className="rounded-lg bg-board px-6 py-10 text-board-text-muted">
-      <p className="font-board text-[15px] font-semibold tracking-[0.08em] uppercase">{label}</p>
+    <div role="status" aria-live="polite" className="rounded-lg border border-board-border bg-board px-6 py-10 text-board-text-muted shadow-raised">
+      <p className="font-board text-[16px] font-semibold tracking-[0.08em] uppercase">{label}</p>
     </div>
   );
 }
@@ -61,7 +70,7 @@ export function ErrorBlock({
 }) {
   const { t } = useI18n();
   return (
-    <div role="alert" className="flex flex-col items-start gap-3 rounded-lg border border-border-strong bg-surface-raised p-6">
+    <div role="alert" className="flex flex-col items-start gap-3 rounded-lg border border-border-strong bg-surface-raised p-6 shadow-raised">
       <p className="font-board text-[22px] font-semibold tracking-[0.03em] text-text uppercase">{title}</p>
       <p className="text-base text-text-muted">{message}</p>
       {children}

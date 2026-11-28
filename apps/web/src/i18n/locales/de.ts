@@ -2,15 +2,20 @@ import type { TranslationDictionary } from './en';
 import { auditDe } from './de/audit';
 import { guestDe } from './de/guest';
 import { guestCatalogDe } from './de/guest-catalog';
+import { guestStatusDe } from './de/guest-status';
 
 export const de: TranslationDictionary = {
   ...auditDe,
   ...guestDe,
   ...guestCatalogDe,
+  ...guestStatusDe,
   // App & shell
   'app.name': 'Arbio Visual Agents',
   'app.skip_to_content': 'Zum Hauptinhalt springen',
   'app.loading': 'Wird geladen…',
+  'app.menu': 'Menü',
+  'app.menu_open': 'Menü öffnen',
+  'app.menu_close': 'Menü schließen',
   'app.sign_out': 'Abmelden',
   'app.language_label': 'Sprache',
   'app.theme_label': 'Design',
@@ -43,7 +48,10 @@ export const de: TranslationDictionary = {
   'login.email_label': 'E-Mail',
   'login.email_placeholder': 'du@beispiel.de',
   'login.send_code': 'Code senden',
+  'login.send_code_in': 'Code senden in {{seconds}} s',
   'login.sending_code': 'Code wird gesendet…',
+  'login.cooldown_active': 'Für diese E-Mail wurde bereits ein Code angefordert. Warte {{seconds}} s, bevor du einen neuen anforderst.',
+  'login.already_have_code': 'Ich habe den Code schon',
   'login.code_label': '6-stelliger Code',
   'login.code_placeholder': '000000',
   'login.code_hint': 'Gib den 6-stelligen Code aus deiner E-Mail ein oder füge ihn ein.',
@@ -141,6 +149,7 @@ export const de: TranslationDictionary = {
   'errors.otp_incomplete': 'Gib den 6-stelligen Code ein.',
   'errors.otp_invalid_or_expired': 'Dieser Code ist ungültig oder abgelaufen. Fordere einen neuen Code an und versuche es erneut.',
   'errors.otp_rate_limited': 'Zu viele Code-Anfragen. Bitte warte kurz und versuche es erneut.',
+  'errors.otp_rate_limited_retry': 'Zu viele Code-Anfragen. Bitte warte {{seconds}} s und versuche es erneut.',
   'errors.otp_send_failed': 'Der Anmeldecode konnte nicht gesendet werden. Bitte versuche es erneut.',
   'errors.auth_failed': 'Anmeldung fehlgeschlagen. Bitte erneut versuchen.',
   'errors.unknown': 'Ein unerwarteter Fehler ist aufgetreten.',

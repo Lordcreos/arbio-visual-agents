@@ -2,6 +2,7 @@ import type { Money, PublicCase, PublicCaseStatus } from '@arbio/contracts';
 import type { ChipTone } from '../../../components/ui/Chip';
 import type { TrackStepState } from '../../../components/ui/StatusTrack';
 import type { TranslationKey } from '../../../i18n';
+import { isDelayed, serviceKindKey } from './status-model';
 
 /**
  * Pure derivation of the guest's two status tracks from the public projection (AC17, DESIGN.md
@@ -11,6 +12,9 @@ import type { TranslationKey } from '../../../i18n';
 
 export interface TrackText {
   readonly key: TranslationKey;
+  /** Server-provided summary key (PublicTimelineItem.summary.key); `key` is the fallback. */
+  readonly dynamicKey?: string;
+  readonly params?: Readonly<Record<string, string | number>>;
   /** Translation keys used as params ({{service}}, {{kind}}). */
   readonly keyParams?: Readonly<Record<string, TranslationKey>>;
   /** Formatted by the view as {{amount}} via Intl. */
@@ -31,15 +35,6 @@ export interface TrackStepModel {
   readonly reference?: string | null;
 }
 
-const SERVICE_KIND_KEYS: Readonly<Record<string, TranslationKey>> = {
-  maintenance: 'guest.service.kind.maintenance',
-  housekeeping: 'guest.service.kind.housekeeping',
-  it_support: 'guest.service.kind.it_support',
-};
-
-function serviceKindKey(kind: string): TranslationKey {
-  return SERVICE_KIND_KEYS[kind] ?? 'guest.service.kind.other';
-}
 
 const STATUS_STEP: Partial<Record<PublicCaseStatus, { key: TranslationKey; state: TrackStepState }>> = {
   waiting_on_you: { key: 'guest.track.step.waiting_on_you', state: 'current' },
@@ -63,27 +58,22 @@ export function handledByKey(c: PublicCase): TranslationKey {
   return HANDLED_BY_KEYS[c.triage.handledBy];
 }
 
-export function repairSteps(c: PublicCase): TrackStepModel[] {
-  const steps: TrackStepModel[] = [
-    { id: 'received', state: 'done', at: null, text: { key: 'guest.track.step.received' } },
-    c.triage.state === 'pending'
-      ? { id: 'triage', state: 'current', at: null, text: { key: 'guest.track.step.triage_pending' } }
-      : { id: 'triage', state: 'done', at: c.triage.decidedAt, text: { key: handledByKey(c) } },
-  ];
-
+function serviceSteps(c: PublicCase): TrackStepModel[] {
+  const steps: TrackStepModel[] = [];
   c.services.forEach((service, index) => {
     const keyParams = { service: serviceKindKey(service.kind) };
     const id = `service-${index}`;
     switch (service.status) {
       case 'requested':
-        // "Requested" never reads as confirmed: no time, still the current step.
-        steps.push({ id, state: 'current', at: null, simulated: service.simulated, text: { key: 'guest.track.step.service_requested', keyParams } });
+        // "Requested" never reads as confirmed: the time is when we asked, the visit time stays "—".
+        steps.push({ id, state: 'current', at: service.requestedAt ?? null, simulated: service.simulated, text: { key: 'guest.track.step.service_requested', keyParams } });
+        steps.push({ id: `${id}-schedule`, state: 'future', at: null, text: { key: 'guest.track.step.schedule_future' } });
         break;
       case 'confirmed':
         steps.push({
           id,
           state: 'done',
-          at: null,
+          at: service.updatedAt ?? null,
           simulated: service.simulated,
           text: service.scheduledFor
             ? { key: 'guest.track.step.service_confirmed', keyParams, dateTime: service.scheduledFor }
@@ -91,14 +81,18 @@ export function repairSteps(c: PublicCase): TrackStepModel[] {
         });
         break;
       case 'completed':
-        steps.push({ id, state: 'done', at: null, simulated: service.simulated, text: { key: 'guest.track.step.service_completed', keyParams } });
+        steps.push({ id, state: 'done', at: service.updatedAt ?? null, simulated: service.simulated, text: { key: 'guest.track.step.service_completed', keyParams } });
         break;
       case 'unavailable':
-        steps.push({ id, state: 'current', at: null, simulated: service.simulated, text: { key: 'guest.track.step.service_unavailable', keyParams } });
+        steps.push({ id, state: 'current', at: service.updatedAt ?? null, simulated: service.simulated, text: { key: 'guest.track.step.service_unavailable', keyParams } });
         break;
     }
   });
+  return steps;
+}
 
+function closingSteps(c: PublicCase): TrackStepModel[] {
+  const steps: TrackStepModel[] = [];
   const statusStep = STATUS_STEP[c.status];
   if (statusStep) {
     steps.push({ id: `status-${c.status}`, state: statusStep.state, at: null, text: { key: statusStep.key } });
@@ -109,9 +103,49 @@ export function repairSteps(c: PublicCase): TrackStepModel[] {
   return steps;
 }
 
-/** success only once resolved; a confirmed visit is still a wait (DESIGN.md › Status tracks). */
+/**
+ * Repair / handling track. With a v2.1 `timeline`, every past step is a persisted public event
+ * with its real time; otherwise the v2 timestamps (createdAt, decidedAt, requestedAt…) are used.
+ * Future steps appear only as real closing conditions ("—"), never as invented progress.
+ */
+export function repairSteps(c: PublicCase): TrackStepModel[] {
+  const timeline = (c.timeline ?? []).filter((item) => item.track !== 'compensation');
+  if (timeline.length > 0) {
+    const steps: TrackStepModel[] = timeline.map((item) => ({
+      id: item.id,
+      state: 'done',
+      at: item.at,
+      simulated: item.simulated,
+      text: { key: 'guest.timeline.updated', dynamicKey: item.summary.key, params: item.summary.params },
+    }));
+    if (c.triage.state === 'pending') {
+      steps.push({ id: 'triage', state: 'current', at: null, text: { key: 'guest.track.step.triage_pending' } });
+    }
+    for (const service of serviceSteps(c)) {
+      // Current service states (requested / unavailable) and their closing condition are still live facts.
+      if (service.state !== 'done') steps.push(service);
+    }
+    return [...steps, ...closingSteps(c)];
+  }
+
+  const steps: TrackStepModel[] = [
+    { id: 'received', state: 'done', at: c.createdAt ?? null, text: { key: 'guest.track.step.received' } },
+    c.triage.state === 'pending'
+      ? { id: 'triage', state: 'current', at: null, text: { key: 'guest.track.step.triage_pending' } }
+      : { id: 'triage', state: 'done', at: c.triage.decidedAt, text: { key: handledByKey(c) } },
+    ...serviceSteps(c),
+  ];
+  return [...steps, ...closingSteps(c)];
+}
+
+/** success only once resolved; blocked on delay or unavailable provider; waiting otherwise (§3.4). */
 export function repairTone(status: PublicCaseStatus): ChipTone {
   return status === 'resolved' ? 'success' : 'waiting';
+}
+
+export function repairToneForCase(c: PublicCase): ChipTone {
+  if (isDelayed(c) || c.services.some((s) => s.status === 'unavailable')) return 'blocked';
+  return repairTone(c.status);
 }
 
 export type CompensationSummary = 'none' | 'in_progress' | 'issued' | 'declined';
@@ -142,14 +176,14 @@ export function compensationSteps(c: PublicCase): TrackStepModel[] {
     const id = `benefit-${index}`;
     if (benefit.status === 'under_review' || !benefit.value) {
       // Never an amount, code or expiry before issuance.
-      steps.push({ id, state: 'current', at: null, simulated: benefit.simulated, text: { key: 'guest.track.benefit.under_review' } });
+      steps.push({ id, state: 'current', at: benefit.updatedAt ?? null, simulated: benefit.simulated, text: { key: 'guest.track.benefit.under_review' } });
       return;
     }
     const expired = benefit.status === 'expired';
     steps.push({
       id,
       state: 'done',
-      at: null,
+      at: benefit.issuedAt ?? benefit.updatedAt ?? null,
       simulated: benefit.simulated,
       text: { key: BENEFIT_KEYS[benefit.status], keyParams: { kind: BENEFIT_KIND_KEYS[benefit.kind] }, money: benefit.value },
       code: expired ? null : benefit.code,
@@ -161,7 +195,7 @@ export function compensationSteps(c: PublicCase): TrackStepModel[] {
       id: `refund-${index}`,
       // "completed" only when the provider confirmed it; everything else is still in flight.
       state: refund.status === 'completed' || refund.status === 'declined' ? 'done' : 'current',
-      at: null,
+      at: refund.updatedAt ?? null,
       simulated: refund.simulated,
       reference: refund.reference,
       text: { key: REFUND_KEYS[refund.status], money: refund.amount },

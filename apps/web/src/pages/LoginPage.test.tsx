@@ -1,7 +1,7 @@
 import { act, fireEvent, render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter, Route, Routes } from 'react-router';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ROLE_HOME } from '@arbio/contracts';
 import {
   AuthProvider,
@@ -14,6 +14,7 @@ import { ThemeProvider } from '../theme/ThemeProvider';
 import {
   LoginPage,
   OTP_RESEND_COOLDOWN_SECONDS,
+  clearEmailCooldowns,
   normalizeOtpDigits,
 } from './LoginPage';
 
@@ -85,8 +86,14 @@ function renderLogin(overrides?: {
 }
 
 describe('LoginPage (server-side email OTP)', () => {
+  beforeEach(() => {
+    window.sessionStorage.clear();
+    clearEmailCooldowns();
+  });
+
   afterEach(() => {
     vi.useRealTimers();
+    window.sessionStorage.clear();
   });
 
   it('normalizes pasted OTP text to at most 6 numeric digits', () => {
@@ -170,26 +177,87 @@ describe('LoginPage (server-side email OTP)', () => {
     );
   });
 
-  it('shows rate-limit error honestly when OTP sending is throttled', async () => {
-    const user = userEvent.setup();
+  it('shows rate-limit error with a live countdown when OTP sending is throttled', async () => {
+    vi.useFakeTimers();
     renderLogin({
       requestOtpError: new ApiClientError({
         status: 429,
         code: 'rate_limited',
         messageKey: 'errors.rate_limited',
         detail: 'Too many requests',
-        retryAfterSeconds: 60,
+        retryAfterSeconds: 42,
       }),
     });
 
-    await screen.findByLabelText('Email');
-    await user.type(screen.getByLabelText('Email'), 'guest@arbio.test');
-    await user.click(screen.getByRole('button', { name: 'Send code' }));
+    await act(async () => {
+      await Promise.resolve();
+    });
 
-    expect(await screen.findByRole('alert')).toHaveTextContent(
-      'Too many code requests. Please wait before trying again.',
+    fireEvent.change(screen.getByLabelText('Email'), { target: { value: 'guest@arbio.test' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Send code' }));
+
+    await act(async () => {
+      await Promise.resolve();
+    });
+
+    expect(screen.getByRole('alert')).toHaveTextContent(
+      'Too many code requests. Please wait 42s before trying again.',
     );
+    expect(screen.getByRole('button', { name: 'Send code in 42s' })).toBeDisabled();
     expect(screen.queryByLabelText('6-digit code')).not.toBeInTheDocument();
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(2000);
+    });
+
+    expect(screen.getByRole('alert')).toHaveTextContent(
+      'Too many code requests. Please wait 40s before trying again.',
+    );
+    expect(screen.getByRole('button', { name: 'Send code in 40s' })).toBeDisabled();
+  });
+
+  it('tells the user with a live countdown when requesting a code again before the 60s cooldown expires', async () => {
+    vi.useFakeTimers();
+    const { requestOtp } = renderLogin();
+
+    await act(async () => {
+      await Promise.resolve();
+    });
+
+    fireEvent.change(screen.getByLabelText('Email'), { target: { value: 'guest@arbio.test' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Send code' }));
+
+    await act(async () => {
+      await Promise.resolve();
+    });
+
+    expect(requestOtp).toHaveBeenCalledTimes(1);
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(15_000);
+    });
+
+    // User goes back to email step and requests a code again for the same email within the 60s cooldown.
+    fireEvent.click(screen.getByRole('button', { name: 'Change email' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Send code' }));
+
+    expect(requestOtp).toHaveBeenCalledTimes(1);
+    expect(screen.getByRole('alert')).toHaveTextContent(
+      'A code was already requested for this email. Wait 45s before requesting another.',
+    );
+    expect(screen.getByRole('button', { name: 'Send code in 45s' })).toBeDisabled();
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(3000);
+    });
+    expect(screen.getByRole('alert')).toHaveTextContent(
+      'A code was already requested for this email. Wait 42s before requesting another.',
+    );
+
+    // User can still jump straight to entering the code they already received.
+    fireEvent.click(screen.getByRole('button', { name: 'I already have the code' }));
+    expect(screen.getByLabelText('6-digit code')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Resend code in 42s' })).toBeDisabled();
   });
 
   it('enforces a 60s resend countdown, allows resending after cooldown, and supports changing email', async () => {
