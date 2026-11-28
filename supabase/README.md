@@ -126,18 +126,19 @@ Tables mirror `packages/contracts/src` in snake_case. Every table has `organizat
 |---|---|
 | Inventory (imported) | `property_nodes`, `units`, `reservations` (`customer_user_id`), `staff_members`, `service_jobs` |
 | Knowledge | `knowledge_documents (kind, doc_id, version, body)` |
-| Conversation | `conversations`, `messages` (`visibility`, `seq`), `call_sessions`, `guest_intakes` |
-| Case | `cases` (`reference` `ARB-####`, `version`), `guest_case_states` (guest projection), `tasks`, `task_dependencies`, `agent_runs`, `delegations` |
-| Triage ≤ 60 s | `triage_jobs` (`deadline_at`, `decided_at`), `triage_decisions` (`unique(case_id)`) |
-| Operations | `service_requests`, `evidence`, `human_tasks`, `conversation_controls` |
+| Signals & Conversation | `signals` (`received_at` = T0, `unique(organization_id, source, dedupe_key)`), `conversations`, `messages` (`visibility`, `seq`, `origin`, `signal_id`), `call_sessions`, `guest_intakes` |
+| Case | `cases` (`reference` `ARB-####`, `version`, `origin`, `opened_by_signal_id`, SLA timestamps/deadlines, `handling_class`), `guest_case_states` (guest projection), `case_links`, `case_seen` (per-auditor), `tasks`, `task_dependencies`, `agent_runs`, `delegations` |
+| Triage & Timers | `triage_jobs` (`unique(case_id, sequence)`, `decision_deadline_at`, `deadline_at`, `decided_at`), `triage_decisions` (`unique(case_id, sequence)`, re-triage lineage & label columns), `followup_timers` (`due_at`, `owner`) |
+| Operations | `service_requests`, `evidence`, `human_tasks` (`decision_card`), `conversation_controls` |
 | Review & money | `approval_requests`, `review_decisions`, `compensations`, `payment_records`, `refund_requests` |
 | Events | `action_events` (`seq`), `outbox_messages`, `idempotency_keys` |
 
 Rules the database enforces by itself:
 
+- **Canonical 7-agent domain (`public.agent_id`).** Every agent column across the schema (`messages.agent_id`, `tasks.assigned_agent`, `agent_runs.agent_id`, `delegations.from_agent/to_agent`, `human_tasks.created_by_agent`, `approval_requests.requested_by_agent`, `compensations.proposed_by`, `signals.produced_by_agent`, `followup_timers.created_by_agent`) uses the single `public.agent_id` domain (`triage`, `concierge`, `operations`, `stays`, `compensation`, `verifier`, `sentinel`).
 - **Sequencing (AC13).** `messages.seq` is assigned by trigger under the conversation row lock (gapless per conversation; a caller-supplied value is ignored). `action_events.seq` is assigned under a transaction-scoped advisory lock per organization. In both cases seq order equals commit order, so "give me everything after seq N" never skips a row. Writers should emit events at the end of their transaction to keep that lock short.
 - **Append-only history.** `action_events`, `review_decisions` and `triage_decisions` reject `UPDATE` and `DELETE` for every role, including the service role.
-- **Triage (AC29).** One `triage_jobs` row and one `triage_decisions` row per case. `deadline_at` defaults to `started_at + 60 s` and cannot exceed it. Inserting the decision sets `triage_jobs.decided_at`; the failsafe scans `decided_at is null and deadline_at <= now()` (partial index). `decided_by = 'timeout_failsafe'` can only decide `human_escalation`. `case.triaged` is an accepted `action_events.type`.
+- **Triage & SLA timers (AC29–AC32).** `triage_jobs` and `triage_decisions` support re-triage via `unique(case_id, sequence)` and accept all 9 `TRIAGE_TRIGGERS`. `deadline_at` defaults to `started_at + 60 s` and cannot exceed it; optional `decision_deadline_at` must fall within `(started_at, deadline_at]`. Inserting a decision closes only its matching `(case_id, sequence)` job. Pending-timer partial indexes cover `triage_jobs(deadline_at)`, `triage_jobs(decision_deadline_at)`, `cases(first_reply_deadline_at)`, `cases(handling_deadline_at)`, and `followup_timers(due_at)`. `decided_by = 'timeout_failsafe'` can only decide `human_escalation`.
 - **Single effect (AC09).** `unique (organization_id, uniqueness_key)` on `compensations` and `refund_requests`, `unique (organization_id, dedupe_key)` on `outbox_messages`, primary key `(organization_id, key)` on `idempotency_keys`, one conversation per guest and reservation, one message per `client_message_id`.
 - **Honest states (AC07, AC11).** A service request cannot carry a time without a recorded acceptance; evidence has no `agent` source; a compensation has a code exactly when it is issued; a refund cannot reach the provider without an approval request; payments and refunds always carry the simulated-provider marker.
 - **Cases.** `version` never decreases; organization, reference, conversation and reservation are immutable.
@@ -150,13 +151,17 @@ Additive changes to the identity tables: `organizations.external_ref` (dataset `
 
 | Who | Reads |
 |---|---|
-| Auditor / admin | Every row of their own organization, in every table |
-| Guest | `reservations` linked to their account · their `conversations` · `messages` with `visibility = 'public'` in their conversations · `guest_case_states` / `public_cases` of their cases · their `compensations` once issued · `refund_requests` of their reservations once past the internal proposal · `evidence` marked `guest_visible` on their cases |
-| Guest never reads | `cases`, `action_events`, `agent_runs`, `tasks`, `triage_decisions`, `approval_requests`, `service_requests`, `payment_records`, `knowledge_documents`, `units` (Wi-Fi), `staff_members`, internal messages |
+| Auditor / admin | Every row of their own organization, in every table and view |
+| Guest | Base tables: their `conversations` and `guest_case_states` only · Safe `security_invoker` views: `public_cases`, `public_reservations` (linked to their account), `public_messages` (`visibility = 'public'` in their conversations, coarse author), `public_compensations` (own issued+ benefits), `public_refunds` (own reservation refunds past internal proposal), `public_evidence` (`guest_visible` rows on their cases) |
+| Guest never reads directly | `cases`, `reservations`, `messages`, `compensations`, `refund_requests`, `evidence`, `action_events`, `agent_runs`, `tasks`, `triage_decisions`, `approval_requests`, `service_requests`, `payment_records`, `knowledge_documents`, `units` (Wi-Fi), `staff_members` |
 
-**Guest projection (AC17).** Guests have no policy on `cases`, because guests and auditors share the `authenticated` role and column privileges cannot tell them apart. `guest_case_states` is a separate table holding only guest-safe columns (no waiting reason, priority, case type, playbook or commercial status); a trigger on `cases` maintains it in the same transaction. `public_cases` is a `security_invoker` view over it.
+**Guest projection & column privacy (AC17, security finding I6).** PostgreSQL RLS is row-level only, and guests and staff share the `authenticated` role, so table-wide `SELECT` on base tables with internal columns would leak those columns to guests. Guests therefore have **no** RLS visibility on `cases`, `compensations`, `refund_requests`, `evidence`, `messages`, or `reservations` (those base tables are staff-only). Instead:
+- `guest_case_states` is a trigger-maintained projection table holding only guest-safe columns of `cases`, exposed via the `security_invoker = true` view `public_cases`.
+- `public_compensations`, `public_refunds`, `public_evidence`, `public_messages`, and `public_reservations` are `security_invoker = true` views backed by `STABLE SECURITY DEFINER` projection functions in the unexposed `private` schema (fixed empty `search_path`). Each exposes only guest-safe columns aligned with `packages/contracts/src/projection.ts` and enforces tenant scoping plus guest ownership/visibility filtering.
 
-**Realtime.** The `supabase_realtime` publication carries `messages`, `guest_case_states`, `cases`, `action_events`, `approval_requests` and `agent_runs`. `postgres_changes` applies the same RLS per subscriber: a guest receives public messages of their own conversations and their own `guest_case_states` rows; the other four reach staff of the organization only. The guest web subscribes to `guest_case_states`, not `cases`.
+**Realtime.** The `supabase_realtime` publication carries `messages`, `guest_case_states`, `cases`, `action_events`, `approval_requests` and `agent_runs`. `postgres_changes` applies each table's RLS per subscriber:
+- **Staff (`auditor`, `admin`)** receive Realtime events for their own organization on all six published tables.
+- **Guests** receive `postgres_changes` events **only** on `guest_case_states` (which holds exclusively guest-safe columns). Because `public.messages` is now staff-only to prevent leaking `author_user_id`, `agent_id`, and `client_message_id` over Realtime, guests receive **zero** events from `messages`, `cases`, `action_events`, `approval_requests`, or `agent_runs`. Guest clients should subscribe to `guest_case_states` for live case updates and fetch messages, reservations, compensations, refunds, and evidence through the backend API (`GET /api/guest/cases/:caseId`, `GET /api/guest/cases/:caseId/updates?afterSeq=`, `GET /api/guest/reservations`) or query the `public_*` views.
 
 **Default privileges.** New tables, sequences and functions created in `public` grant nothing to `anon`, `authenticated` or `PUBLIC`; each migration grants `SELECT` explicitly where a client needs it.
 
@@ -209,6 +214,8 @@ Rows after `reset` with dataset commit `a7b2133`: 11 property nodes, 10 units, 9
   - `supabase/migrations/20261128170100_domain_cases.sql` — conversations, messages, calls, intakes, cases and their guest projection, tasks, runs, delegations, triage, service requests, evidence, human tasks, conversation control.
   - `supabase/migrations/20261128170200_domain_review_compensation_events.sql` — approval requests, review decisions, compensations, payments, refunds, action events, outbox, idempotency keys.
   - `supabase/migrations/20261128170300_domain_access.sql` — default privileges, grants, RLS policies, `public_cases` view, Realtime publication.
+  - `supabase/migrations/20261128170400_guest_column_privacy.sql` — closes guest column leaks (I6): restricts `compensations`, `refund_requests`, `evidence`, `messages`, `reservations` base tables to staff roles and adds `security_invoker = true` projection views (`public_compensations`, `public_refunds`, `public_evidence`, `public_messages`, `public_reservations`).
+  - `supabase/migrations/20261128170500_contracts_v2.sql` — adapts the schema to contracts v2 (PRD §27): `public.agent_id` 7-agent domain, re-triage (`unique(case_id, sequence)`, 9 triggers, label/SLA columns), expanded checks (`service_requests.kind`, `tasks.kind`, `approval_requests.action`, `action_events.type` +16, `knowledge_documents.kind`), new staff-only tables (`signals`, `followup_timers`, `case_seen`, `case_links`), optional v2 columns on `cases`/`human_tasks`/`messages`, and pending-timer partial indexes.
 - **Email templates:**
   - `supabase/templates/magic_link.html` — 6-digit OTP email template (`{{ .Token }}`, link-independent).
   - `supabase/templates/unavailable_flow.html` — neutral text for the email flows the product does not offer.
@@ -218,8 +225,10 @@ Rows after `reset` with dataset commit `a7b2133`: 11 property nodes, 10 units, 9
   - `supabase/tests/02_seed_identity.test.sql` — Verifies seeded Arbio org, guest/auditor profiles, email identities, confirmed emails, absence of usable passwords, and absence of role/org claims in `raw_user_meta_data`.
   - `supabase/tests/03_domain_rls.test.sql` — AC02, AC03, AC17 on all 30 domain tables: guest A reads nothing of guest B, no internal messages or columns; guests and auditors cannot insert, update or delete anywhere; an auditor of another organization reads nothing; users without a profile or without claims read nothing; the service role can write.
   - `supabase/tests/04_domain_integrity.test.sql` — sequencing, append-only history, triage clock and single decision, uniqueness keys, cross-organization references, case projection.
+  - `supabase/tests/05_guest_column_privacy.test.sql` — I6 column privacy: guest selects of internal columns on `compensations`, `refund_requests`, `evidence`, `messages`, `reservations` (plus `cases`, `action_events`, `approval_requests`, `agent_runs`) return 0 rows; `public_*` views expose only safe columns and own rows; cross-guest isolation; staff base-table access for own org only; fail-closed behavior.
+  - `supabase/tests/06_contracts_v2.test.sql` — Contracts v2 invariants: 7-agent `public.agent_id` domain, 9 triage triggers and re-triage sequences, expanded CHECK constraints, integrity and staff-only SELECT RLS on `signals`/`followup_timers`/`case_seen`/`case_links`, optional v2 columns, and pending-timer partial indexes.
 
-  Tests `01`–`04` depend on `supabase/seed.sql`, so run them after `supabase db reset`. They do not depend on the domain seed and pass with or without it. Total: 596 assertions.
+  Tests `01`–`06` depend on `supabase/seed.sql`, so run them after `supabase db reset`. They do not depend on the domain seed and pass with or without it. Total: 830 assertions.
 
 ## Not Included Yet
 

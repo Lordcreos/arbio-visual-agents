@@ -24,10 +24,10 @@ create extension if not exists pgtap with schema extensions;
 
 -- Every domain table.
 \set domain_tables 'array[''property_nodes'',''units'',''reservations'',''staff_members'',''service_jobs'',''knowledge_documents'',''conversations'',''messages'',''call_sessions'',''guest_intakes'',''cases'',''guest_case_states'',''tasks'',''task_dependencies'',''agent_runs'',''delegations'',''triage_jobs'',''triage_decisions'',''service_requests'',''evidence'',''human_tasks'',''conversation_controls'',''approval_requests'',''review_decisions'',''compensations'',''payment_records'',''refund_requests'',''action_events'',''outbox_messages'',''idempotency_keys'']::text[]'
--- Tables no guest may read at all.
-\set staff_only_tables 'array[''property_nodes'',''units'',''staff_members'',''service_jobs'',''knowledge_documents'',''call_sessions'',''guest_intakes'',''cases'',''tasks'',''task_dependencies'',''agent_runs'',''delegations'',''triage_jobs'',''triage_decisions'',''service_requests'',''human_tasks'',''conversation_controls'',''approval_requests'',''review_decisions'',''payment_records'',''action_events'',''outbox_messages'',''idempotency_keys'']::text[]'
+-- Tables no guest may read directly at all (guests read public_* views for safe columns).
+\set staff_only_tables 'array[''property_nodes'',''units'',''reservations'',''staff_members'',''service_jobs'',''knowledge_documents'',''messages'',''call_sessions'',''guest_intakes'',''cases'',''tasks'',''task_dependencies'',''agent_runs'',''delegations'',''triage_jobs'',''triage_decisions'',''service_requests'',''evidence'',''human_tasks'',''conversation_controls'',''approval_requests'',''review_decisions'',''compensations'',''payment_records'',''refund_requests'',''action_events'',''outbox_messages'',''idempotency_keys'']::text[]'
 
-select plan(482);
+select plan(487);
 
 -- ---------------------------------------------------------------------------
 -- Fixtures
@@ -283,16 +283,16 @@ select is_empty(format('select 1 from public.%I', t), format('guest reads nothin
 from unnest(:staff_only_tables) as t;
 
 select results_eq(
-  'select id from public.reservations',
+  'select id from public.public_reservations',
   $$ values ('00000000-0000-4000-d000-000000000201'::uuid) $$,
-  'guest sees only the reservation linked to their account'
+  'guest sees only the reservation linked to their account via public_reservations'
 );
 select is_empty(
-  $$ select 1 from public.reservations where id = '00000000-0000-4000-d000-000000000202' $$,
+  $$ select 1 from public.public_reservations where id = '00000000-0000-4000-d000-000000000202' $$,
   'guest cannot read another guest''s reservation by id'
 );
 select is_empty(
-  $$ select 1 from public.reservations where customer_user_id is null $$,
+  $$ select 1 from public.public_reservations where id = '00000000-0000-4000-d000-000000000203' $$,
   'guest cannot read unlinked reservations'
 );
 select results_eq(
@@ -301,16 +301,16 @@ select results_eq(
   'guest sees only their own conversation'
 );
 select results_eq(
-  'select id from public.messages order by seq',
+  'select id from public.public_messages order by seq',
   $$ values ('00000000-0000-4000-d000-000000000601'::uuid), ('00000000-0000-4000-d000-000000000602'::uuid) $$,
-  'guest sees only public messages of their own conversation'
+  'guest sees only public messages of their own conversation via public_messages'
 );
 select is_empty(
-  $$ select 1 from public.messages where visibility = 'internal' $$,
+  $$ select 1 from public.public_messages where id in ('00000000-0000-4000-d000-000000000603', '00000000-0000-4000-d000-000000000604') $$,
   'guest never reads internal messages (notes, specialist results)'
 );
 select is_empty(
-  $$ select 1 from public.messages where id = '00000000-0000-4000-d000-000000000605' $$,
+  $$ select 1 from public.public_messages where id = '00000000-0000-4000-d000-000000000605' $$,
   'guest cannot read another guest''s public message by id'
 );
 select results_eq(
@@ -332,19 +332,19 @@ select is_empty(
   'guest_case_states carries no internal text'
 );
 select results_eq(
-  'select id from public.compensations',
+  'select id from public.public_compensations',
   $$ values ('00000000-0000-4000-d000-000000000b01'::uuid) $$,
-  'guest sees only their own issued compensation (not proposals, not other guests)'
+  'guest sees only their own issued compensation via public_compensations (not proposals, not other guests)'
 );
 select results_eq(
-  'select id from public.refund_requests',
+  'select id from public.public_refunds',
   $$ values ('00000000-0000-4000-d000-000000000d01'::uuid) $$,
-  'guest sees only refunds of their own reservation that left the internal proposal stage'
+  'guest sees only refunds of their own reservation that left the internal proposal stage via public_refunds'
 );
 select results_eq(
-  'select id from public.evidence',
+  'select id from public.public_evidence',
   $$ values ('00000000-0000-4000-d000-000000000901'::uuid) $$,
-  'guest sees only evidence shared with them on their own case'
+  'guest sees only evidence shared with them on their own case via public_evidence'
 );
 
 select throws_ok(format('insert into public.%I default values', t), '42501', null, format('guest cannot insert into %s', t))
@@ -380,12 +380,12 @@ reset role;
 select pg_temp.act_as(:guest_a2);
 set local role authenticated;
 select results_eq(
-  'select id from public.reservations',
+  'select id from public.public_reservations',
   $$ values ('00000000-0000-4000-d000-000000000202'::uuid) $$,
   'second guest of the same organization sees only their reservation'
 );
 select results_eq(
-  'select id from public.messages',
+  'select id from public.public_messages',
   $$ values ('00000000-0000-4000-d000-000000000605'::uuid) $$,
   'second guest sees only their own public message'
 );
@@ -400,17 +400,17 @@ select results_eq(
   'an untriaged case is projected as pending with no handler'
 );
 select results_eq(
-  'select id from public.compensations',
+  'select id from public.public_compensations',
   $$ values ('00000000-0000-4000-d000-000000000b03'::uuid) $$,
   'second guest sees only their own compensation'
 );
 select results_eq(
-  'select id from public.refund_requests',
+  'select id from public.public_refunds',
   $$ values ('00000000-0000-4000-d000-000000000d03'::uuid) $$,
   'second guest sees only their own refund'
 );
 select results_eq(
-  'select id from public.evidence',
+  'select id from public.public_evidence',
   $$ values ('00000000-0000-4000-d000-000000000903'::uuid) $$,
   'second guest sees only evidence shared on their own case'
 );
@@ -492,7 +492,7 @@ select is_empty(
 )
 from unnest(:domain_tables) as t;
 select results_eq(
-  'select id from public.reservations',
+  'select id from public.public_reservations',
   $$ values ('00000000-0000-4000-d000-000000000204'::uuid) $$,
   'guest of organization B sees only their own reservation'
 );

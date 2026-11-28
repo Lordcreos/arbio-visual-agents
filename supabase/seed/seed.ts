@@ -21,6 +21,7 @@ import postgres from 'postgres';
 import { parse as parseYaml } from 'yaml';
 import {
   AGENT_IDS,
+  AgentId,
   ArbioFixtures,
   CaseCatalog,
   CompensationPolicy,
@@ -199,11 +200,14 @@ function loadKnowledge(config: SeedConfig): KnowledgeDocument[] {
     }
   }
 
-  // agents/<agentId>.md: role instructions of each of the four agents.
-  for (const agentId of AGENT_IDS) {
-    const filePath = path.join(dir, 'agents', `${agentId}.md`);
+  // agents/<agentId>.md: role instructions for each agent present in knowledge/agents/.
+  const loadedAgents = new Set<string>();
+  for (const filePath of listFiles(path.join(dir, 'agents'), ['.md'])) {
+    const stem = path.basename(filePath, '.md');
+    const agentId = parseWith(AgentId, stem, filePath);
     const markdown = readRequiredFile(filePath, hint);
     if (markdown.trim() === '') throw new Error(`${filePath} is empty.`);
+    loadedAgents.add(agentId);
     documents.push({
       kind: 'agent_instructions',
       docId: agentId,
@@ -211,6 +215,12 @@ function loadKnowledge(config: SeedConfig): KnowledgeDocument[] {
       body: { agentId, markdown },
       sourcePath: relative(filePath),
     });
+  }
+  const missingAgents = AGENT_IDS.filter((id) => !loadedAgents.has(id));
+  if (missingAgents.length > 0) {
+    console.warn(
+      `Warning: knowledge/agents/ is missing instruction files for contracts v2 agents: ${missingAgents.join(', ')}`,
+    );
   }
 
   const seen = new Set<string>();
