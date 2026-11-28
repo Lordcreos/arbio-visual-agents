@@ -29,6 +29,7 @@ describe('api core, config, CORS, error handling, and log redaction', () => {
     const logs: LogEntry[] = [];
     const app = createApp({
       webOrigin: TEST_ORIGIN,
+      getClientIp: () => '203.0.113.7',
       authClient: createStubAuthClient(),
       loadProfile: emptyProfileLoader,
       logger: createLogger((entry) => logs.push(entry)),
@@ -59,6 +60,7 @@ describe('api core, config, CORS, error handling, and log redaction', () => {
   it('allows CORS strictly for WEB_ORIGIN and rejects other origins', async () => {
     const app = createApp({
       webOrigin: TEST_ORIGIN,
+      getClientIp: () => '203.0.113.7',
       authClient: createStubAuthClient(),
       loadProfile: emptyProfileLoader,
       logger: createLogger(() => undefined),
@@ -82,6 +84,7 @@ describe('api core, config, CORS, error handling, and log redaction', () => {
     const logs: LogEntry[] = [];
     const app = createApp({
       webOrigin: TEST_ORIGIN,
+      getClientIp: () => '203.0.113.7',
       authClient: {
         ...createStubAuthClient(),
         async verifyToken() {

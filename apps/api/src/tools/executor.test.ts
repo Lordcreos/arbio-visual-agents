@@ -10,6 +10,7 @@ import type {
   IdempotencyRecord,
   LockedCaseRow,
   OutboxMessageInsert,
+  ToolPrincipal,
   ToolTransactionRunner,
   ToolTxSession,
 } from './types.js';
@@ -25,6 +26,15 @@ const GUEST_USER = '00000000-0000-4000-b000-000000000001';
 const AUDITOR_USER = '00000000-0000-4000-b000-000000000002';
 const HUMAN_TASK_ID = '00000000-0000-4000-9000-000000000001';
 const APPROVAL_ID = '00000000-0000-4000-9000-000000000002';
+
+const GUEST_PRINCIPAL: ToolPrincipal = { kind: 'user', userId: GUEST_USER, organizationId: ORG_A, role: 'guest' };
+const AUDITOR_PRINCIPAL: ToolPrincipal = {
+  kind: 'user',
+  userId: AUDITOR_USER,
+  organizationId: ORG_A,
+  role: 'auditor',
+};
+const OTHER_GUEST = '00000000-0000-4000-b000-000000000009';
 
 interface InMemoryState {
   profiles: Map<string, { organizationId: string; role: Role }>;
@@ -85,6 +95,18 @@ function createInMemoryRunner(initial?: Partial<InMemoryState>): {
       const session: ToolTxSession = {
         // Unit-test stub: exposes draft.effects via cast for simulating domain writes inside the tx
         tx: { __draft: draft } as unknown as TransactionSql,
+
+        async verifyGuestOwnership({ userId, organizationId, caseId, reservationId, conversationId }) {
+          if (organizationId !== ORG_A || userId !== GUEST_USER) return false;
+          if (caseId !== null && caseId !== CASE_A) return false;
+          if (reservationId !== null && reservationId !== RSV_A) return false;
+          if (conversationId !== null && conversationId !== CONV_A) return false;
+          return true;
+        },
+
+        async lockConversationInOrg(conversationId, organizationId) {
+          return conversationId === CONV_A && organizationId === ORG_A ? { id: CONV_A } : null;
+        },
 
         async loadUserProfileInOrg(userId, organizationId) {
           const p = draft.profiles.get(userId);
@@ -239,7 +261,7 @@ describe('tool executor', () => {
       expectedCaseVersion: 0,
       actor: { type: 'user', userId: GUEST_USER },
       input: { caseId: CASE_A, reason: 'Need human', queue: 'guest_experience' },
-    });
+    }, GUEST_PRINCIPAL);
     expect(guestDenied.status).toBe('denied');
 
     // System actor cannot call non-system tools
@@ -384,7 +406,7 @@ describe('tool executor', () => {
       expectedCaseVersion: 2,
       actor: { type: 'user', userId: AUDITOR_USER },
       input: { caseId: CASE_A, reason: 'Stale write', queue: 'guest_experience' },
-    });
+    }, AUDITOR_PRINCIPAL);
 
     expect(conflict).toEqual({
       status: 'conflict',
@@ -482,5 +504,105 @@ describe('tool executor', () => {
     expect(replay).toEqual(first);
     expect(spy).toHaveBeenCalledTimes(1);
     expect(state.events).toHaveLength(1);
+  });
+
+  it('denies user actors that do not match the server principal (security B1)', async () => {
+    const { state, runner } = createInMemoryRunner();
+    const registry = createToolRegistry();
+    const spy = vi.fn();
+    registry.register('submit_guest_intake', async () => {
+      spy();
+      return { kind: 'denied', reason: 'unreachable' };
+    });
+    const executor = createToolExecutor({ runner, registry, logger: createLogger(() => undefined) });
+    const envelope = {
+      tool: 'submit_guest_intake',
+      idempotencyKey: 'idem-principal-001',
+      organizationId: ORG_A,
+      caseId: null,
+      expectedCaseVersion: null,
+      actor: { type: 'user', userId: GUEST_USER },
+      input: {
+        intakeId: RUN_1,
+        reservationId: RSV_A,
+        summary: { category: 'wifi', subcategory: null, answers: [], freeText: null, attachmentRefs: [], partial: false },
+        reportedUrgency: 'normal',
+        preferredLanguage: 'en',
+        channel: 'chat',
+      },
+    };
+
+    // No principal (server default) cannot act as a user
+    expect((await executor.executeTool(envelope)).status).toBe('denied');
+    // Another authenticated user cannot impersonate GUEST_USER
+    expect(
+      (await executor.executeTool(envelope, { ...GUEST_PRINCIPAL, userId: OTHER_GUEST })).status,
+    ).toBe('denied');
+    // Org mismatch
+    expect(
+      (await executor.executeTool(envelope, { ...GUEST_PRINCIPAL, organizationId: ORG_B })).status,
+    ).toBe('denied');
+    // A user principal cannot drive an agent actor
+    expect(
+      (
+        await executor.executeTool(
+          { ...envelope, actor: { type: 'agent', agentId: 'concierge', runId: RUN_1 } },
+          GUEST_PRINCIPAL,
+        )
+      ).status,
+    ).toBe('denied');
+    expect(spy).not.toHaveBeenCalled();
+    expect(state.idempotency.size).toBe(0);
+  });
+
+  it('denies a guest referencing a reservation they do not own (security B1)', async () => {
+    const { state, runner } = createInMemoryRunner({
+      profiles: new Map([
+        [GUEST_USER, { organizationId: ORG_A, role: 'guest' as const }],
+        [OTHER_GUEST, { organizationId: ORG_A, role: 'guest' as const }],
+      ]),
+    });
+    const registry = createToolRegistry();
+    const spy = vi.fn();
+    registry.register('submit_guest_intake', async () => {
+      spy();
+      return { kind: 'denied', reason: 'unreachable' };
+    });
+    const executor = createToolExecutor({ runner, registry, logger: createLogger(() => undefined) });
+
+    // OTHER_GUEST (same org) points at GUEST_USER's reservation
+    const result = await executor.executeTool(
+      {
+        tool: 'submit_guest_intake',
+        idempotencyKey: 'idem-owner-001',
+        organizationId: ORG_A,
+        caseId: null,
+        expectedCaseVersion: null,
+        actor: { type: 'user', userId: OTHER_GUEST },
+        input: {
+          intakeId: RUN_1,
+          reservationId: RSV_A,
+          summary: { category: 'wifi', subcategory: null, answers: [], freeText: null, attachmentRefs: [], partial: false },
+          reportedUrgency: 'normal',
+          preferredLanguage: 'en',
+          channel: 'chat',
+        },
+      },
+      { kind: 'user', userId: OTHER_GUEST, organizationId: ORG_A, role: 'guest' },
+    );
+    expect(result).toEqual({ status: 'denied', reason: 'Resource not found' });
+    expect(spy).not.toHaveBeenCalled();
+    expect(state.idempotency.size).toBe(0);
+  });
+
+  it('namespaces idempotency keys per actor', async () => {
+    const { namespacedIdempotencyKey } = await import('./executor.js');
+    const a = namespacedIdempotencyKey({ type: 'user', userId: GUEST_USER }, 'same-key-123');
+    const b = namespacedIdempotencyKey({ type: 'user', userId: OTHER_GUEST }, 'same-key-123');
+    const r1 = namespacedIdempotencyKey({ type: 'agent', agentId: 'compensation', runId: RUN_1 }, 'k-12345678');
+    const r2 = namespacedIdempotencyKey({ type: 'agent', agentId: 'compensation', runId: RUN_2 }, 'k-12345678');
+    expect(a).not.toBe(b);
+    expect(r1).toBe(r2);
+    expect(a.length).toBeLessThanOrEqual(200);
   });
 });

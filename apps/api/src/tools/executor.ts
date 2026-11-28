@@ -14,6 +14,7 @@ import {
   type ToolName,
 } from '@arbio/contracts';
 import type { DatabaseSql } from '../db.js';
+import { errorLogFields } from '../logger.js';
 import {
   TOOL_SCOPES,
   type ActionEventInsert,
@@ -24,6 +25,7 @@ import {
   type PendingOutboxInput,
   type ToolExecutor,
   type ToolExecutorDeps,
+  type ToolPrincipal,
   type ToolTransactionRunner,
   type ToolTxSession,
 } from './types.js';
@@ -127,6 +129,46 @@ function extractInputCaseId(input: unknown): string | null {
   return typeof raw === 'string' ? raw : null;
 }
 
+function extractInputId(input: unknown, field: 'reservationId' | 'conversationId'): string | null {
+  if (typeof input !== 'object' || input === null || !(field in input)) {
+    return null;
+  }
+  const raw = (input as Record<string, unknown>)[field];
+  return typeof raw === 'string' ? raw : null;
+}
+
+/**
+ * Idempotency keys are namespaced by actor so one principal can never replay, poison or probe
+ * another principal's key. Agents are namespaced by agentId (not runId) so a retried run still
+ * dedupes. The client key is hashed to keep the stored key within the 200-char column limit.
+ */
+export function namespacedIdempotencyKey(actor: ToolActor, key: string): string {
+  const ns =
+    actor.type === 'agent'
+      ? `a:${actor.agentId}`
+      : actor.type === 'user'
+        ? `u:${actor.userId}`
+        : `s:${createHash('sha256').update(actor.component).digest('hex').slice(0, 16)}`;
+  return `${ns}:${createHash('sha256').update(key).digest('hex')}`;
+}
+
+/** Returns a denial reason when the server principal does not authorise the envelope actor. */
+function checkPrincipal(envelope: ToolCallEnvelope, principal: ToolPrincipal): string | null {
+  if (envelope.actor.type === 'user') {
+    if (principal.kind !== 'user') {
+      return 'User actors require an authenticated user principal';
+    }
+    if (principal.userId !== envelope.actor.userId || principal.organizationId !== envelope.organizationId) {
+      return 'Envelope actor or organization does not match the authenticated principal';
+    }
+    return null;
+  }
+  if (principal.kind !== 'server') {
+    return 'Authenticated users can only act as themselves';
+  }
+  return null;
+}
+
 function isRetryablePostgresError(err: unknown): boolean {
   if (typeof err !== 'object' || err === null || !('code' in err)) {
     return false;
@@ -174,8 +216,60 @@ export function createPostgresTransactionRunner(sql: DatabaseSql): ToolTransacti
   return {
     async runInTransaction<T>(fn: (session: ToolTxSession) => Promise<T>): Promise<T> {
       const result = await sql.begin(async (tx) => {
+        // Bound lock waits and runaway statements inside tool transactions (security review I2).
+        await tx`set local lock_timeout = '3s'`;
+        await tx`set local statement_timeout = '15s'`;
+
         const session: ToolTxSession = {
           tx,
+
+          async verifyGuestOwnership({ userId, organizationId, caseId, reservationId, conversationId }) {
+            if (caseId !== null) {
+              const rows = await tx<{ ok: number }[]>`
+                select 1 as ok
+                from public.cases c
+                join public.conversations v
+                  on v.id = c.conversation_id and v.organization_id = c.organization_id
+                where c.id = ${caseId}::uuid
+                  and c.organization_id = ${organizationId}::uuid
+                  and v.customer_user_id = ${userId}::uuid
+              `;
+              if (rows.length === 0) return false;
+            }
+            if (reservationId !== null) {
+              const rows = await tx<{ ok: number }[]>`
+                select 1 as ok
+                from public.reservations
+                where id = ${reservationId}::uuid
+                  and organization_id = ${organizationId}::uuid
+                  and customer_user_id = ${userId}::uuid
+              `;
+              if (rows.length === 0) return false;
+            }
+            if (conversationId !== null) {
+              const rows = await tx<{ ok: number }[]>`
+                select 1 as ok
+                from public.conversations
+                where id = ${conversationId}::uuid
+                  and organization_id = ${organizationId}::uuid
+                  and customer_user_id = ${userId}::uuid
+              `;
+              if (rows.length === 0) return false;
+            }
+            return true;
+          },
+
+          async lockConversationInOrg(conversationId, organizationId) {
+            const rows = await tx<RawIdRow[]>`
+              select id
+              from public.conversations
+              where id = ${conversationId}::uuid
+                and organization_id = ${organizationId}::uuid
+              for update
+            `;
+            const row = rows[0];
+            return row ? { id: row.id } : null;
+          },
 
           async loadUserProfileInOrg(userId: string, organizationId: string) {
             const rows = await tx<RawProfileRoleRow[]>`
@@ -402,7 +496,10 @@ export function createPostgresTransactionRunner(sql: DatabaseSql): ToolTransacti
  */
 export function createToolExecutor(deps: ToolExecutorDeps): ToolExecutor {
   return {
-    async executeTool(rawEnvelope: unknown): Promise<ToolResult> {
+    async executeTool(
+      rawEnvelope: unknown,
+      principal: ToolPrincipal = { kind: 'server' },
+    ): Promise<ToolResult> {
       // 1. Validate envelope
       const envelopeParsed = ToolCallEnvelope.safeParse(rawEnvelope);
       if (!envelopeParsed.success) {
@@ -458,6 +555,24 @@ export function createToolExecutor(deps: ToolExecutorDeps): ToolExecutor {
         return { status: 'denied', reason: staticDenial };
       }
 
+      // 4b. The envelope actor must be the server-established principal (security review B1)
+      const principalDenial = checkPrincipal(envelope, principal);
+      if (principalDenial !== null) {
+        deps.logger.warn('tool.principal_mismatch', {
+          tool: toolName,
+          organizationId: envelope.organizationId,
+          actorType: envelope.actor.type,
+        });
+        return { status: 'denied', reason: principalDenial };
+      }
+
+      if (meta.scope === TOOL_SCOPES.CONVERSATION && extractInputId(validatedInput, 'conversationId') === null) {
+        return {
+          status: 'invalid',
+          issues: [`Tool "${toolName}" requires input.conversationId`],
+        };
+      }
+
       // 5. Ensure handler is registered
       const registered = deps.registry.get(toolName);
       if (!registered) {
@@ -501,14 +616,30 @@ export function createToolExecutor(deps: ToolExecutorDeps): ToolExecutor {
               });
             }
             verifiedUserRole = profile.role;
+
+            // Guests may only touch their own case / reservation / conversation (security review B1).
+            if (profile.role === 'guest') {
+              const owned = await session.verifyGuestOwnership({
+                userId: envelope.actor.userId,
+                organizationId: envelope.organizationId,
+                caseId: envelope.caseId,
+                reservationId: extractInputId(validatedInput, 'reservationId'),
+                conversationId: extractInputId(validatedInput, 'conversationId'),
+              });
+              if (!owned) {
+                throw new ToolAbortError({ status: 'denied', reason: 'Resource not found' });
+              }
+            }
           }
+
+          const storedIdempotencyKey = namespacedIdempotencyKey(envelope.actor, envelope.idempotencyKey);
 
           // 6b. Idempotency check BEFORE version check so retries of an already-committed
           //     call return the stored result instead of a spurious version conflict (AC09).
           if (meta.mutating) {
             const reservation = await session.reserveIdempotencyKey({
               organizationId: envelope.organizationId,
-              key: envelope.idempotencyKey,
+              key: storedIdempotencyKey,
               tool: toolName,
               requestHash,
             });
@@ -566,6 +697,18 @@ export function createToolExecutor(deps: ToolExecutorDeps): ToolExecutor {
                 currentCaseVersion: lockedCase.version,
                 reason: `Expected case version ${envelope.expectedCaseVersion}, but current version is ${lockedCase.version}`,
               });
+            }
+          }
+
+          // 6c'. Conversation-scoped tools serialise on the conversation row (security review I1)
+          if (meta.scope === TOOL_SCOPES.CONVERSATION) {
+            const conversationId = extractInputId(validatedInput, 'conversationId');
+            const locked =
+              conversationId === null
+                ? null
+                : await session.lockConversationInOrg(conversationId, envelope.organizationId);
+            if (!locked) {
+              throw new ToolAbortError({ status: 'denied', reason: 'Conversation not found in organization' });
             }
           }
 
@@ -708,7 +851,7 @@ export function createToolExecutor(deps: ToolExecutorDeps): ToolExecutor {
           if (meta.mutating) {
             await session.completeIdempotencyKey({
               organizationId: envelope.organizationId,
-              key: envelope.idempotencyKey,
+              key: storedIdempotencyKey,
               result: finalResult,
             });
           }
@@ -742,8 +885,7 @@ export function createToolExecutor(deps: ToolExecutorDeps): ToolExecutor {
           organizationId: envelope.organizationId,
           caseId: envelope.caseId,
           retryable,
-          errorName: err instanceof Error ? err.name : typeof err,
-          errorMessage: err instanceof Error ? err.message : 'unknown',
+          ...errorLogFields(err),
         });
 
         return {

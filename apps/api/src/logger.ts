@@ -99,3 +99,19 @@ export function createLogger(sink: LogSink = defaultSink): Logger {
     error: (event, data, requestId) => emit(LOG_LEVELS.ERROR, event, data, requestId),
   };
 }
+
+/**
+ * Safe error fields for logs: name + driver code/constraint, never the raw message (which can
+ * echo user input or row values).
+ */
+export function errorLogFields(err: unknown): Record<string, string> {
+  const fields: Record<string, string> = {
+    errorName: err instanceof Error ? err.name : typeof err,
+  };
+  if (typeof err === 'object' && err !== null) {
+    const rec = err as Record<string, unknown>;
+    if (typeof rec.code === 'string') fields.errorCode = rec.code;
+    if (typeof rec.constraint_name === 'string') fields.constraint = rec.constraint_name;
+  }
+  return fields;
+}

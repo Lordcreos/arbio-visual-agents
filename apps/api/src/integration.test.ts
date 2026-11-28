@@ -6,7 +6,11 @@ import { OtpRequestResponse, OtpVerifyResponse } from './auth/otp-routes.js';
 import { createSupabaseAuthClient } from './auth/supabase-auth.js';
 import { createDatabase, type Database } from './db.js';
 import { createLogger } from './logger.js';
-import { createPostgresTransactionRunner, createToolExecutor } from './tools/executor.js';
+import {
+  createPostgresTransactionRunner,
+  createToolExecutor,
+  namespacedIdempotencyKey,
+} from './tools/executor.js';
 import { createToolRegistry } from './tools/registry.js';
 
 const LOCAL_SUPABASE_URL = process.env.SUPABASE_URL || 'http://127.0.0.1:56321';
@@ -184,7 +188,11 @@ describe.skipIf(!reachable)('integration against local Supabase (Auth + Postgres
     // so we remove our dependent rows cleanly where allowed; action_events references case_id).
     // Disable no triggers — leave seeded rows completely intact.
     try {
-      await db.sql`delete from public.idempotency_keys where key like ${`it-${ephemeralTag}-%`}`;
+      const conciergeKey = namespacedIdempotencyKey(
+        { type: 'agent', agentId: 'concierge', runId },
+        `it-${ephemeralTag}-escalate-1`,
+      );
+      await db.sql`delete from public.idempotency_keys where key = ${conciergeKey}`;
       await db.sql`delete from public.outbox_messages where case_id = ${caseId}::uuid`;
       await db.sql`delete from public.human_tasks where case_id = ${caseId}::uuid`;
       await db.sql`delete from public.organizations where id = ${otherOrgId}::uuid`;
@@ -200,6 +208,7 @@ describe.skipIf(!reachable)('integration against local Supabase (Auth + Postgres
     });
     const app = createApp({
       webOrigin: 'http://localhost:5173',
+      getClientIp: () => '203.0.113.7',
       authClient,
       loadProfile: db.loadProfile,
       logger: createLogger(() => undefined),
@@ -378,7 +387,7 @@ describe.skipIf(!reachable)('integration against local Supabase (Auth + Postgres
       expectedCaseVersion: 0,
       actor: { type: 'user', userId: SEEDED_AUDITOR_ID },
       input: { caseId, reason: 'Stale auditor escalation', queue: 'ops' },
-    });
+    }, { kind: 'user', userId: SEEDED_AUDITOR_ID, organizationId: SEEDED_ORG_ID, role: 'auditor' });
     expect(stale.status).toBe('conflict');
     if (stale.status === 'conflict') {
       expect(stale.currentCaseVersion).toBe(1);
@@ -429,7 +438,8 @@ describe.skipIf(!reachable)('integration against local Supabase (Auth + Postgres
     `;
     const [idemCountAfter] = await db.sql<{ count: string }[]>`
       select count(*)::text as count from public.idempotency_keys
-      where organization_id = ${SEEDED_ORG_ID}::uuid and key = ${rollbackKey}
+      where organization_id = ${SEEDED_ORG_ID}::uuid
+        and key = ${namespacedIdempotencyKey({ type: 'agent', agentId: 'concierge', runId }, rollbackKey)}
     `;
     const [caseRowAfter] = await db.sql<{ version: number }[]>`
       select version from public.cases where id = ${caseId}::uuid

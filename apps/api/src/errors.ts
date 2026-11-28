@@ -2,7 +2,7 @@ import type { Context } from 'hono';
 import type { ContentfulStatusCode } from 'hono/utils/http-status';
 import { ZodError } from 'zod';
 import { ApiError, type API_ERROR_CODES } from '@arbio/contracts';
-import type { Logger } from './logger.js';
+import { errorLogFields, type Logger } from './logger.js';
 
 export type ApiErrorCode = (typeof API_ERROR_CODES)[number];
 
@@ -111,8 +111,7 @@ export function handleError(err: unknown, c: Context, logger: Logger): Response 
     {
       path: c.req.path,
       method: c.req.method,
-      errorName: err instanceof Error ? err.name : typeof err,
-      errorMessage: err instanceof Error ? err.message : 'unknown',
+      ...errorLogFields(err),
     },
     requestId,
   );

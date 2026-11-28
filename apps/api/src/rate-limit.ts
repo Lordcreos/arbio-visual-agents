@@ -174,6 +174,14 @@ export class OtpLockoutStore {
     this.failures.delete(emailHash);
   }
 
+  /** Gives back the most recent reserved attempt (e.g. upstream error: the code was never checked). */
+  releaseFailure(emailHash: string): void {
+    const existing = this.failures.get(emailHash);
+    if (!existing || existing.length === 0) return;
+    existing.pop();
+    if (existing.length === 0) this.failures.delete(emailHash);
+  }
+
   private getRecent(emailHash: string, cutoff: number): number[] {
     const existing = this.failures.get(emailHash);
     if (!existing) return [];
@@ -196,12 +204,20 @@ export class OtpLockoutStore {
         this.failures.set(key, active);
       }
     }
-    while (this.failures.size >= this.maxEntries) {
+    // Evict only entries that are NOT locked, oldest first (security review I4): an attacker
+    // flooding the store must not be able to free a locked email. Locked entries expire with the
+    // window; a hard cap of 2x maxEntries bounds memory in the worst case.
+    for (const [key, timestamps] of this.failures) {
+      if (this.failures.size < this.maxEntries) break;
+      if (timestamps.length < this.maxFailures) this.failures.delete(key);
+    }
+    while (this.failures.size >= this.maxEntries * 2) {
       const firstKey = this.failures.keys().next().value;
       if (firstKey === undefined) break;
       this.failures.delete(firstKey);
     }
   }
+
 }
 
 export interface AuthenticatedRateLimitOptions {

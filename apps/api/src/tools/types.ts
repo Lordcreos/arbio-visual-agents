@@ -171,8 +171,34 @@ export type IdempotencyReservation =
   | { acquired: true }
   | { acquired: false; existing: IdempotencyRecord };
 
+/**
+ * Who is calling executeTool, as established by the SERVER (never by the envelope).
+ * - `user`: built from the authenticated HTTP session (auth middleware); the envelope actor and
+ *   organization must match it exactly.
+ * - `server`: in-process callers (agent runtime, worker, triage). User actors are rejected.
+ */
+export type ToolPrincipal =
+  | { kind: 'user'; userId: string; organizationId: string; role: Role }
+  | { kind: 'server' };
+
+/** Resources referenced by a guest tool call whose ownership must be proven inside the tx. */
+export interface GuestOwnershipCheck {
+  userId: string;
+  organizationId: string;
+  caseId: string | null;
+  reservationId: string | null;
+  conversationId: string | null;
+}
+
 export interface ToolTxSession {
   readonly tx: TransactionSql;
+  /**
+   * True when every non-null id in `check` belongs to `check.userId` in `check.organizationId`
+   * (case → conversation.customer_user_id; reservation/conversation → customer_user_id).
+   */
+  verifyGuestOwnership(check: GuestOwnershipCheck): Promise<boolean>;
+  /** Locks the conversation (FOR UPDATE) inside the organization; null when absent. */
+  lockConversationInOrg(conversationId: string, organizationId: string): Promise<{ id: string } | null>;
   loadUserProfileInOrg(userId: string, organizationId: string): Promise<{ role: Role } | null>;
   reserveIdempotencyKey(params: {
     organizationId: string;
@@ -209,5 +235,9 @@ export interface ToolExecutorDeps {
 }
 
 export interface ToolExecutor {
-  executeTool(envelope: unknown): Promise<ToolResult>;
+  /**
+   * `principal` defaults to `{ kind: 'server' }`. HTTP routes MUST pass the session principal;
+   * a user actor without a matching user principal is denied.
+   */
+  executeTool(envelope: unknown, principal?: ToolPrincipal): Promise<ToolResult>;
 }
