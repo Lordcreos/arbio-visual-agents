@@ -1,0 +1,314 @@
+/* ─────────────────────────────────────────────────────────────────────────────
+   Arbio Visual Agents · Apple Product Design System (Light + Dark First-Class)
+   Typography: Apple SF Pro native stack with Inter fallback & SF Mono.
+   Theme resolution:
+     1. [data-theme="light"] / [data-theme="dark"] on <html> wins (explicit user choice).
+     2. With no data-theme, prefers-color-scheme decides.
+   All colours are OKLCH with WCAG AA (≥ 4.5:1) contrast verified in Light and Dark.
+   ───────────────────────────────────────────────────────────────────────────── */
+
+:root,
+:root[data-theme="light"] {
+  color-scheme: light;
+
+  /* ── Surfaces (Apple macOS Sequoia / iCloud Light) ── */
+  --color-surface: oklch(0.968 0.002 260);          /* Apple warm alabaster #F5F5F7 */
+  --color-surface-raised: oklch(1 0 0);             /* pure crisp white #FFFFFF */
+  --color-surface-sunken: oklch(0.946 0.003 260);   /* soft Apple grouped gray #EFEFF4 */
+
+  /* ── Text ── */
+  --color-text: oklch(0.21 0.005 260);              /* Apple ink #1D1D1F */
+  --color-text-muted: oklch(0.51 0.006 260);        /* Apple secondary ink (≥ 5.0:1) */
+  --color-text-subtle: oklch(0.54 0.006 260);       /* placeholders & quiet metadata (≥ 4.6:1 on surface) */
+
+  /* ── Lines & Focus ── */
+  --color-border: oklch(0.89 0.004 260);            /* crisp hairline divider */
+  --color-border-strong: oklch(0.79 0.006 260);     /* input borders & active edges */
+  --color-focus: oklch(0.54 0.195 255);             /* Apple System Blue focus ring */
+
+  /* ── Accent (Apple System Blue #0071E3) ── */
+  --color-accent: oklch(0.54 0.195 255);
+  --color-accent-hover: oklch(0.495 0.195 255);
+  --color-accent-text: oklch(0.50 0.195 255);       /* Apple Link Blue #0066CC (≥ 5.1:1 on surface/sunken) */
+  --color-on-accent: oklch(1 0 0);
+
+  /* ── Workspace Board (Cohesive Apple Light — calm alabaster ground + crisp white cards) ── */
+  --color-board: oklch(0.955 0.003 260);
+  --color-board-raised: oklch(1 0 0);
+  --color-board-high: oklch(0.94 0.004 260);
+  --color-board-border: oklch(0.885 0.005 260);
+  --color-board-text: oklch(0.21 0.005 260);
+  --color-board-text-muted: oklch(0.50 0.006 260);
+  --color-signal: oklch(0.54 0.195 255);            /* Apple Blue for live timers & counts */
+  --color-on-signal: oklch(1 0 0);
+
+  /* ── State: changed / alert (Apple System Orange, reserved for "changed since Seen") ── */
+  --color-changed: oklch(0.66 0.18 52);
+  --color-changed-text: oklch(0.47 0.15 48);        /* ≥ 5.5:1 on white & tint */
+  --color-changed-tint: oklch(0.66 0.18 52 / 0.12);
+  --color-changed-on-board: oklch(0.49 0.16 48);    /* ≥ 5.0:1 on light board cards */
+  --color-changed-tint-board: oklch(0.66 0.18 52 / 0.10);
+  --color-alert: var(--color-changed);
+  --color-alert-text: var(--color-changed-text);
+
+  /* ── State: success (Apple Green, persisted verified facts only) ── */
+  --color-success: oklch(0.48 0.15 148);
+  --color-success-tint: oklch(0.54 0.15 148 / 0.12);
+
+  /* ── State: waiting ── */
+  --color-waiting: oklch(0.47 0.008 260);
+  --color-waiting-tint: oklch(0.946 0.003 260);
+
+  /* ── State: blocked / error ── */
+  --color-blocked: oklch(0.24 0.008 260);
+  --color-on-blocked: oklch(1 0 0);
+  --color-blocked-hatch: repeating-linear-gradient(135deg, oklch(0.24 0.008 260 / 0.10) 0 6px, transparent 6px 12px);
+
+  /* ── Human in control (auditor took over) ── */
+  --color-human: oklch(0.21 0.005 260);
+  --color-on-human: oklch(1 0 0);
+
+  /* ── Apple Agent Palette (Light): refined hues, WCAG AA ≥ 4.5:1 with pure white --color-on-agent ── */
+  --color-agent-triage: oklch(0.52 0.19 305);       /* Apple Purple */
+  --color-agent-concierge: oklch(0.53 0.19 255);    /* Apple Blue */
+  --color-agent-operations: oklch(0.48 0.15 148);   /* Apple Green */
+  --color-agent-stays: oklch(0.48 0.11 195);        /* Apple Teal */
+  --color-agent-compensation: oklch(0.52 0.21 10);  /* Apple Pink */
+  --color-agent-verifier: oklch(0.49 0.13 225);     /* Apple Cyan */
+  --color-agent-sentinel: oklch(0.49 0.18 275);     /* Apple Indigo */
+  --color-agent-triage-text: oklch(0.48 0.19 305);
+  --color-agent-concierge-text: oklch(0.49 0.19 255);
+  --color-agent-operations-text: oklch(0.45 0.15 148);
+  --color-agent-stays-text: oklch(0.45 0.11 195);
+  --color-agent-compensation-text: oklch(0.48 0.20 10);
+  --color-agent-verifier-text: oklch(0.46 0.13 225);
+  --color-agent-sentinel-text: oklch(0.46 0.18 275);
+  --color-on-agent: oklch(1 0 0);
+
+  /* Contract aliases matching AGENTS[id].colorToken */
+  --agent-triage: var(--color-agent-triage);
+  --agent-concierge: var(--color-agent-concierge);
+  --agent-operations: var(--color-agent-operations);
+  --agent-stays: var(--color-agent-stays);
+  --agent-compensation: var(--color-agent-compensation);
+  --agent-verifier: var(--color-agent-verifier);
+  --agent-sentinel: var(--color-agent-sentinel);
+
+  /* ── Elevation (soft Apple ambient shadows) ── */
+  --shadow-raised: 0 1px 2px oklch(0 0 0 / 0.04), 0 8px 24px -10px oklch(0 0 0 / 0.08);
+  --shadow-lift: 0 4px 12px oklch(0 0 0 / 0.08), 0 20px 40px -12px oklch(0 0 0 / 0.18);
+
+  /* ── Segmented control surface tokens ── */
+  --color-segmented-track: oklch(0.925 0.003 260);
+  --color-segmented-active: oklch(1 0 0);
+}
+
+/* ── Dark Mode (Apple macOS Sequoia / iOS 18 Dark) ── */
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --color-surface: oklch(0.13 0.004 260);           /* deep Apple obsidian */
+  --color-surface-raised: oklch(0.19 0.005 260);    /* elevated Apple graphite */
+  --color-surface-sunken: oklch(0.23 0.005 260);    /* grouped secondary fill */
+  --color-text: oklch(0.968 0.002 260);
+  --color-text-muted: oklch(0.74 0.006 260);
+  --color-text-subtle: oklch(0.64 0.006 260);
+  --color-border: oklch(1 0 0 / 0.10);
+  --color-border-strong: oklch(1 0 0 / 0.18);
+  --color-focus: oklch(0.64 0.19 252);
+  --color-accent: oklch(0.565 0.195 252);           /* Apple Dark Blue (≥ 4.5:1 with pure white) */
+  --color-accent-hover: oklch(0.525 0.195 252);
+  --color-accent-text: oklch(0.73 0.16 252);        /* Apple Dark Link Blue #2997FF (≥ 6.9:1 on dark) */
+  --color-on-accent: oklch(1 0 0);
+  --color-board: oklch(0.155 0.005 260);
+  --color-board-raised: oklch(0.205 0.006 260);
+  --color-board-high: oklch(0.255 0.007 260);
+  --color-board-border: oklch(1 0 0 / 0.10);
+  --color-board-text: oklch(0.968 0.002 260);
+  --color-board-text-muted: oklch(0.72 0.006 260);
+  --color-signal: oklch(0.84 0.16 86);              /* Apple Dark System Yellow/Amber */
+  --color-on-signal: oklch(0.15 0.005 260);
+  --color-changed: oklch(0.72 0.18 52);
+  --color-changed-text: oklch(0.80 0.16 56);
+  --color-changed-tint: oklch(0.72 0.18 52 / 0.18);
+  --color-changed-on-board: oklch(0.78 0.17 55);
+  --color-changed-tint-board: oklch(0.72 0.18 52 / 0.16);
+  --color-success: oklch(0.76 0.16 148);
+  --color-success-tint: oklch(0.74 0.16 148 / 0.16);
+  --color-waiting: oklch(0.72 0.006 260);
+  --color-waiting-tint: oklch(0.23 0.005 260);
+  --color-blocked: oklch(0.93 0.004 260);
+  --color-on-blocked: oklch(0.15 0.005 260);
+  --color-blocked-hatch: repeating-linear-gradient(135deg, oklch(0.93 0.004 260 / 0.10) 0 6px, transparent 6px 12px);
+  --color-human: oklch(0.968 0.002 260);
+  --color-on-human: oklch(0.15 0.005 260);
+  --color-agent-triage: oklch(0.76 0.16 305);
+  --color-agent-concierge: oklch(0.74 0.16 252);
+  --color-agent-operations: oklch(0.76 0.16 148);
+  --color-agent-stays: oklch(0.77 0.11 195);
+  --color-agent-compensation: oklch(0.75 0.18 10);
+  --color-agent-verifier: oklch(0.78 0.12 220);
+  --color-agent-sentinel: oklch(0.75 0.15 275);
+  --color-agent-triage-text: oklch(0.76 0.16 305);
+  --color-agent-concierge-text: oklch(0.74 0.16 252);
+  --color-agent-operations-text: oklch(0.76 0.16 148);
+  --color-agent-stays-text: oklch(0.77 0.11 195);
+  --color-agent-compensation-text: oklch(0.75 0.18 10);
+  --color-agent-verifier-text: oklch(0.78 0.12 220);
+  --color-agent-sentinel-text: oklch(0.75 0.15 275);
+  --color-on-agent: oklch(0.14 0.005 260);
+  --shadow-raised: 0 1px 0 oklch(1 0 0 / 0.05) inset, 0 2px 6px oklch(0 0 0 / 0.36), 0 14px 32px -12px oklch(0 0 0 / 0.62);
+  --shadow-lift: 0 1px 0 oklch(1 0 0 / 0.07) inset, 0 6px 16px oklch(0 0 0 / 0.45), 0 24px 48px -12px oklch(0 0 0 / 0.78);
+  --color-segmented-track: oklch(0.15 0.004 260);
+  --color-segmented-active: oklch(0.265 0.006 260);
+}
+
+/* No explicit choice → follow the OS. Mirrors the [data-theme="dark"] block exactly. */
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme]) {
+    color-scheme: dark;
+    --color-surface: oklch(0.13 0.004 260);
+    --color-surface-raised: oklch(0.19 0.005 260);
+    --color-surface-sunken: oklch(0.23 0.005 260);
+    --color-text: oklch(0.968 0.002 260);
+    --color-text-muted: oklch(0.74 0.006 260);
+    --color-text-subtle: oklch(0.64 0.006 260);
+    --color-border: oklch(1 0 0 / 0.10);
+    --color-border-strong: oklch(1 0 0 / 0.18);
+    --color-focus: oklch(0.64 0.19 252);
+    --color-accent: oklch(0.565 0.195 252);
+    --color-accent-hover: oklch(0.525 0.195 252);
+    --color-accent-text: oklch(0.73 0.16 252);
+    --color-on-accent: oklch(1 0 0);
+    --color-board: oklch(0.155 0.005 260);
+    --color-board-raised: oklch(0.205 0.006 260);
+    --color-board-high: oklch(0.255 0.007 260);
+    --color-board-border: oklch(1 0 0 / 0.10);
+    --color-board-text: oklch(0.968 0.002 260);
+    --color-board-text-muted: oklch(0.72 0.006 260);
+    --color-signal: oklch(0.84 0.16 86);
+    --color-on-signal: oklch(0.15 0.005 260);
+    --color-changed: oklch(0.72 0.18 52);
+    --color-changed-text: oklch(0.80 0.16 56);
+    --color-changed-tint: oklch(0.72 0.18 52 / 0.18);
+    --color-changed-on-board: oklch(0.78 0.17 55);
+    --color-changed-tint-board: oklch(0.72 0.18 52 / 0.16);
+    --color-success: oklch(0.76 0.16 148);
+    --color-success-tint: oklch(0.74 0.16 148 / 0.16);
+    --color-waiting: oklch(0.72 0.006 260);
+    --color-waiting-tint: oklch(0.23 0.005 260);
+    --color-blocked: oklch(0.93 0.004 260);
+    --color-on-blocked: oklch(0.15 0.005 260);
+    --color-blocked-hatch: repeating-linear-gradient(135deg, oklch(0.93 0.004 260 / 0.10) 0 6px, transparent 6px 12px);
+    --color-human: oklch(0.968 0.002 260);
+    --color-on-human: oklch(0.15 0.005 260);
+    --color-agent-triage: oklch(0.76 0.16 305);
+    --color-agent-concierge: oklch(0.74 0.16 252);
+    --color-agent-operations: oklch(0.76 0.16 148);
+    --color-agent-stays: oklch(0.77 0.11 195);
+    --color-agent-compensation: oklch(0.75 0.18 10);
+    --color-agent-verifier: oklch(0.78 0.12 220);
+    --color-agent-sentinel: oklch(0.75 0.15 275);
+    --color-agent-triage-text: oklch(0.76 0.16 305);
+    --color-agent-concierge-text: oklch(0.74 0.16 252);
+    --color-agent-operations-text: oklch(0.76 0.16 148);
+    --color-agent-stays-text: oklch(0.77 0.11 195);
+    --color-agent-compensation-text: oklch(0.75 0.18 10);
+    --color-agent-verifier-text: oklch(0.78 0.12 220);
+    --color-agent-sentinel-text: oklch(0.75 0.15 275);
+    --color-on-agent: oklch(0.14 0.005 260);
+    --shadow-raised: 0 1px 0 oklch(1 0 0 / 0.05) inset, 0 2px 6px oklch(0 0 0 / 0.36), 0 14px 32px -12px oklch(0 0 0 / 0.62);
+    --shadow-lift: 0 1px 0 oklch(1 0 0 / 0.07) inset, 0 6px 16px oklch(0 0 0 / 0.45), 0 24px 48px -12px oklch(0 0 0 / 0.78);
+    --color-segmented-track: oklch(0.15 0.004 260);
+    --color-segmented-active: oklch(0.265 0.006 260);
+  }
+}
+
+/* ── Theme-independent tokens ── */
+:root {
+  /* Typography: Apple SF Pro native stack + Inter fallback */
+  --font-ui: -apple-system, BlinkMacSystemFont, "SF Pro Display", "SF Pro Text", "Inter", system-ui, sans-serif;
+  --font-board: -apple-system, BlinkMacSystemFont, "SF Pro Display", "SF Pro Text", "Inter", system-ui, sans-serif;
+  --font-code: "SF Mono", ui-monospace, "JetBrains Mono", Menlo, monospace;
+
+  --text-2xs: 11px;
+  --text-xs: 12px;
+  --text-sm: 14px;
+  --text-md: 16px;
+  --text-lg: 18px;
+  --text-xl: 22px;
+  --text-2xl: 28px;
+  --text-3xl: 36px;
+  --text-4xl: 42px;
+  --text-ref: 28px;
+  --text-amount: 38px;
+
+  --leading-tight: 1.12;
+  --leading-snug: 1.32;
+  --leading-body: 1.5;
+  --tracking-board: -0.025em;
+  --tracking-label: 0.01em;
+  --weight-regular: 400;
+  --weight-medium: 500;
+  --weight-semibold: 600;
+  --weight-bold: 700;
+
+  /* Spacing (4px base) */
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-5: 20px;
+  --space-6: 24px;
+  --space-7: 28px;
+  --space-8: 32px;
+  --space-10: 40px;
+  --gutter-page: 24px;
+  --gutter-presence: 28px;
+  --tap-min: 44px;
+
+  /* Radius (Apple HIG concentric geometry) */
+  --radius-xs: 6px;
+  --radius-sm: 8px;
+  --radius-md: 12px;
+  --radius-lg: 18px;
+  --radius-pill: 999px;
+
+  /* Motion: durations */
+  --dur-press: 120ms;
+  --dur-state: 180ms;
+  --dur-enter: 320ms;
+  --dur-flap: 300ms;
+  --dur-travel: 650ms;
+  --dur-flash: 1400ms;
+
+  /* Motion: easings */
+  --ease-out: cubic-bezier(0.16, 1, 0.3, 1);
+  --ease-standard: cubic-bezier(0.2, 0, 0, 1);
+  --ease-in: cubic-bezier(0.4, 0, 1, 1);
+
+  /* Motion: springs as CSS linear() */
+  --spring-travel: linear(0, 0.068, 0.2, 0.346, 0.481, 0.598, 0.693, 0.768, 0.827, 0.872, 0.905, 0.93, 0.949, 0.963, 0.973, 0.98, 0.986, 0.99, 0.993, 0.995, 0.996, 0.997, 0.998, 0.999, 0.999, 1);
+  --spring-travel-dur: 670ms;
+  --spring-settle: linear(0, 0.066, 0.202, 0.365, 0.526, 0.669, 0.786, 0.876, 0.941, 0.985, 1.012, 1.026, 1.032, 1.032, 1.028, 1.023, 1.018, 1.013, 1.009, 1.005, 1.003, 1.001, 1, 0.999, 0.999, 1);
+  --spring-settle-dur: 430ms;
+
+  /* Layers */
+  --z-card-lift: 5;
+  --z-focus-ring: 10;
+  --z-presence: 20;
+  --z-control-banner: 30;
+  --z-overlay: 50;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  :root {
+    --dur-press: 0ms;
+    --dur-state: 0ms;
+    --dur-enter: 0ms;
+    --dur-flap: 0ms;
+    --dur-travel: 0ms;
+    --dur-flash: 0ms;
+    --spring-travel-dur: 0ms;
+    --spring-settle-dur: 0ms;
+  }
+}

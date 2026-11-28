@@ -32,3 +32,6 @@ supabase/.temp/
 .DS_Store
 *.bak
 .pnpm-store/
+
+# Headless screenshots (guest/audit UI evidence)
+apps/web/e2e/shots/
