@@ -1,33 +1,30 @@
 /// <reference types="node" />
 import { expect, test } from '@playwright/test';
+import { waitForMailpitOtp } from '../helpers';
 import { LoginPage } from './login-page';
 
 const GUEST_EMAIL = process.env.E2E_GUEST_EMAIL;
-const GUEST_PASSWORD = process.env.E2E_GUEST_PASSWORD;
 const AUDITOR_EMAIL = process.env.E2E_AUDITOR_EMAIL;
-const AUDITOR_PASSWORD = process.env.E2E_AUDITOR_PASSWORD;
 
-const HAS_SEEDED_STACK = Boolean(
-  GUEST_EMAIL && GUEST_PASSWORD && AUDITOR_EMAIL && AUDITOR_PASSWORD,
-);
+const HAS_SEEDED_STACK = Boolean(GUEST_EMAIL && AUDITOR_EMAIL);
 
-test.describe('Authentication & ROLE_HOME redirects (AC01)', () => {
+test.describe('Email OTP authentication & ROLE_HOME redirects (AC01)', () => {
   test.skip(
     !HAS_SEEDED_STACK,
-    'Requires local Supabase + B1/B2 seed + running @arbio/api + @arbio/web with E2E_GUEST_EMAIL, E2E_GUEST_PASSWORD, E2E_AUDITOR_EMAIL, and E2E_AUDITOR_PASSWORD set.',
+    'Requires local Supabase (with Mailpit on E2E_MAILPIT_URL, default http://127.0.0.1:54324) + B1/B2 seed + running @arbio/api + @arbio/web with E2E_GUEST_EMAIL and E2E_AUDITOR_EMAIL set.',
   );
 
   test(
-    'guest logs in and lands on /guest; /audit redirects back to /guest',
+    'guest logs in with 6-digit email OTP from Mailpit and lands on /guest; /audit redirects back to /guest',
     { tag: ['@critical', '@e2e', '@login', '@LOGIN-E2E-001'] },
     async ({ page }) => {
       const loginPage = new LoginPage(page);
 
       await loginPage.open();
-      await loginPage.login({
-        email: GUEST_EMAIL!,
-        password: GUEST_PASSWORD!,
-      });
+      const sentAfter = new Date();
+      await loginPage.requestCode(GUEST_EMAIL!);
+      const otp = await waitForMailpitOtp({ email: GUEST_EMAIL!, sentAfter });
+      await loginPage.submitCode(otp);
 
       await expect(page).toHaveURL(/\/guest$/);
       await expect(page.getByRole('heading', { name: 'Guest portal' })).toBeVisible();
@@ -40,16 +37,16 @@ test.describe('Authentication & ROLE_HOME redirects (AC01)', () => {
   );
 
   test(
-    'auditor logs in and lands on /audit; /guest redirects back to /audit',
+    'auditor logs in with 6-digit email OTP from Mailpit and lands on /audit; /guest redirects back to /audit',
     { tag: ['@critical', '@e2e', '@login', '@LOGIN-E2E-002'] },
     async ({ page }) => {
       const loginPage = new LoginPage(page);
 
       await loginPage.open();
-      await loginPage.login({
-        email: AUDITOR_EMAIL!,
-        password: AUDITOR_PASSWORD!,
-      });
+      const sentAfter = new Date();
+      await loginPage.requestCode(AUDITOR_EMAIL!);
+      const otp = await waitForMailpitOtp({ email: AUDITOR_EMAIL!, sentAfter });
+      await loginPage.submitCode(otp);
 
       await expect(page).toHaveURL(/\/audit$/);
       await expect(page.getByRole('heading', { name: 'Auditor console' })).toBeVisible();

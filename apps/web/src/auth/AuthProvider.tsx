@@ -16,14 +16,20 @@ export const AUTH_STATUS = {
 
 export type AuthStatus = (typeof AUTH_STATUS)[keyof typeof AUTH_STATUS];
 
-export class AuthSignInError extends Error {
+export class AuthOtpError extends Error {
   readonly messageKey: string;
 
   constructor(messageKey: string, detail?: string) {
     super(detail ?? messageKey);
-    this.name = 'AuthSignInError';
+    this.name = 'AuthOtpError';
     this.messageKey = messageKey;
   }
+}
+
+export interface AuthErrorLike {
+  readonly message: string;
+  readonly status?: number;
+  readonly code?: string;
 }
 
 export interface AuthSessionSnapshot {
@@ -35,16 +41,24 @@ export interface AuthClientLike {
   readonly auth: {
     getSession: () => Promise<{
       data: { session: AuthSessionSnapshot | null };
-      error: { message: string } | null;
+      error: AuthErrorLike | null;
     }>;
-    signInWithPassword: (credentials: {
+    signInWithOtp: (credentials: {
       email: string;
-      password: string;
+      options?: { shouldCreateUser?: boolean };
     }) => Promise<{
-      data: { session: AuthSessionSnapshot | null };
-      error: { message: string; status?: number } | null;
+      data: { user: unknown; session: AuthSessionSnapshot | null };
+      error: AuthErrorLike | null;
     }>;
-    signOut: () => Promise<{ error: { message: string } | null }>;
+    verifyOtp: (params: {
+      email: string;
+      token: string;
+      type: 'email';
+    }) => Promise<{
+      data: { user: unknown; session: AuthSessionSnapshot | null };
+      error: AuthErrorLike | null;
+    }>;
+    signOut: () => Promise<{ error: AuthErrorLike | null }>;
     onAuthStateChange: (
       callback: (
         event: string,
@@ -63,7 +77,8 @@ export interface AuthContextValue {
   readonly errorKey: string | null;
   readonly apiClient: ApiClient;
   readonly supabase: SupabaseClient | null;
-  readonly signIn: (email: string, password: string) => Promise<MeData>;
+  readonly requestEmailOtp: (email: string) => Promise<void>;
+  readonly verifyEmailOtp: (email: string, token: string) => Promise<MeData>;
   readonly signOut: () => Promise<void>;
   readonly getHomeRoute: (role: Role) => string;
 }
@@ -78,10 +93,37 @@ export interface AuthProviderProps {
   readonly children: ReactNode;
 }
 
-function isInvalidCredentialsError(error: { message: string; status?: number }): boolean {
-  if (error.status === 400) return true;
-  const lowered = error.message.toLowerCase();
-  return lowered.includes('invalid login credentials') || lowered.includes('invalid credentials');
+function isRateLimitError(error: AuthErrorLike): boolean {
+  if (error.status === 429) return true;
+  if (
+    error.code === 'over_email_send_rate_limit' ||
+    error.code === 'over_request_rate_limit'
+  ) {
+    return true;
+  }
+  return /rate\s*limit|for security purposes|too many/i.test(error.message);
+}
+
+/**
+ * When `shouldCreateUser: false` is passed, Supabase returns an error for unknown emails.
+ * We intentionally treat this identically to a sent code so login never reveals whether an
+ * email address is registered.
+ */
+function isUnregisteredOtpError(error: AuthErrorLike): boolean {
+  if (error.code === 'otp_disabled' || error.code === 'user_not_found') {
+    return true;
+  }
+  return /signups?\s+not\s+allowed|user\s+not\s+found|otp\s+disabled/i.test(
+    error.message,
+  );
+}
+
+function isInvalidOrExpiredOtpError(error: AuthErrorLike): boolean {
+  if (error.code === 'otp_expired') return true;
+  if (error.status === 400 || error.status === 401 || error.status === 403) {
+    return true;
+  }
+  return /expired|invalid|token|otp/i.test(error.message);
 }
 
 function isAbortError(err: unknown): boolean {
@@ -239,21 +281,46 @@ export function AuthProvider({
     };
   }, [api, auth]);
 
-  const signIn = async (email: string, password: string): Promise<MeData> => {
+  const requestEmailOtp = async (email: string): Promise<void> => {
+    setErrorKey(null);
+    const { error } = await auth.auth.signInWithOtp({
+      email: email.trim(),
+      options: { shouldCreateUser: false },
+    });
+
+    if (!error) return;
+
+    if (isRateLimitError(error)) {
+      throw new AuthOtpError('errors.otp_rate_limited', error.message);
+    }
+
+    if (isUnregisteredOtpError(error)) {
+      return;
+    }
+
+    throw new AuthOtpError('errors.otp_send_failed', error.message);
+  };
+
+  const verifyEmailOtp = async (email: string, token: string): Promise<MeData> => {
     setErrorKey(null);
     signingInRef.current = true;
     try {
-      const { data, error } = await auth.auth.signInWithPassword({
+      const { data, error } = await auth.auth.verifyOtp({
         email: email.trim(),
-        password,
+        token: token.trim(),
+        type: 'email',
       });
 
       if (error || !data.session) {
-        const key = error && isInvalidCredentialsError(error)
-          ? 'errors.invalid_credentials'
-          : 'errors.auth_failed';
+        const key = error
+          ? isRateLimitError(error)
+            ? 'errors.otp_rate_limited'
+            : isInvalidOrExpiredOtpError(error)
+              ? 'errors.otp_invalid_or_expired'
+              : 'errors.auth_failed'
+          : 'errors.otp_invalid_or_expired';
         setErrorKey(key);
-        throw new AuthSignInError(key, error?.message);
+        throw new AuthOtpError(key, error?.message);
       }
 
       tokenRef.current = data.session.access_token;
@@ -273,7 +340,7 @@ export function AuthProvider({
         setMe(null);
         setStatus(AUTH_STATUS.UNAUTHENTICATED);
         setErrorKey(key);
-        throw new AuthSignInError(key, err instanceof Error ? err.message : undefined);
+        throw new AuthOtpError(key, err instanceof Error ? err.message : undefined);
       }
     } finally {
       signingInRef.current = false;
@@ -300,7 +367,8 @@ export function AuthProvider({
         errorKey,
         apiClient: api,
         supabase,
-        signIn,
+        requestEmailOtp,
+        verifyEmailOtp,
         signOut,
         getHomeRoute,
       }}

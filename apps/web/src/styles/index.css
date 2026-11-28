@@ -1,44 +1,100 @@
-@import "tailwindcss";
 @import "./tokens.css";
+@import "tailwindcss";
 
+/*
+ * Expose Gate Board tokens (tokens.css) into Tailwind CSS 4 utility classes via @theme.
+ * Light values below match tokens.css; unlayered :root, :root[data-theme="dark"], and
+ * prefers-color-scheme rules in tokens.css override @layer theme at runtime without cycles.
+ */
 @theme {
-  --color-bg: #f8f9fa;
-  --color-surface: #ffffff;
-  --color-surface-elevated: #ffffff;
-  --color-surface-subtle: #f1f3f5;
-  --color-text: #111827;
-  --color-text-muted: #4b5563;
-  --color-text-inverse: #ffffff;
-  --color-border: #d1d5db;
-  --color-border-strong: #9ca3af;
-  --color-accent: #1f2937;
-  --color-accent-hover: #111827;
-  --color-accent-text: #ffffff;
-  --color-accent-subtle: #e5e7eb;
-  --color-focus-ring: #2563eb;
+  /* Surfaces */
+  --color-surface: oklch(0.955 0.006 250);
+  --color-surface-raised: oklch(0.993 0.003 90);
+  --color-surface-sunken: oklch(0.925 0.008 250);
 
-  --color-status-ok: #15803d;
-  --color-status-ok-bg: #dcfce7;
-  --color-status-warn: #854d0e;
-  --color-status-warn-bg: #fef9c3;
-  --color-status-error: #b91c1c;
-  --color-status-error-bg: #fee2e2;
-  --color-status-info: #1d4ed8;
-  --color-status-info-bg: #dbeafe;
+  /* Text */
+  --color-text: oklch(0.2 0.022 260);
+  --color-text-muted: oklch(0.43 0.02 260);
+  --color-text-subtle: oklch(0.53 0.018 260);
 
-  --color-agent-concierge: #1d4ed8;
-  --color-agent-operations: #0f766e;
-  --color-agent-compensation: #9a3412;
-  --color-agent-verifier: #6d28d9;
+  /* Lines & focus */
+  --color-border: oklch(0.86 0.01 260);
+  --color-border-strong: oklch(0.74 0.014 260);
+  --color-focus: oklch(0.55 0.18 255);
 
-  --font-sans: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
-  --font-mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  /* Accent */
+  --color-accent: oklch(0.2 0.022 260);
+  --color-accent-hover: oklch(0.29 0.024 260);
+  --color-on-accent: oklch(0.993 0.003 90);
+
+  /* Board */
+  --color-board: oklch(0.205 0.026 262);
+  --color-board-raised: oklch(0.25 0.028 262);
+  --color-board-high: oklch(0.3 0.028 262);
+  --color-board-border: oklch(0.34 0.026 262);
+  --color-board-text: oklch(0.95 0.012 85);
+  --color-board-text-muted: oklch(0.76 0.02 262);
+  --color-signal: oklch(0.83 0.155 80);
+  --color-on-signal: oklch(0.205 0.026 262);
+
+  /* State: changed / alert (ONLY for "changed since last Seen") */
+  --color-changed: oklch(0.66 0.2 38);
+  --color-changed-text: oklch(0.5 0.17 38);
+  --color-changed-tint: oklch(0.66 0.2 38 / 0.14);
+  --color-changed-on-board: oklch(0.74 0.17 42);
+  --color-changed-tint-board: oklch(0.66 0.2 38 / 0.22);
+  --color-alert: var(--color-changed);
+  --color-alert-text: var(--color-changed-text);
+
+  /* State: success / waiting / blocked / human */
+  --color-success: oklch(0.52 0.12 155);
+  --color-success-tint: oklch(0.52 0.12 155 / 0.12);
+  --color-waiting: oklch(0.48 0.02 260);
+  --color-waiting-tint: oklch(0.925 0.008 250);
+  --color-blocked: oklch(0.3 0.03 260);
+  --color-on-blocked: oklch(0.993 0.003 90);
+  --color-human: oklch(0.2 0.022 260);
+  --color-on-human: oklch(0.993 0.003 90);
+
+  /* Four agent identities */
+  --color-agent-concierge: oklch(0.63 0.14 262);
+  --color-agent-operations: oklch(0.61 0.13 155);
+  --color-agent-compensation: oklch(0.64 0.15 345);
+  --color-agent-verifier: oklch(0.62 0.11 205);
+  --color-agent-concierge-text: oklch(0.5 0.16 262);
+  --color-agent-operations-text: oklch(0.48 0.12 155);
+  --color-agent-compensation-text: oklch(0.5 0.17 345);
+  --color-agent-verifier-text: oklch(0.48 0.1 210);
+  --color-on-agent: oklch(0.205 0.026 262);
+
+  /* Fonts */
+  --font-ui: "Atkinson Hyperlegible Next", system-ui, -apple-system, "Segoe UI", sans-serif;
+  --font-board: "Saira Condensed", "Arial Narrow", "Atkinson Hyperlegible Next", sans-serif;
+  --font-code: "Azeret Mono", ui-monospace, "SFMono-Regular", Menlo, monospace;
+  --font-sans: var(--font-ui);
+  --font-mono: var(--font-code);
+
+  /* Radii */
+  --radius-xs: 4px;
+  --radius-sm: 6px;
+  --radius-md: 10px;
+  --radius-lg: 16px;
+  --radius-pill: 999px;
+
+  /* Shadows */
+  --shadow-raised: 0 1px 2px oklch(0.2 0.02 260 / 0.06), 0 8px 24px -8px oklch(0.2 0.02 260 / 0.14);
+  --shadow-lift: 0 2px 4px oklch(0.2 0.02 260 / 0.1), 0 18px 40px -12px oklch(0.2 0.02 260 / 0.35);
+
+  /* Motion easings */
+  --ease-out: cubic-bezier(0.16, 1, 0.3, 1);
+  --ease-standard: cubic-bezier(0.2, 0, 0, 1);
+  --ease-in: cubic-bezier(0.4, 0, 1, 1);
 }
 
 @layer base {
   html {
-    font-family: var(--font-sans);
-    background-color: var(--color-bg);
+    font-family: var(--font-ui);
+    background-color: var(--color-surface);
     color: var(--color-text);
     -webkit-font-smoothing: antialiased;
   }
@@ -46,12 +102,18 @@
   body {
     margin: 0;
     min-height: 100dvh;
-    background-color: var(--color-bg);
+    background-color: var(--color-surface);
     color: var(--color-text);
   }
 
   :where(a, button, input, select, textarea, [tabindex]:not([tabindex="-1"])):focus-visible {
-    outline: 2px solid var(--color-focus-ring);
+    outline: 3px solid var(--color-focus);
     outline-offset: 2px;
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    html {
+      scroll-behavior: auto;
+    }
   }
 }

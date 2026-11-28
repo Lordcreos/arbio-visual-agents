@@ -1,22 +1,23 @@
 import { expect, type Locator, type Page } from '@playwright/test';
 import { BasePage } from '../base-page';
 
-export interface LoginCredentials {
-  readonly email: string;
-  readonly password: string;
-}
-
 export class LoginPage extends BasePage {
   readonly emailInput: Locator;
-  readonly passwordInput: Locator;
-  readonly submitButton: Locator;
+  readonly sendCodeButton: Locator;
+  readonly codeInput: Locator;
+  readonly verifyButton: Locator;
+  readonly changeEmailButton: Locator;
+  readonly statusNotice: Locator;
   readonly alertBanner: Locator;
 
   constructor(page: Page) {
     super(page);
     this.emailInput = page.getByLabel('Email');
-    this.passwordInput = page.getByLabel('Password');
-    this.submitButton = page.getByRole('button', { name: 'Sign in' });
+    this.sendCodeButton = page.getByRole('button', { name: 'Send code' });
+    this.codeInput = page.getByLabel('6-digit code');
+    this.verifyButton = page.getByRole('button', { name: 'Verify and sign in' });
+    this.changeEmailButton = page.getByRole('button', { name: 'Change email' });
+    this.statusNotice = page.getByRole('status');
     this.alertBanner = page.getByRole('alert');
   }
 
@@ -25,9 +26,14 @@ export class LoginPage extends BasePage {
     await expect(this.emailInput).toBeVisible();
   }
 
-  async login(credentials: LoginCredentials): Promise<void> {
-    await this.emailInput.fill(credentials.email);
-    await this.passwordInput.fill(credentials.password);
-    await this.submitButton.click();
+  async requestCode(email: string): Promise<void> {
+    await this.emailInput.fill(email);
+    await this.sendCodeButton.click();
+    await expect(this.codeInput).toBeVisible();
+  }
+
+  async submitCode(code: string): Promise<void> {
+    await this.codeInput.fill(code);
+    await this.verifyButton.click();
   }
 }

@@ -41,11 +41,16 @@ function createFakeAuth(initialSession: AuthSessionSnapshot | null): AuthClientL
         data: { session: initialSession },
         error: null,
       }),
-      signInWithPassword: vi.fn().mockResolvedValue({
+      signInWithOtp: vi.fn().mockResolvedValue({
+        data: { user: null, session: null },
+        error: null,
+      }),
+      verifyOtp: vi.fn().mockResolvedValue({
         data: {
+          user: { id: AUDITOR_ME.userId },
           session: {
-            access_token: 'signed-in-token',
-            user: { id: '33333333-3333-4333-8333-333333333333' },
+            access_token: 'otp-signed-in-token',
+            user: { id: AUDITOR_ME.userId },
           },
         },
         error: null,
@@ -121,7 +126,7 @@ describe('AppRouter auth & route guards', () => {
     expect(screen.getByText('Verifier')).toBeInTheDocument();
   });
 
-  it('signs in with email/password, calls GET /api/me, and navigates to ROLE_HOME', async () => {
+  it('signs in with 2-step email OTP, calls GET /api/me, and navigates to ROLE_HOME', async () => {
     const user = userEvent.setup();
     const { authClient, apiClient } = renderWithRouter('/login', {
       session: null,
@@ -129,18 +134,29 @@ describe('AppRouter auth & route guards', () => {
     });
 
     await screen.findByRole('heading', { name: 'Sign in' });
+    expect(screen.queryByLabelText(/password/i)).not.toBeInTheDocument();
 
     await user.type(screen.getByLabelText('Email'), 'auditor@arbio.test');
-    await user.type(screen.getByLabelText('Password'), 'secret-pass');
-    await user.click(screen.getByRole('button', { name: 'Sign in' }));
+    await user.click(screen.getByRole('button', { name: 'Send code' }));
+
+    const codeInput = await screen.findByLabelText('6-digit code');
+    expect(codeInput).toHaveFocus();
+    expect(authClient.auth.signInWithOtp).toHaveBeenCalledWith({
+      email: 'auditor@arbio.test',
+      options: { shouldCreateUser: false },
+    });
+
+    await user.type(codeInput, '482910');
+    await user.click(screen.getByRole('button', { name: 'Verify and sign in' }));
 
     await waitFor(() => {
       expect(screen.getByRole('heading', { name: 'Auditor console' })).toBeInTheDocument();
     });
 
-    expect(authClient.auth.signInWithPassword).toHaveBeenCalledWith({
+    expect(authClient.auth.verifyOtp).toHaveBeenCalledWith({
       email: 'auditor@arbio.test',
-      password: 'secret-pass',
+      token: '482910',
+      type: 'email',
     });
     expect(apiClient.getMe).toHaveBeenCalledTimes(1);
   });

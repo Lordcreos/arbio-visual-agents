@@ -47,7 +47,7 @@ export function ShellPreferences() {
           aria-label={t('app.language_label')}
           value={locale}
           onChange={(e) => handleLocaleChange(e.target.value)}
-          className="min-h-11 rounded-md border border-border bg-surface px-3 py-2 text-sm text-text"
+          className="min-h-11 rounded-md border border-border-strong bg-surface-raised px-3 py-2 text-base text-text"
         >
           {UI_LOCALES.map((code) => (
             <option key={code} value={code}>
@@ -63,7 +63,7 @@ export function ShellPreferences() {
           aria-label={t('app.theme_label')}
           value={theme}
           onChange={(e) => handleThemeChange(e.target.value)}
-          className="min-h-11 rounded-md border border-border bg-surface px-3 py-2 text-sm text-text"
+          className="min-h-11 rounded-md border border-border-strong bg-surface-raised px-3 py-2 text-base text-text"
         >
           {Object.values(THEME_PREFERENCES).map((option) => (
             <option key={option} value={option}>

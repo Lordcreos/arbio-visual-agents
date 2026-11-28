@@ -24,20 +24,20 @@ export function AppShell() {
   const navLabelKey = me?.role === 'guest' ? 'nav.guest_home' : 'nav.audit_board';
 
   return (
-    <div className="flex min-h-dvh flex-col bg-bg text-text">
+    <div className="flex min-h-dvh flex-col bg-surface text-text">
       <a
         href="#main-content"
-        className="sr-only focus:not-sr-only focus:fixed focus:top-2 focus:left-2 focus:z-50 focus:inline-flex focus:min-h-11 focus:items-center focus:rounded-md focus:bg-accent focus:px-4 focus:py-2 focus:text-sm focus:font-medium focus:text-accent-text"
+        className="sr-only focus:not-sr-only focus:fixed focus:top-2 focus:left-2 focus:z-50 focus:inline-flex focus:min-h-11 focus:items-center focus:rounded-md focus:bg-accent focus:px-4 focus:py-2 focus:text-sm focus:font-bold focus:text-on-accent"
       >
         {t('app.skip_to_content')}
       </a>
 
-      <header className="border-b border-border bg-surface">
+      <header className="border-b border-border bg-surface-raised">
         <div className="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-3 px-4 py-3">
           <div className="flex items-center gap-4">
             <Link
               to={homePath}
-              className="inline-flex min-h-11 items-center text-base font-semibold text-text"
+              className="inline-flex min-h-11 items-center font-board text-xl font-bold tracking-wide text-text uppercase"
             >
               {t('app.name')}
             </Link>
@@ -46,7 +46,7 @@ export function AppShell() {
               <nav aria-label={t('nav.primary_label')}>
                 <Link
                   to={homePath}
-                  className="inline-flex min-h-11 items-center rounded-md px-3 text-sm font-medium text-text-muted hover:bg-surface-subtle hover:text-text"
+                  className="inline-flex min-h-11 items-center rounded-md px-3 text-sm font-medium text-text-muted hover:bg-surface-sunken hover:text-text"
                 >
                   {t(navLabelKey)}
                 </Link>
@@ -70,7 +70,7 @@ export function AppShell() {
               <button
                 type="button"
                 onClick={handleSignOut}
-                className="inline-flex min-h-11 min-w-11 items-center justify-center rounded-md border border-border bg-surface px-4 py-2 text-sm font-medium text-text hover:bg-surface-subtle"
+                className="inline-flex min-h-11 min-w-11 items-center justify-center rounded-md border border-border-strong bg-surface-raised px-4 py-2 text-sm font-bold text-text hover:bg-surface-sunken"
               >
                 {t('app.sign_out')}
               </button>
