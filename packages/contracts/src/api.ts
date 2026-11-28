@@ -4,14 +4,19 @@
  * organization_memberships. Bodies never carry userId / organizationId / role / agentId.
  */
 import { z } from 'zod';
-import { AgentCard } from './agents.js';
-import { ApprovalRequest } from './review.js';
-import { Case, KanbanColumn, Task } from './case.js';
-import { Channel, IdempotencyKey, IsoDateTime, LanguageCode, Uuid } from './common.js';
+import { AgentCard, matchesAgentRegistry } from './agents.js';
+import { ApprovalRequest, ConversationControl } from './review.js';
+import { Case, EscalationQueue, Evidence, FollowUpTimer, HumanTask, KanbanColumn, ServiceRequest, Task } from './case.js';
+import { Channel, IdempotencyKey, IsoDateTime, LanguageCode, Money, Uuid } from './common.js';
+import { Compensation, PaymentRecordKind, RefundRequest } from './compensation.js';
+import { Message } from './conversation.js';
 import { ActionEvent } from './events.js';
 import { Role } from './identity.js';
 import { ConfirmedSummary, ReportedUrgency } from './intake.js';
-import { PublicCase, PublicMessage } from './projection.js';
+import { PublicCase, PublicMessage, PublicUpdate } from './projection.js';
+import { ExternalChannel, Signal, SignalSource } from './signals.js';
+import { CaseSla } from './sla.js';
+import { StayChangeProposal } from './stays.js';
 import { TriageDecision } from './triage.js';
 
 export const API_ERROR_CODES = [
@@ -21,6 +26,10 @@ export const API_ERROR_CODES = [
   'conflict',
   'invalid',
   'rate_limited',
+  /** v2 (OTP login): wrong or expired 6-digit code. */
+  'otp_invalid',
+  /** v2 (OTP login): too many wrong codes for this email; see `retryAfterSeconds`. */
+  'otp_locked',
   'config_missing',
   'upstream_failed',
   'internal',
@@ -32,12 +41,18 @@ export const ApiError = z.object({
     messageKey: z.string(),
     detail: z.string().nullable(),
     currentVersion: z.number().int().nullable().optional(),
+    /** v2: for rate_limited / otp_locked. */
+    retryAfterSeconds: z.number().int().positive().nullable().optional(),
   }),
 });
 export type ApiError = z.infer<typeof ApiError>;
 
 /** Route table (method + path). Paths are relative to API base (VITE_API_URL). */
 export const API_ROUTES = {
+  /** v2: public (no bearer). Always answers the same, registered or not. */
+  otpRequest: 'POST /api/auth/otp/request',
+  /** v2: public (no bearer). Errors: otp_invalid | otp_locked | rate_limited. */
+  otpVerify: 'POST /api/auth/otp/verify',
   me: 'GET /api/me',
   guestReservations: 'GET /api/guest/reservations',
   /** Returns GuestCatalog (knowledge/guest_catalog.yaml as loaded by the seed). */
@@ -47,7 +62,12 @@ export const API_ROUTES = {
   guestCase: 'GET /api/guest/cases/:caseId',
   guestCases: 'GET /api/guest/cases',
   sendGuestMessage: 'POST /api/guest/conversations/:conversationId/messages',
+  /** v2: returns GuestUpdatesResponse (PublicUpdate[]), never ActionEvent (AC17). */
   guestUpdates: 'GET /api/guest/cases/:caseId/updates?afterSeq=',
+  /** v2: free text without the guided form. Creates / reuses conversation + case and starts triage. */
+  startGuestConversation: 'POST /api/guest/reservations/:reservationId/messages',
+  /** v2: options for `charge_select` questions (own reservation only). */
+  guestCharges: 'GET /api/guest/reservations/:reservationId/charges',
   voiceSession: 'POST /api/guest/conversations/:conversationId/voice-session',
   auditBoard: 'GET /api/audit/board',
   auditCase: 'GET /api/audit/cases/:caseId',
@@ -58,7 +78,37 @@ export const API_ROUTES = {
   release: 'POST /api/audit/conversations/:conversationId/release',
   auditorMessage: 'POST /api/audit/conversations/:conversationId/messages',
   serviceAcceptance: 'POST /api/audit/service-requests/:serviceRequestId/acceptance',
+  /** v2: per-auditor "seen" marker, stored server-side. */
+  markCaseSeen: 'PUT /api/audit/cases/:caseId/seen',
+  /** v2: queues the auditor may escalate to. */
+  auditQueues: 'GET /api/audit/queues',
+  /** v2: signal inbox (incl. signals that could not be linked to a reservation). */
+  auditSignals: 'GET /api/audit/signals?status=',
+  /** v2: non-conversational entry. Staff session (auditor/admin) or the server's own integrations. */
+  ingestSignal: 'POST /api/signals',
 } as const;
+
+// ---------- v2: OTP login (email code, no password) ----------
+
+export const OtpEmail = z.string().trim().toLowerCase().email().max(254);
+
+export const OtpRequestBody = z.object({ email: OtpEmail });
+export type OtpRequestBody = z.infer<typeof OtpRequestBody>;
+/** Identical for registered and unregistered emails (no account enumeration). */
+export const OtpRequestResponse = z.object({
+  ok: z.literal(true),
+  messageKey: z.literal('auth.otp.sent_if_registered'),
+});
+export type OtpRequestResponse = z.infer<typeof OtpRequestResponse>;
+
+export const OtpVerifyBody = z.object({
+  email: OtpEmail,
+  code: z
+    .string()
+    .trim()
+    .regex(/^\d{6}$/, 'code must be a 6-digit code'),
+});
+export type OtpVerifyBody = z.infer<typeof OtpVerifyBody>;
 
 export const MeResponse = z.object({
   userId: Uuid,
@@ -69,6 +119,19 @@ export const MeResponse = z.object({
   home: z.string(),
 });
 
+export const OtpVerifyResponse = z.object({
+  accessToken: z.string().min(1),
+  refreshToken: z.string().min(1),
+  /** Unix seconds. */
+  expiresAt: z.number().int().nullable(),
+  expiresIn: z.number().int().positive(),
+  tokenType: z.literal('bearer'),
+  user: MeResponse,
+});
+export type OtpVerifyResponse = z.infer<typeof OtpVerifyResponse>;
+/** Error codes the OTP routes may answer with (subset of API_ERROR_CODES). */
+export const OTP_ERROR_CODES = ['otp_invalid', 'otp_locked', 'rate_limited', 'invalid', 'upstream_failed', 'forbidden'] as const satisfies readonly (typeof API_ERROR_CODES)[number][];
+
 /** Guest-safe reservation card (own reservations only). */
 export const GuestReservationCard = z.object({
   reservationId: Uuid,
@@ -78,6 +141,8 @@ export const GuestReservationCard = z.object({
   departureDate: z.string(),
   lifecycleState: z.string(),
   openCaseIds: z.array(Uuid),
+  /** v2: verified first name from the reservation (the pass shows it). */
+  guestFirstName: z.string().optional(),
 });
 export const GuestReservationsResponse = z.object({ reservations: z.array(GuestReservationCard) });
 
@@ -112,7 +177,48 @@ export const SendMessageRequest = z.object({
   channel: Channel,
   clientMessageId: IdempotencyKey,
 });
-export const SendMessageResponse = z.object({ message: PublicMessage, replayed: z.boolean() });
+export const SendMessageResponse = z.object({
+  message: PublicMessage,
+  replayed: z.boolean(),
+  /** v2: open case the message was linked to (follow-up), or the new case it opened. */
+  caseId: Uuid.nullable().optional(),
+  /** v2: true when the message changed the case enough to queue a new triage decision. */
+  retriageQueued: z.boolean().optional(),
+});
+
+/** v2: free text without the guided form (category is NOT required; triage labels it). */
+export const StartGuestConversationRequest = z.object({
+  body: z.string().trim().min(1).max(4000),
+  channel: Channel,
+  preferredLanguage: LanguageCode.nullable(),
+  clientMessageId: IdempotencyKey,
+});
+export const StartGuestConversationResponse = z.object({
+  conversationId: Uuid,
+  caseId: Uuid,
+  caseReference: z.string(),
+  message: PublicMessage,
+  replayed: z.boolean(),
+});
+
+/** v2: guest updates feed — public projection only. */
+export const GuestUpdatesResponse = z.strictObject({
+  updates: z.array(PublicUpdate),
+  nextAfterSeq: z.number().int().nonnegative(),
+});
+export type GuestUpdatesResponse = z.infer<typeof GuestUpdatesResponse>;
+
+/** v2: a charge the guest can pick in a `charge_select` question. Own reservation only. */
+export const GuestCharge = z.strictObject({
+  paymentRecordId: Uuid,
+  kind: PaymentRecordKind,
+  amount: Money,
+  status: z.enum(['succeeded', 'pending', 'voided', 'failed']),
+  instrumentMasked: z.string(),
+  occurredAt: IsoDateTime,
+  simulated: z.boolean(),
+});
+export const GuestChargesResponse = z.strictObject({ charges: z.array(GuestCharge) });
 
 export const VoiceSessionResponse = z.object({
   callSessionId: Uuid,
@@ -122,6 +228,21 @@ export const VoiceSessionResponse = z.object({
   expiresAt: IsoDateTime,
 });
 
+/** v2: what this auditor has already looked at (server-side, per auditor and case). */
+export const CaseSeenMarker = z.object({
+  caseId: Uuid,
+  auditorUserId: Uuid,
+  seenCaseVersion: z.number().int().nonnegative(),
+  seenEventSeq: z.number().int().nonnegative(),
+  seenAt: IsoDateTime,
+});
+export type CaseSeenMarker = z.infer<typeof CaseSeenMarker>;
+export const MarkCaseSeenRequest = z.object({
+  seenCaseVersion: z.number().int().nonnegative(),
+  seenEventSeq: z.number().int().nonnegative(),
+});
+export const MarkCaseSeenResponse = z.object({ seen: CaseSeenMarker });
+
 export const CaseCard = z.object({
   case: Case,
   column: KanbanColumn,
@@ -130,14 +251,28 @@ export const CaseCard = z.object({
   pendingReviewIds: z.array(Uuid),
   guestName: z.string(),
   unitName: z.string(),
+  // --- v2: computed SERVER-side (never in the browser) ---
+  /** Single "due" time the board sorts by: first reply → 5-min handling → next follow-up. See `slaDueAt()`. */
+  slaDueAt: IsoDateTime.nullable(),
+  /** Full clock (`computeCaseSla`). */
+  sla: CaseSla,
+  /** The requesting auditor's marker; null = never opened. Changed since = case.version > seenCaseVersion. */
+  seen: CaseSeenMarker.nullable(),
 });
 export type CaseCard = z.infer<typeof CaseCard>;
 
 export const AuditBoardResponse = z.object({
-  agents: z.array(AgentCard).length(4),
+  /** One card per agent of the registry, in registry order (AC05). No fixed count. */
+  agents: z.array(AgentCard).refine((cards) => matchesAgentRegistry(cards.map((c) => c.agentId)), {
+    message: 'agents must match the AGENT_IDS registry (one card per agent, registry order)',
+  }),
   cases: z.array(CaseCard),
   pendingReviews: z.array(ApprovalRequest),
   lastEventSeq: z.number().int().nonnegative(),
+  /** v2: queues available for escalation. */
+  queues: z.array(EscalationQueue),
+  /** v2: server clock, so SLA countdowns do not depend on the browser clock. */
+  serverTime: IsoDateTime,
 });
 export type AuditBoardResponse = z.infer<typeof AuditBoardResponse>;
 
@@ -145,10 +280,51 @@ export const AuditCaseResponse = z.object({
   card: CaseCard,
   events: z.array(ActionEvent),
   reviews: z.array(ApprovalRequest),
-  /** Full transcript including internal messages. */
-  messages: z.array(z.record(z.string(), z.unknown())),
+  /** Full transcript including internal messages. v2: typed (was a loose record). */
+  messages: z.array(Message),
+  // --- v2 ---
+  /** Who holds the guest channel (owner + lease) — needed for takeover / release UI. */
+  control: ConversationControl,
+  serviceRequests: z.array(ServiceRequest),
+  compensations: z.array(Compensation),
+  refunds: z.array(RefundRequest),
+  /** Optional detail blocks (present once the backend implements them). */
+  evidence: z.array(Evidence).optional(),
+  humanTasks: z.array(HumanTask).optional(),
+  followUps: z.array(FollowUpTimer).optional(),
+  signals: z.array(Signal).optional(),
+  /** Every triage decision of the case, oldest first (re-triage history). */
+  triageHistory: z.array(TriageDecision).optional(),
+  stayChanges: z.array(StayChangeProposal).optional(),
+});
+export type AuditCaseResponse = z.infer<typeof AuditCaseResponse>;
+
+export const EscalationQueuesResponse = z.object({ queues: z.array(EscalationQueue) });
+
+export const AuditSignalsResponse = z.object({ signals: z.array(Signal) });
+
+/** v2: body of POST /api/signals (tool `ingest_signal`). organizationId comes from the session. */
+export const IngestSignalRequest = z.object({
+  source: SignalSource,
+  channel: ExternalChannel.nullable(),
+  dedupeKey: IdempotencyKey,
+  externalRef: z.string().nullable(),
+  text: z.string().max(8000).nullable(),
+  payload: z.record(z.string(), z.unknown()),
+  /** Dataset refs; the server resolves them and never trusts ids of another organization. */
+  reservationExternalRef: z.string().nullable(),
+  unitExternalRef: z.string().nullable(),
+  buildingExternalRef: z.string().nullable(),
+  occurredAt: IsoDateTime.nullable(),
+});
+export const IngestSignalResponse = z.object({
+  signalId: Uuid,
+  status: z.enum(['received', 'case_opened', 'case_linked', 'needs_person', 'ignored']),
+  caseId: Uuid.nullable(),
+  replayed: z.boolean(),
 });
 
+/** Audit feed only. The guest feed is GuestUpdatesResponse. */
 export const EventsPageResponse = z.object({
   events: z.array(ActionEvent),
   nextAfterSeq: z.number().int().nonnegative(),
@@ -156,6 +332,7 @@ export const EventsPageResponse = z.object({
 
 export const EscalateRequest = z.object({
   reason: z.string().trim().min(1).max(500),
+  /** v2: an `EscalationQueue.id` from GET /api/audit/queues. */
   queue: z.string().min(1),
   expectedCaseVersion: z.number().int().nonnegative(),
   idempotencyKey: IdempotencyKey,

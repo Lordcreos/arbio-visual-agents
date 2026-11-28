@@ -1,3 +1,4 @@
+import { AGENT_IDS } from '@arbio/contracts';
 import { describe, expect, it } from 'vitest';
 import { ApiError } from '@arbio/contracts';
 import { createApp } from './app.js';
@@ -39,7 +40,7 @@ describe('api core, config, CORS, error handling, and log redaction', () => {
     expect(res.status).toBe(200);
     expect(await res.json()).toEqual({
       ok: true,
-      agents: ['concierge', 'operations', 'compensation', 'verifier'],
+      agents: [...AGENT_IDS],
     });
     expect(res.headers.get('x-content-type-options')).toBe('nosniff');
     expect(res.headers.get('x-frame-options')).toBe('DENY');

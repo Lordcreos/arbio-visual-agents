@@ -5,8 +5,12 @@
  */
 import { z } from 'zod';
 import { AgentId } from './agents.js';
-import { Channel, IsoDateTime, Money, Uuid } from './common.js';
-import { ResolutionMode, TriageDecidedBy } from './triage.js';
+import { FollowUpKind, FollowUpOwner } from './case.js';
+import { Channel, IsoDateTime, LanguageCode, Money, Uuid } from './common.js';
+import { FollowUpEffect, SentinelDetector, SignalSource } from './signals.js';
+import { HandlingClass } from './sla.js';
+import { StayChangeKind } from './stays.js';
+import { ResolutionMode, TriageDecidedBy, TriageLabelSource, TriageTrigger } from './triage.js';
 
 export const EVENT_TYPES = [
   'intake.submitted',
@@ -50,6 +54,31 @@ export const EVENT_TYPES = [
   'message.delivery_unknown',
   'call.started',
   'call.ended',
+  // --- v2: signals, SLA clocks, follow-ups (PRD §27) ---
+  'signal.received',
+  /** Follow-up signal attached to an open case (no new case). */
+  'case.signal_linked',
+  /** New triage decision on an existing case (mode may only go up). */
+  'case.retriaged',
+  /** First guest-visible answer carrying the triage outcome (model or 45 s template) — AC31. */
+  'case.first_reply_sent',
+  /** 60 s passed without `case.first_reply_sent` → human_escalation + staff template. */
+  'case.first_reply_deadline_missed',
+  /** Agent-side handling complete, with class A / B / C — AC30. NOT `case.resolved`. */
+  'case.handled',
+  /** 300 s passed without `case.handled` → task to the auditor with the reason. */
+  'case.handling_deadline_missed',
+  /** A model step or a whole branch hit its budget (AGENT_RUN_LIMITS). */
+  'run.timed_out',
+  'followup.scheduled',
+  'followup.due',
+  'followup.cancelled',
+  // --- recommended variant ---
+  'stay_change.proposed',
+  'stay_change.applied',
+  'unit.hold_requested',
+  'fact.updated',
+  'kb.conflict_flagged',
 ] as const;
 export const EventType = z.enum(EVENT_TYPES);
 export type EventType = z.infer<typeof EventType>;
@@ -106,6 +135,15 @@ export const CaseTriagedPayload = z.object({
   confidence: z.number().min(0).max(1),
   decidedBy: TriageDecidedBy,
   deadlineMissed: z.boolean(),
+  // --- v2 (optional: v1 payloads still parse). Same payload for `case.retriaged`. ---
+  trigger: TriageTrigger.optional(),
+  sequence: z.number().int().min(1).optional(),
+  signalId: Uuid.nullable().optional(),
+  labelSource: TriageLabelSource.optional(),
+  category: z.string().nullable().optional(),
+  subcategory: z.string().nullable().optional(),
+  expectedHandlingClass: HandlingClass.nullable().optional(),
+  decisionBudgetMissed: z.boolean().optional(),
 });
 
 export const TaskDelegatedPayload = z.object({
@@ -152,7 +190,150 @@ export const RefundPayload = z.object({
   simulated: z.literal(true),
 });
 
-export const MessageSentPayload = z.object({ messageId: Uuid, channel: Channel });
+export const MessageSentPayload = z.object({
+  messageId: Uuid,
+  channel: Channel,
+  /** v2: REQUIRED in practice — `toPublicUpdate` only forwards messages marked `public` to the guest. */
+  visibility: z.enum(['public', 'internal']).optional(),
+});
+
+// ---------- v2 payloads ----------
+
+export const SignalReceivedPayload = z.object({
+  signalId: Uuid,
+  source: SignalSource,
+  detector: SentinelDetector.nullable(),
+  /** T0 of the SLA clocks. */
+  receivedAt: IsoDateTime,
+  reservationResolved: z.boolean(),
+});
+
+export const CaseSignalLinkedPayload = z.object({
+  signalId: Uuid,
+  source: SignalSource,
+  effect: FollowUpEffect,
+  /** True when the effect caused a new triage decision (`case.retriaged` follows). */
+  retriage: z.boolean(),
+});
+
+export const FIRST_REPLY_KINDS = ['model', 'template', 'failsafe_template'] as const;
+export const FirstReplySentPayload = z.object({
+  messageId: Uuid,
+  triageId: Uuid.nullable(),
+  /** The triage outcome the guest was told about. */
+  mode: ResolutionMode,
+  /** model = Concierge wrote it; template = 45 s deterministic template; failsafe_template = 60 s "a person takes over". */
+  kind: z.enum(FIRST_REPLY_KINDS),
+  language: LanguageCode,
+  /** ms from T0 to the persisted, delivered message. */
+  latencyMs: z.number().int().nonnegative(),
+  withinDeadline: z.boolean(),
+});
+
+/** What is still open after handling, and on whom. */
+export const PendingItem = z.object({
+  what: z.string().min(1).max(200),
+  kind: z.enum(['service', 'compensation', 'refund', 'stay_change', 'decision', 'guest_answer', 'other']),
+  /** Persisted row behind it (service_request, approval_request, human_task…), if any. */
+  targetRef: z.string().nullable(),
+  waitingOn: z.discriminatedUnion('type', [
+    z.object({ type: z.literal('provider'), ref: z.string().min(1) }),
+    z.object({ type: z.literal('partner'), ref: z.string().min(1) }),
+    z.object({ type: z.literal('queue'), queue: z.string().min(1) }),
+    z.object({ type: z.literal('auditor') }),
+    z.object({ type: z.literal('guest') }),
+  ]),
+});
+export type PendingItem = z.infer<typeof PendingItem>;
+
+/**
+ * `case.handled`: everything that depends on the agents is done, requested and communicated.
+ *  - A_closed: nothing pending.
+ *  - B_handled_fix_pending: ≥1 pending item AND a follow-up timer with an owner.
+ *  - C_needs_person: ≥1 pending item waiting on a queue / auditor AND the human task with its decision card.
+ */
+export const CaseHandledPayload = z
+  .object({
+    handlingClass: HandlingClass,
+    /** ms from T0. */
+    latencyMs: z.number().int().nonnegative(),
+    withinDeadline: z.boolean(),
+    pending: z.array(PendingItem).max(12),
+    followUp: z.object({ timerId: Uuid, kind: FollowUpKind, dueAt: IsoDateTime, owner: FollowUpOwner }).nullable(),
+    humanTaskId: Uuid.nullable(),
+    /** Verifier gate before "handled" (null only for class C handoffs and template-only paths). */
+    verificationEvidenceId: Uuid.nullable(),
+    /** Message that told the guest the real state. */
+    guestInformedMessageId: Uuid.nullable(),
+  })
+  .superRefine((p, ctx) => {
+    if (p.handlingClass === 'A_closed' && p.pending.length > 0) {
+      ctx.addIssue({ code: 'custom', path: ['pending'], message: 'A_closed cannot have pending items' });
+    }
+    if (p.handlingClass !== 'A_closed' && p.pending.length === 0) {
+      ctx.addIssue({ code: 'custom', path: ['pending'], message: 'B / C must say what is pending and on whom' });
+    }
+    if (p.handlingClass === 'B_handled_fix_pending' && !p.followUp) {
+      ctx.addIssue({ code: 'custom', path: ['followUp'], message: 'B_handled_fix_pending needs a follow-up timer with an owner' });
+    }
+    if (p.handlingClass === 'C_needs_person' && !p.humanTaskId) {
+      ctx.addIssue({ code: 'custom', path: ['humanTaskId'], message: 'C_needs_person needs the human task holding the decision card' });
+    }
+  });
+export type CaseHandledPayload = z.infer<typeof CaseHandledPayload>;
+
+export const DEADLINE_MISS_REASONS = [
+  'triage_timeout',
+  'first_reply_timeout',
+  'branch_timeout',
+  'verifier_timeout',
+  'verification_failed',
+  'model_provider_down',
+  'tool_failed',
+  'retries_exhausted',
+  'conflict',
+  'unknown',
+] as const;
+export const DeadlineMissReason = z.enum(DEADLINE_MISS_REASONS);
+
+/** `case.first_reply_deadline_missed` and `case.handling_deadline_missed` → task to the auditor. */
+export const DeadlineMissedPayload = z.object({
+  deadline: z.enum(['first_reply', 'handling']),
+  elapsedMs: z.number().int().nonnegative(),
+  reason: DeadlineMissReason,
+  /** Branch that failed or was still running, if one can be named. */
+  failedAgent: AgentId.nullable(),
+  failedRunId: Uuid.nullable(),
+  failedStepId: z.string().nullable(),
+  /** Task created for the auditor with the reason. Always present. */
+  humanTaskId: Uuid,
+  /** Honest message to the guest, if one could be sent. */
+  guestInformedMessageId: Uuid.nullable(),
+});
+export type DeadlineMissedPayload = z.infer<typeof DeadlineMissedPayload>;
+
+export const RunTimedOutPayload = z.object({
+  agentId: AgentId,
+  scope: z.enum(['step', 'branch']),
+  budgetMs: z.number().int().positive(),
+  elapsedMs: z.number().int().nonnegative(),
+  attempt: z.number().int().min(1),
+  willRetry: z.boolean(),
+});
+
+export const FollowUpPayload = z.object({
+  timerId: Uuid,
+  kind: FollowUpKind,
+  dueAt: IsoDateTime,
+  owner: FollowUpOwner,
+});
+
+export const StayChangePayload = z.object({
+  stayChangeId: Uuid,
+  kind: StayChangeKind,
+  status: z.string(),
+  approvalRequestId: Uuid.nullable(),
+});
 
 export const EVENT_PAYLOADS = {
   'case.triaged': CaseTriagedPayload,
@@ -167,6 +348,19 @@ export const EVENT_PAYLOADS = {
   'refund.requested': RefundPayload,
   'refund.accepted': RefundPayload,
   'message.sent': MessageSentPayload,
+  'signal.received': SignalReceivedPayload,
+  'case.signal_linked': CaseSignalLinkedPayload,
+  'case.retriaged': CaseTriagedPayload,
+  'case.first_reply_sent': FirstReplySentPayload,
+  'case.first_reply_deadline_missed': DeadlineMissedPayload,
+  'case.handled': CaseHandledPayload,
+  'case.handling_deadline_missed': DeadlineMissedPayload,
+  'run.timed_out': RunTimedOutPayload,
+  'followup.scheduled': FollowUpPayload,
+  'followup.due': FollowUpPayload,
+  'followup.cancelled': FollowUpPayload,
+  'stay_change.proposed': StayChangePayload,
+  'stay_change.applied': StayChangePayload,
 } as const satisfies Partial<Record<EventType, z.ZodType>>;
 
 /** Validates payload for typed events; passes through untyped ones. */
