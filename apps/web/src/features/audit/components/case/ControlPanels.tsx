@@ -1,28 +1,55 @@
 import { useState, type FormEvent } from 'react';
+import {
+  ArrowUpRight,
+  MessageSquareText,
+  RotateCcw,
+  Send,
+  Shield,
+  ShieldCheck,
+  UserCheck,
+} from 'lucide-react';
+import { Badge } from '../../../../components/ui/badge';
 import { Button } from '../../../../components/ui/Button';
+import { Card } from '../../../../components/ui/card';
 import { TextField } from '../../../../components/ui/Field';
+import { Separator } from '../../../../components/ui/separator';
 import { useI18n } from '../../../../i18n';
+import { cn } from '../../../../lib/cn';
 import type { PendingAction } from '../../hooks/use-case-actions';
 
-/** Calm Apple quiet button for taking human control of a conversation. */
+/** Authoritative control CTA for taking human control of a guest conversation. */
 export function TakeControlButton({
   pending,
   onTake,
+  prominent = false,
 }: {
   readonly pending: PendingAction;
   readonly onTake: () => void;
+  readonly prominent?: boolean;
 }) {
   const { t } = useI18n();
+  const Icon = prominent ? Shield : UserCheck;
   return (
-    <Button variant="quiet" size="sm" disabled={pending !== null} onClick={onTake} className="rounded-full px-4">
-      {pending === 'takeover' ? t('audit.control.taking') : t('audit.control.take')}
+    <Button
+      variant={prominent ? 'primary' : 'secondary'}
+      size={prominent ? 'sm' : 'md'}
+      disabled={pending !== null}
+      onClick={onTake}
+      className={cn(
+        'min-h-11',
+        prominent &&
+          'border-transparent bg-human px-4 text-on-human shadow-2xs hover:bg-human/90',
+      )}
+    >
+      <Icon className="size-4 shrink-0" aria-hidden="true" />
+      <span>{pending === 'takeover' ? t('audit.control.taking') : t('audit.control.take')}</span>
     </Button>
   );
 }
 
 /**
- * Human-in-control banner (AC16): sticky Apple frosted translucent bar with an unmistakable
- * live indicator dot, clear status text, and the required-summary hand-back flow + composer.
+ * Human-in-control panel (AC16): authoritative high-contrast `bg-human text-on-human` banner
+ * with a live indicator dot, required-summary hand-back flow, and dedicated staff reply composer.
  */
 export function ControlBanner({
   pending,
@@ -64,41 +91,54 @@ export function ControlBanner({
     <div className="flex flex-col gap-4">
       <section
         aria-labelledby="control-banner-title"
-        className="apple-glass audit-z-control sticky top-3 rounded-2xl border border-accent/35 px-5 py-4 text-text shadow-lift"
+        className="audit-z-control rounded-2xl border border-human bg-human px-5 py-4 text-on-human shadow-lift"
       >
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div className="flex min-w-0 items-start gap-3">
             <span
               aria-hidden="true"
-              className="audit-live-dot mt-1.5 size-2.5 shrink-0 rounded-full bg-accent ring-4 ring-accent/20"
-            />
+              className="mt-0.5 flex size-9 shrink-0 items-center justify-center rounded-xl bg-on-human/12 text-on-human"
+            >
+              <ShieldCheck className="size-4.5" />
+            </span>
             <div className="min-w-0">
-              <h2
-                id="control-banner-title"
-                className="text-[16px] leading-snug font-semibold tracking-[-0.015em] text-text"
-              >
-                {t('audit.control.banner_title')}
-              </h2>
-              <p className="mt-0.5 text-sm leading-snug text-text-muted">{t('audit.control.banner_body')}</p>
+              <div className="flex flex-wrap items-center gap-2">
+                <span
+                  aria-hidden="true"
+                  className="audit-live-dot size-2 shrink-0 rounded-full bg-on-human ring-4 ring-on-human/20"
+                />
+                <h2
+                  id="control-banner-title"
+                  className="text-[15.5px] leading-snug font-semibold tracking-[-0.015em] text-on-human"
+                >
+                  {t('audit.control.banner_title')}
+                </h2>
+              </div>
+              <p className="mt-1 text-[13.5px] leading-snug text-on-human/75">
+                {t('audit.control.banner_body')}
+              </p>
             </div>
           </div>
+
           {!handingBack && (
             <Button
               variant="secondary"
               size="sm"
               onClick={() => setHandingBack(true)}
               disabled={pending !== null}
-              className="shrink-0 rounded-full px-4"
+              className="min-h-11 shrink-0 border-border/30 bg-surface-raised px-4 text-text hover:bg-surface-sunken"
             >
-              {t('audit.control.hand_back')}
+              <RotateCcw className="size-3.5 shrink-0" aria-hidden="true" />
+              <span>{t('audit.control.hand_back')}</span>
             </Button>
           )}
         </div>
+
         {handingBack && (
           <form
             onSubmit={handleRelease}
             noValidate
-            className="mt-4 flex flex-col gap-3.5 rounded-xl border border-border/80 bg-surface-raised p-4 text-text"
+            className="mt-4 flex flex-col gap-3.5 rounded-xl border border-border/80 bg-surface-raised p-4 text-text shadow-raised"
           >
             <TextField
               label={t('audit.control.handback_label')}
@@ -112,7 +152,10 @@ export function ControlBanner({
             />
             <div className="flex flex-wrap items-center gap-2.5">
               <Button type="submit" disabled={pending !== null}>
-                {pending === 'release' ? t('audit.control.handing_back') : t('audit.control.hand_back')}
+                <RotateCcw className="size-4 shrink-0" aria-hidden="true" />
+                <span>
+                  {pending === 'release' ? t('audit.control.handing_back') : t('audit.control.hand_back')}
+                </span>
               </Button>
               <Button variant="ghost" onClick={() => setHandingBack(false)}>
                 {t('audit.decision.cancel')}
@@ -122,15 +165,33 @@ export function ControlBanner({
         )}
       </section>
 
-      <form
-        onSubmit={handleSend}
-        className="flex flex-col gap-3.5 rounded-2xl border border-accent/30 bg-surface-raised p-5 shadow-raised"
-      >
-        <TextField label={t('audit.composer.label')} value={draft} onChange={setDraft} maxLength={4000} rows={3} />
-        <Button type="submit" className="self-end" disabled={pending !== null || draft.trim().length === 0}>
-          {pending === 'message' ? t('audit.composer.sending') : t('audit.composer.send')}
-        </Button>
-      </form>
+      <Card className="p-5">
+        <form onSubmit={handleSend} className="flex flex-col gap-3.5">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <span className="inline-flex items-center gap-2 text-[13px] font-semibold text-text">
+              <MessageSquareText className="size-4 shrink-0 text-accent-text" aria-hidden="true" />
+              <span>{t('audit.transcript.author_auditor')}</span>
+            </span>
+            <Badge variant="accent">{t('audit.transcript.author_guest')}</Badge>
+          </div>
+          <TextField
+            label={t('audit.composer.label')}
+            value={draft}
+            onChange={setDraft}
+            maxLength={4000}
+            rows={3}
+          />
+          <div className="flex items-center justify-end">
+            <Button
+              type="submit"
+              disabled={pending !== null || draft.trim().length === 0}
+            >
+              <Send className="size-4 shrink-0" aria-hidden="true" />
+              <span>{pending === 'message' ? t('audit.composer.sending') : t('audit.composer.send')}</span>
+            </Button>
+          </div>
+        </form>
+      </Card>
     </div>
   );
 }
@@ -165,50 +226,69 @@ export function EscalatePanel({
   };
 
   return (
-    <section
-      aria-labelledby="escalate-heading"
-      className="flex flex-col gap-3.5 rounded-2xl border border-border/90 bg-surface-raised p-5 shadow-raised"
-    >
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <h2
-          id="escalate-heading"
-          className="text-[16px] leading-snug font-semibold tracking-[-0.015em] text-text"
-        >
-          {t('audit.escalate.heading')}
-        </h2>
-        {!open && (
-          <Button variant="secondary" size="sm" disabled={pending !== null} onClick={() => setOpen(true)}>
-            {t('audit.escalate.submit')}
-          </Button>
-        )}
-      </div>
-      {open && (
-        <form onSubmit={handleSubmit} noValidate className="flex flex-col gap-3.5 border-t border-border/75 pt-4">
-          <TextField
-            label={t('audit.escalate.queue_label')}
-            value={queue}
-            onChange={setQueue}
-            multiline={false}
-            maxLength={120}
-            error={errors.queue ? t('audit.escalate.queue_required') : undefined}
-          />
-          <TextField
-            label={t('audit.escalate.reason_label')}
-            value={reason}
-            onChange={setReason}
-            maxLength={500}
-            error={errors.reason ? t('audit.decision.reason_required') : undefined}
-          />
-          <div className="flex flex-wrap items-center gap-2.5">
-            <Button type="submit" disabled={pending !== null}>
-              {t('audit.escalate.submit')}
-            </Button>
-            <Button variant="ghost" onClick={() => setOpen(false)}>
-              {t('audit.decision.cancel')}
-            </Button>
+    <Card className="p-5">
+      <section aria-labelledby="escalate-heading" className="flex flex-col gap-3.5">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="flex min-w-0 items-center gap-2.5">
+            <span
+              aria-hidden="true"
+              className="flex size-8 shrink-0 items-center justify-center rounded-lg border border-border/80 bg-surface-sunken/70 text-text-muted"
+            >
+              <ArrowUpRight className="size-4" />
+            </span>
+            <h2
+              id="escalate-heading"
+              className="text-[15.5px] leading-snug font-semibold tracking-[-0.015em] text-text"
+            >
+              {t('audit.escalate.heading')}
+            </h2>
           </div>
-        </form>
-      )}
-    </section>
+          {!open && (
+            <Button
+              variant="secondary"
+              size="sm"
+              disabled={pending !== null}
+              onClick={() => setOpen(true)}
+              className="min-h-11 sm:min-h-10"
+            >
+              <ArrowUpRight className="size-3.5 shrink-0" aria-hidden="true" />
+              <span>{t('audit.escalate.submit')}</span>
+            </Button>
+          )}
+        </div>
+
+        {open && (
+          <>
+            <Separator />
+            <form onSubmit={handleSubmit} noValidate className="flex flex-col gap-3.5">
+              <TextField
+                label={t('audit.escalate.queue_label')}
+                value={queue}
+                onChange={setQueue}
+                multiline={false}
+                maxLength={120}
+                error={errors.queue ? t('audit.escalate.queue_required') : undefined}
+              />
+              <TextField
+                label={t('audit.escalate.reason_label')}
+                value={reason}
+                onChange={setReason}
+                maxLength={500}
+                error={errors.reason ? t('audit.decision.reason_required') : undefined}
+              />
+              <div className="flex flex-wrap items-center gap-2.5">
+                <Button type="submit" disabled={pending !== null}>
+                  <ArrowUpRight className="size-4 shrink-0" aria-hidden="true" />
+                  <span>{t('audit.escalate.submit')}</span>
+                </Button>
+                <Button variant="ghost" onClick={() => setOpen(false)}>
+                  {t('audit.decision.cancel')}
+                </Button>
+              </div>
+            </form>
+          </>
+        )}
+      </section>
+    </Card>
   );
 }

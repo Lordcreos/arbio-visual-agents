@@ -1,9 +1,13 @@
 import './audit.css';
 import { useEffect, useRef, useState } from 'react';
 import { MotionConfig } from 'motion/react';
+import { Activity, Bot, Columns3, Inbox, ShieldAlert, Table2 } from 'lucide-react';
 import type { CaseCard } from '@arbio/contracts';
+import { Badge } from '../../components/ui/badge';
+import { Card } from '../../components/ui/card';
 import { useI18n } from '../../i18n';
 import { cn } from '../../lib/cn';
+import { resolveIntlLocale } from '../../lib/format';
 import { ActivityFeed } from './components/ActivityFeed';
 import { AgentStrip } from './components/AgentStrip';
 import { DeparturesView } from './components/DeparturesView';
@@ -23,10 +27,10 @@ import { hasLiveSlaClock } from './lib/handling-timer';
 import { formatList, keys } from './lib/labels';
 
 /**
- * /audit — Apple-grade Auditor Operations Workspace & Live Multi-Agent Pointer Board:
- * compact unified toolbar, sleek horizontal agent presence pills, six read-only stages moved by
- * persisted events, Figma/Apple-caliber animated collaborative cursors + focus rings (AC12),
- * server-computed SLA clocks, grouped inset side rail, and aria-live parity.
+ * /audit — V2 AI Operations CRM & Live Multi-Agent Pointer Board:
+ * slim workspace bar, 4-card live Bento KPI strip, AI fleet orchestration dock,
+ * six read-only stages with animated collaborative cursors & focus rings (AC12),
+ * server-computed SLA clocks, warm-amber decision queue, live activity stream, and aria-live parity.
  */
 export function AuditBoardScreen() {
   const { t, tDynamic, locale } = useI18n();
@@ -58,6 +62,11 @@ export function AuditBoardScreen() {
   const presence = presenceByCase(agents);
   const caseRefs = new Map(cases.map((c) => [c.case.id, c.case.reference]));
   const roster = agentRoster(board?.agents);
+
+  const fmtCount = (n: number) => new Intl.NumberFormat(resolveIntlLocale(locale)).format(n);
+  const workingAgentsCount = agents.filter((a) => a.status === 'working').length;
+  const pendingReviewsCount = (board?.pendingReviews ?? []).filter((r) => r.status === 'pending').length;
+  const openEventsCount = feed.items.length;
 
   // Keyboard & screen-reader parity: politely announce card moves, entries, exits & agent focus.
   useEffect(() => {
@@ -107,7 +116,7 @@ export function AuditBoardScreen() {
 
   return (
     <MotionConfig reducedMotion="user">
-      <div className="flex w-full min-w-0 flex-col gap-3.5">
+      <div className="flex w-full min-w-0 flex-col gap-4">
         <div
           role="status"
           aria-live="polite"
@@ -118,32 +127,32 @@ export function AuditBoardScreen() {
           {announcement}
         </div>
 
-        {/* Compact unified Apple workspace toolbar */}
-        <header className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2.5">
+        {/* Slim workspace command bar */}
+        <header className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2.5 border-b border-border/75 pb-3.5">
           <div className="flex min-w-0 flex-wrap items-baseline gap-x-3 gap-y-1">
-            <h1 className="text-[26px] leading-[1.15] font-semibold tracking-[-0.025em] text-text">
+            <h1 className="text-[24px] leading-[1.15] font-semibold tracking-[-0.025em] text-text">
               {t('audit.board.title')}
             </h1>
-            <p className="text-[13.5px] leading-snug text-text-muted">{t('audit.board.subtitle')}</p>
+            <p className="text-[13px] leading-snug text-text-muted">{t('audit.board.subtitle')}</p>
+            {status === 'ready' && board && (
+              <Badge variant="default" className="audit-cap-trim font-code text-[11.5px] font-semibold tabular-nums">
+                {t('audit.board.stage_count', { count: cases.length })}
+              </Badge>
+            )}
           </div>
 
           <div className="flex flex-wrap items-center gap-2.5">
-            {status === 'ready' && board && (
-              <span className="audit-cap-trim inline-flex min-h-9 items-center rounded-full border border-border/75 bg-surface-raised px-3 font-code text-[12px] font-medium text-text-muted tabular-nums">
-                {t('audit.board.stage_count', { count: cases.length })}
-              </span>
-            )}
-
             <FeedStatusLine status={feed.status} onReconnect={feed.reconnect} />
 
             {status === 'ready' && board && (
               <div
                 role="group"
                 aria-label={t('audit.board.view_label')}
-                className="inline-flex items-center rounded-full border border-border/75 bg-segmented-track p-0.5"
+                className="inline-flex items-center rounded-xl border border-border/80 bg-segmented-track p-0.5"
               >
                 {(['stages', 'departures'] as const).map((option) => {
                   const active = view === option;
+                  const Icon = option === 'stages' ? Columns3 : Table2;
                   return (
                     <button
                       key={option}
@@ -151,15 +160,18 @@ export function AuditBoardScreen() {
                       aria-pressed={active}
                       onClick={() => setChosenView(option)}
                       className={cn(
-                        'inline-flex min-h-11 cursor-pointer items-center justify-center rounded-full px-4 text-[13px] font-semibold tracking-[-0.01em] select-none',
+                        'inline-flex min-h-11 cursor-pointer items-center justify-center gap-1.5 rounded-[10px] px-3.5 text-[13px] font-semibold tracking-[-0.01em] select-none',
                         'transition-[background-color,color,box-shadow,transform] duration-150 ease-standard',
                         'active:scale-[0.98] motion-reduce:transition-none motion-reduce:active:scale-100',
                         active
-                          ? 'bg-segmented-active text-text shadow-xs ring-1 ring-border/70'
+                          ? 'bg-segmented-active text-text shadow-xs ring-1 ring-border/80'
                           : 'text-text-muted hover:text-text',
                       )}
                     >
-                      {t(option === 'stages' ? 'audit.board.view_stages' : 'audit.board.view_departures')}
+                      <Icon className="size-3.5 shrink-0" aria-hidden="true" />
+                      <span>
+                        {t(option === 'stages' ? 'audit.board.view_stages' : 'audit.board.view_departures')}
+                      </span>
                     </button>
                   );
                 })}
@@ -168,7 +180,158 @@ export function AuditBoardScreen() {
           </div>
         </header>
 
-        {/* Sleek compact horizontal agent presence bar */}
+        {/* Live 4-Card Bento KPI Strip (100% derived from live board + event stream) */}
+        {status === 'ready' && board && (
+          <div className="grid grid-cols-2 gap-3 xl:grid-cols-4">
+            {/* KPI 1: Active cases */}
+            <Card className="flex min-w-0 flex-col justify-between gap-3 p-4">
+              <div className="flex items-center justify-between gap-2">
+                <span className="truncate text-[12px] font-medium text-text-muted">
+                  {t('audit.board.subtitle')}
+                </span>
+                <span
+                  aria-hidden="true"
+                  className="flex size-8 shrink-0 items-center justify-center rounded-lg border border-border/75 bg-surface-sunken text-accent-text"
+                >
+                  <Inbox className="size-4" />
+                </span>
+              </div>
+              <div className="flex items-baseline justify-between gap-2">
+                <span className="font-code text-[26px] leading-none font-semibold tracking-[-0.03em] text-text tabular-nums">
+                  {fmtCount(cases.length)}
+                </span>
+                <span className="inline-flex min-w-0 items-center gap-1.5 truncate text-[11.5px] font-medium text-text-muted">
+                  <span aria-hidden="true" className="size-1.5 shrink-0 rounded-full bg-accent" />
+                  <span className="truncate">{t('audit.board.view_stages')}</span>
+                </span>
+              </div>
+            </Card>
+
+            {/* KPI 2: AI Agents active */}
+            <Card className="flex min-w-0 flex-col justify-between gap-3 p-4">
+              <div className="flex items-center justify-between gap-2">
+                <span className="truncate text-[12px] font-medium text-text-muted">
+                  {t('audit.board.agents_heading')}
+                </span>
+                <span
+                  aria-hidden="true"
+                  className={cn(
+                    'flex size-8 shrink-0 items-center justify-center rounded-lg border',
+                    workingAgentsCount > 0
+                      ? 'border-success/25 bg-success-tint text-success'
+                      : 'border-border/75 bg-surface-sunken text-text-muted',
+                  )}
+                >
+                  <Bot className="size-4" />
+                </span>
+              </div>
+              <div className="flex items-baseline justify-between gap-2">
+                <span className="font-code text-[26px] leading-none font-semibold tracking-[-0.03em] text-text tabular-nums">
+                  {fmtCount(workingAgentsCount)}
+                  <span className="ml-0.5 text-[15px] font-medium text-text-subtle">
+                    /{fmtCount(roster.length)}
+                  </span>
+                </span>
+                <Badge
+                  variant={workingAgentsCount > 0 ? 'success' : 'default'}
+                  className="audit-cap-trim max-w-full truncate text-[11px]"
+                >
+                  <span
+                    aria-hidden="true"
+                    className={cn(
+                      'size-1.5 shrink-0 rounded-full',
+                      workingAgentsCount > 0 ? 'audit-live-dot bg-success' : 'bg-text-subtle',
+                    )}
+                  />
+                  <span className="truncate">
+                    {t(workingAgentsCount > 0 ? 'agents.status.working' : 'agents.status.idle')}
+                  </span>
+                </Badge>
+              </div>
+            </Card>
+
+            {/* KPI 3: Pending approvals */}
+            <Card
+              className={cn(
+                'relative flex min-w-0 flex-col justify-between gap-3 overflow-hidden p-4',
+                pendingReviewsCount > 0 && 'border-changed/40',
+              )}
+            >
+              {pendingReviewsCount > 0 && (
+                <span
+                  aria-hidden="true"
+                  className="pointer-events-none absolute top-0 right-0 left-0 h-[2px] bg-changed"
+                />
+              )}
+              <div className="flex items-center justify-between gap-2">
+                <span className="truncate text-[12px] font-medium text-text-muted">
+                  {t('audit.reviews.heading')}
+                </span>
+                <span
+                  aria-hidden="true"
+                  className={cn(
+                    'flex size-8 shrink-0 items-center justify-center rounded-lg border',
+                    pendingReviewsCount > 0
+                      ? 'border-changed/30 bg-changed-tint text-changed-text'
+                      : 'border-border/75 bg-surface-sunken text-text-muted',
+                  )}
+                >
+                  <ShieldAlert className="size-4" />
+                </span>
+              </div>
+              <div className="flex items-baseline justify-between gap-2">
+                <span
+                  className={cn(
+                    'font-code text-[26px] leading-none font-semibold tracking-[-0.03em] tabular-nums',
+                    pendingReviewsCount > 0 ? 'text-changed-text' : 'text-text',
+                  )}
+                >
+                  {fmtCount(pendingReviewsCount)}
+                </span>
+                <Badge
+                  variant={pendingReviewsCount > 0 ? 'changed' : 'default'}
+                  className="audit-cap-trim max-w-full truncate text-[11px]"
+                >
+                  <span className="truncate">
+                    {t(pendingReviewsCount > 0 ? 'audit.approval_status.pending' : 'audit.event_status.ok')}
+                  </span>
+                </Badge>
+              </div>
+            </Card>
+
+            {/* KPI 4: Open live events */}
+            <Card className="flex min-w-0 flex-col justify-between gap-3 p-4">
+              <div className="flex items-center justify-between gap-2">
+                <span className="truncate text-[12px] font-medium text-text-muted">
+                  {t('audit.feed.heading')}
+                </span>
+                <span
+                  aria-hidden="true"
+                  className="flex size-8 shrink-0 items-center justify-center rounded-lg border border-border/75 bg-surface-sunken text-text-muted"
+                >
+                  <Activity className="size-4" />
+                </span>
+              </div>
+              <div className="flex items-baseline justify-between gap-2">
+                <span className="font-code text-[26px] leading-none font-semibold tracking-[-0.03em] text-text tabular-nums">
+                  {fmtCount(openEventsCount)}
+                </span>
+                <span className="inline-flex min-w-0 items-center gap-1.5 truncate text-[11.5px] font-medium text-text-muted">
+                  <span
+                    aria-hidden="true"
+                    className={cn(
+                      'size-1.5 shrink-0 rounded-full',
+                      feed.status === 'live' ? 'audit-live-dot bg-success' : 'bg-border-strong',
+                    )}
+                  />
+                  <span className="truncate">{t('audit.timeline.heading')}</span>
+                </span>
+              </div>
+            </Card>
+          </div>
+        )}
+
+        {/* AI Fleet Orchestration Dock */}
         <AgentStrip
           agents={board?.agents ?? null}
           cases={cases}
@@ -186,7 +349,7 @@ export function AuditBoardScreen() {
         )}
 
         {status === 'ready' && board && (
-          <div className="grid grid-cols-1 items-start gap-4 min-[1100px]:grid-cols-[minmax(0,1fr)_clamp(296px,22vw,360px)]">
+          <div className="grid grid-cols-1 items-start gap-4 xl:grid-cols-[minmax(0,1fr)_clamp(276px,21vw,324px)]">
             <section
               aria-labelledby="audit-board-panel"
               className="min-w-0 overflow-hidden rounded-2xl border border-board-border bg-board text-board-text shadow-raised"
@@ -198,7 +361,7 @@ export function AuditBoardScreen() {
               {(refreshing || refreshErrorKey) && (
                 <p
                   role="status"
-                  className="border-b border-board-border bg-board-raised/70 px-4 py-2 text-[13px] text-board-text-muted"
+                  className="border-b border-board-border bg-board-raised/75 px-4 py-2 text-[12.5px] font-medium text-board-text-muted"
                 >
                   {refreshErrorKey
                     ? t('audit.board.stale', { message: tDynamic(refreshErrorKey) })

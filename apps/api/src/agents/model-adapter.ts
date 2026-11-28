@@ -120,6 +120,14 @@ function isTransientProviderError(err: unknown): boolean {
   );
 }
 
+function isInvalidThinkingArgError(err: unknown): boolean {
+  if (!err || typeof err !== 'object') return false;
+  const record = err as { statusCode?: unknown; status?: unknown; message?: unknown; responseBody?: unknown };
+  const status = typeof record.statusCode === 'number' ? record.statusCode : record.status;
+  const text = `${typeof record.message === 'string' ? record.message : ''} ${typeof record.responseBody === 'string' ? record.responseBody : ''}`;
+  return (status === 400 || /invalid argument/i.test(text)) && /invalid argument|thinking/i.test(text);
+}
+
 function isAbortOrTimeoutError(err: unknown): boolean {
   if (!(err instanceof Error)) return false;
   return (
@@ -193,6 +201,7 @@ export function createGeminiModelAdapter(config: GeminiAdapterConfig): ModelAdap
       try {
         const maxAttempts = 2;
         let lastError: unknown = null;
+        let omitThinkingConfig = false;
 
         for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
           if (req.signal?.aborted) {
@@ -219,13 +228,17 @@ export function createGeminiModelAdapter(config: GeminiAdapterConfig): ModelAdap
               maxOutputTokens,
               maxRetries: 0,
               abortSignal: combinedSignal,
-              providerOptions: {
-                google: {
-                  thinkingConfig: {
-                    thinkingBudget,
-                  },
-                },
-              },
+              ...(omitThinkingConfig
+                ? {}
+                : {
+                    providerOptions: {
+                      google: {
+                        thinkingConfig: {
+                          thinkingBudget,
+                        },
+                      },
+                    },
+                  }),
             });
 
             const latencyMs = Math.max(0, Math.round(performance.now() - startedAt));
@@ -245,6 +258,15 @@ export function createGeminiModelAdapter(config: GeminiAdapterConfig): ModelAdap
             lastError = err;
             if (isAbortOrTimeoutError(err)) {
               throw new ModelTimeoutError(modelId, effectiveTimeoutMs);
+            }
+            if (
+              !omitThinkingConfig &&
+              attempt < maxAttempts &&
+              isInvalidThinkingArgError(err) &&
+              deadlineAt - performance.now() > 1_000
+            ) {
+              omitThinkingConfig = true;
+              continue;
             }
             const canRetry =
               attempt < maxAttempts &&

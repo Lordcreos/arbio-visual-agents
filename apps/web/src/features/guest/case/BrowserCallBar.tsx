@@ -4,7 +4,7 @@ import { TRANSITION_ENTER, TRANSITION_INSTANT } from '../../../components/ui/mot
 import { useI18n } from '../../../i18n';
 import { ApiClientError, type ApiClient } from '../../../lib/api-client';
 import { cn } from '../../../lib/cn';
-import { InfoIcon, MicIcon, MicOffIcon, PauseIcon, PhoneIcon, PhoneOffIcon } from '../intake/CategoryIcon';
+import { HeadphonesIcon, InfoIcon, MicIcon, MicOffIcon, PauseIcon, PhoneIcon, PhoneOffIcon } from '../intake/CategoryIcon';
 
 const CALL_STATE = {
   IDLE: 'idle',
@@ -30,7 +30,7 @@ export interface BrowserCallBarProps {
 }
 
 /**
- * FaceTime-inspired dark-graphite frosted audio call capsule docked at the top of the conversation sheet.
+ * Architectural frosted-obsidian audio call capsule docked at the top of the Concierge chat.
  * Microphone permission is requested ONLY after an explicit guest tap; failure stays in the same
  * case chat without faking a connection.
  */
@@ -130,13 +130,19 @@ export function BrowserCallBar({ api, conversationId, onClose }: BrowserCallBarP
     >
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="inline-flex items-center gap-2.5">
-          <span className="relative flex size-2.5 shrink-0" aria-hidden="true">
+          <span
+            aria-hidden="true"
+            className="inline-flex size-7 shrink-0 items-center justify-center rounded-lg bg-current/12"
+          >
+            <HeadphonesIcon className="size-3.5" />
+          </span>
+          <span className="relative flex size-2 shrink-0" aria-hidden="true">
             {callState === CALL_STATE.CONNECTED && !reduceMotion && (
               <span className="absolute inline-flex size-full animate-ping rounded-full bg-success opacity-60" />
             )}
             <span
               className={cn(
-                'relative inline-flex size-2.5 rounded-full',
+                'relative inline-flex size-2 rounded-full',
                 callState === CALL_STATE.CONNECTED
                   ? 'bg-success'
                   : callState === CALL_STATE.CONNECTING
@@ -145,7 +151,7 @@ export function BrowserCallBar({ api, conversationId, onClose }: BrowserCallBarP
               )}
             />
           </span>
-          <span className="text-[15px] font-semibold tracking-[-0.015em]">
+          <span className="text-[14.5px] font-semibold tracking-[-0.015em]">
             {callState === CALL_STATE.CONNECTED
               ? t('audit.event.call.started')
               : callState === CALL_STATE.CONNECTING
@@ -163,7 +169,7 @@ export function BrowserCallBar({ api, conversationId, onClose }: BrowserCallBarP
 
       {callState === CALL_STATE.IDLE && (
         <div className="mt-3 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-          <p className="flex items-start gap-2 text-xs leading-relaxed text-current/75 sm:text-sm">
+          <p className="flex items-start gap-2 text-xs leading-relaxed text-current/75 sm:text-[13px]">
             <InfoIcon className="mt-0.5 size-4 shrink-0 text-current/70" />
             <span>{t('guest.intake.channel_call_hint')}</span>
           </p>
@@ -171,7 +177,7 @@ export function BrowserCallBar({ api, conversationId, onClose }: BrowserCallBarP
             <button
               type="button"
               onClick={() => void startCall()}
-              className="inline-flex min-h-12 flex-1 cursor-pointer items-center justify-center gap-2 rounded-full bg-accent px-5 text-sm font-semibold text-on-accent shadow-xs transition-[background-color,transform] duration-150 ease-standard hover:bg-accent-hover active:scale-[0.98] motion-reduce:transition-none motion-reduce:active:scale-100 sm:flex-initial"
+              className="inline-flex min-h-11 flex-1 cursor-pointer items-center justify-center gap-2 rounded-xl bg-accent px-4.5 text-sm font-semibold text-on-accent shadow-xs transition-[background-color,transform] duration-150 ease-standard hover:bg-accent-hover active:scale-[0.98] motion-reduce:transition-none motion-reduce:active:scale-100 sm:flex-initial"
             >
               <PhoneIcon className="size-4" />
               <span>{t('guest.intake.channel_call')}</span>
@@ -179,7 +185,7 @@ export function BrowserCallBar({ api, conversationId, onClose }: BrowserCallBarP
             <button
               type="button"
               onClick={onClose}
-              className="inline-flex min-h-12 cursor-pointer items-center justify-center rounded-full border border-current/15 bg-current/10 px-4 text-sm font-medium text-current/85 transition-colors duration-150 ease-standard hover:bg-current/15 hover:text-current motion-reduce:transition-none"
+              className="inline-flex min-h-11 cursor-pointer items-center justify-center rounded-xl border border-current/15 bg-current/10 px-4 text-sm font-medium text-current/85 transition-colors duration-150 ease-standard hover:bg-current/15 hover:text-current motion-reduce:transition-none"
             >
               {t('guest.human.cancel')}
             </button>
@@ -203,7 +209,7 @@ export function BrowserCallBar({ api, conversationId, onClose }: BrowserCallBarP
           <button
             type="button"
             onClick={hangUp}
-            className="inline-flex min-h-11 cursor-pointer items-center justify-center rounded-full border border-current/15 bg-current/12 px-4 text-xs font-semibold hover:bg-current/20"
+            className="inline-flex min-h-11 cursor-pointer items-center justify-center rounded-xl border border-current/15 bg-current/12 px-4 text-xs font-semibold hover:bg-current/20"
           >
             {t('guest.human.cancel')}
           </button>
@@ -220,14 +226,14 @@ export function BrowserCallBar({ api, conversationId, onClose }: BrowserCallBarP
             <button
               type="button"
               onClick={() => void startCall()}
-              className="inline-flex min-h-11 cursor-pointer items-center justify-center rounded-full bg-accent px-4 text-xs font-semibold text-on-accent hover:bg-accent-hover"
+              className="inline-flex min-h-11 cursor-pointer items-center justify-center rounded-xl bg-accent px-4 text-xs font-semibold text-on-accent hover:bg-accent-hover"
             >
               {t('guest.portal.retry')}
             </button>
             <button
               type="button"
               onClick={hangUp}
-              className="inline-flex min-h-11 cursor-pointer items-center justify-center rounded-full border border-current/15 bg-current/12 px-4 text-xs font-semibold hover:bg-current/20"
+              className="inline-flex min-h-11 cursor-pointer items-center justify-center rounded-xl border border-current/15 bg-current/12 px-4 text-xs font-semibold hover:bg-current/20"
             >
               {t('guest.human.cancel')}
             </button>
@@ -259,7 +265,7 @@ export function BrowserCallBar({ api, conversationId, onClose }: BrowserCallBarP
                 aria-pressed={muted}
                 onClick={toggleMute}
                 className={cn(
-                  'inline-flex min-h-12 cursor-pointer items-center justify-center gap-1.5 rounded-full border px-3.5 text-xs font-semibold transition-colors duration-150 ease-standard motion-reduce:transition-none',
+                  'inline-flex min-h-11 cursor-pointer items-center justify-center gap-1.5 rounded-xl border px-3.5 text-xs font-semibold transition-colors duration-150 ease-standard motion-reduce:transition-none',
                   muted
                     ? 'border-accent bg-accent text-on-accent'
                     : 'border-current/15 bg-current/12 hover:bg-current/20',
@@ -274,7 +280,7 @@ export function BrowserCallBar({ api, conversationId, onClose }: BrowserCallBarP
                 aria-pressed={paused}
                 onClick={() => setPaused((p) => !p)}
                 className={cn(
-                  'inline-flex min-h-12 cursor-pointer items-center justify-center gap-1.5 rounded-full border px-3.5 text-xs font-semibold transition-colors duration-150 ease-standard motion-reduce:transition-none',
+                  'inline-flex min-h-11 cursor-pointer items-center justify-center gap-1.5 rounded-xl border px-3.5 text-xs font-semibold transition-colors duration-150 ease-standard motion-reduce:transition-none',
                   paused
                     ? 'border-accent bg-accent text-on-accent'
                     : 'border-current/15 bg-current/12 hover:bg-current/20',
@@ -288,7 +294,7 @@ export function BrowserCallBar({ api, conversationId, onClose }: BrowserCallBarP
                 type="button"
                 onClick={hangUp}
                 className={cn(
-                  'inline-flex min-h-12 cursor-pointer items-center justify-center gap-1.5 rounded-full px-4 text-xs font-semibold shadow-xs transition-[opacity,transform] duration-150 hover:opacity-90 active:scale-[0.98] motion-reduce:transition-none motion-reduce:active:scale-100',
+                  'inline-flex min-h-11 cursor-pointer items-center justify-center gap-1.5 rounded-xl px-4 text-xs font-semibold shadow-xs transition-[opacity,transform] duration-150 hover:opacity-90 active:scale-[0.98] motion-reduce:transition-none motion-reduce:active:scale-100',
                   'bg-on-human text-human',
                   '[[data-theme="dark"]_&]:bg-board-text [[data-theme="dark"]_&]:text-surface',
                   'dark:[:root:not([data-theme])_&]:bg-board-text dark:[:root:not([data-theme])_&]:text-surface',

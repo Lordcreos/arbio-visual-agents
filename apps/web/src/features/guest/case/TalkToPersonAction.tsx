@@ -3,6 +3,7 @@ import type { PublicCase } from '@arbio/contracts';
 import { Button } from '../../../components/ui/Button';
 import { useI18n } from '../../../i18n';
 import type { ApiClient } from '../../../lib/api-client';
+import { HeadphonesIcon, UserCheckIcon } from '../intake/CategoryIcon';
 import { alreadyWithPerson, canRequestHuman } from './status-model';
 
 const MAX_NOTE = 500;
@@ -38,12 +39,21 @@ export function TalkToPersonAction({ api, publicCase, open, onOpenChange, onCase
 
   if (alreadyWithPerson(publicCase)) {
     return (
-      <div role="status" data-talk-to-person="done" className="rounded-xl border border-border/80 bg-surface-sunken/70 px-4 py-3">
-        <p className="flex items-center gap-2 text-sm font-semibold text-text">
-          <span aria-hidden="true" className="size-2 shrink-0 rounded-full bg-human" />
-          <span>{t('guest.human.done')}</span>
-        </p>
-        <p className="mt-1 text-xs leading-relaxed text-text-muted sm:text-sm">{t('guest.human.done_body')}</p>
+      <div
+        role="status"
+        data-talk-to-person="done"
+        className="flex items-start gap-2.5 rounded-xl border border-border/85 bg-surface-sunken/65 px-4 py-3"
+      >
+        <span
+          aria-hidden="true"
+          className="mt-0.5 inline-flex size-6 shrink-0 items-center justify-center rounded-lg bg-human text-on-human"
+        >
+          <UserCheckIcon className="size-3.5" />
+        </span>
+        <div className="min-w-0">
+          <p className="text-sm font-semibold text-text">{t('guest.human.done')}</p>
+          <p className="mt-0.5 text-xs leading-relaxed text-text-muted sm:text-[13px]">{t('guest.human.done_body')}</p>
+        </div>
       </div>
     );
   }
@@ -89,7 +99,7 @@ export function TalkToPersonAction({ api, publicCase, open, onOpenChange, onCase
         aria-expanded={false}
         onClick={() => onOpenChange(true)}
       >
-        <span aria-hidden="true" className="size-2 shrink-0 rounded-full bg-human" />
+        <HeadphonesIcon className="size-4 text-text-muted" />
         {t('guest.human.cta')}
       </Button>
     );
@@ -100,18 +110,21 @@ export function TalkToPersonAction({ api, publicCase, open, onOpenChange, onCase
       onSubmit={(event) => void submit(event)}
       data-talk-to-person="open"
       aria-labelledby={`${noteId}-title`}
-      className="rounded-xl border border-border/85 bg-surface-sunken/60 p-4"
+      className="rounded-xl border border-border/85 bg-surface-sunken/55 p-4"
     >
-      <h3
-        id={`${noteId}-title`}
-        ref={panelHeadingRef}
-        tabIndex={-1}
-        className="text-[15px] font-semibold tracking-[-0.015em] text-text outline-none"
-      >
-        {t('guest.human.title')}
-      </h3>
+      <div className="flex items-center gap-2">
+        <HeadphonesIcon className="size-4 shrink-0 text-text-muted" />
+        <h3
+          id={`${noteId}-title`}
+          ref={panelHeadingRef}
+          tabIndex={-1}
+          className="text-[15px] font-semibold tracking-[-0.015em] text-text outline-none"
+        >
+          {t('guest.human.title')}
+        </h3>
+      </div>
       <p className="mt-1.5 text-sm leading-relaxed text-text">{t('guest.human.body')}</p>
-      <p className="mt-1 text-xs text-text-muted sm:text-sm">{t('guest.human.expectation')}</p>
+      <p className="mt-1 text-xs text-text-muted sm:text-[13px]">{t('guest.human.expectation')}</p>
       <label htmlFor={noteId} className="mt-3 block text-xs font-medium text-text-muted">
         {t('guest.human.note_label')}
       </label>

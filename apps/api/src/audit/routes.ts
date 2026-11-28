@@ -40,6 +40,7 @@ import type { AppVariables } from '../app.js';
 import type { DatabaseSql } from '../db.js';
 import { AppError } from '../errors.js';
 import type { Logger } from '../logger.js';
+import type { MediaStorageAdapter } from '../media/storage.js';
 import type { ToolExecutor, ToolPrincipal } from '../tools/types.js';
 import { loadEscalationQueues } from './queues.js';
 import {
@@ -56,6 +57,8 @@ export interface AuditRouteDeps {
   sql: DatabaseSql;
   toolExecutor: ToolExecutor;
   logger?: Logger;
+  /** Optional media storage adapter used to attach short-lived signed URLs to photo evidence. */
+  mediaStorage?: MediaStorageAdapter;
 }
 
 type AuditContext = Context<{ Variables: AppVariables }>;
@@ -154,7 +157,9 @@ export function createAuditRoutes(deps: AuditRouteDeps): Hono<{ Variables: AppVa
   // 2. GET /api/audit/cases/:caseId
   routes.get('/cases/:caseId', async (c) => {
     const caseId = pathUuid(c, 'caseId');
-    const detail = await loadAuditCase(sql, scopeOf(c), caseId);
+    const detail = await loadAuditCase(sql, scopeOf(c), caseId, {
+      mediaStorage: deps.mediaStorage,
+    });
     if (!detail) throw notFound();
     return c.json(detail, 200);
   });

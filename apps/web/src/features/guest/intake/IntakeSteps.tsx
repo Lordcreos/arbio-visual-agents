@@ -1,12 +1,25 @@
 import type { Dispatch, ReactNode, RefObject } from 'react';
 import type { Channel, GuestCatalog, IntakeQuestion } from '@arbio/contracts';
+import { Badge } from '../../../components/ui/badge';
 import { Button } from '../../../components/ui/Button';
+import { Card } from '../../../components/ui/card';
 import { TextField } from '../../../components/ui/Field';
 import { OptionPill } from '../../../components/ui/OptionPill';
+import { Separator } from '../../../components/ui/separator';
 import { useI18n, type I18nContextValue } from '../../../i18n';
 import { cn } from '../../../lib/cn';
 import { labelFor } from '../guest-labels';
-import { AlertIcon, ArrowRightIcon, CategoryIcon, ChatIcon, CheckIcon, ChevronIcon, PhoneIcon } from './CategoryIcon';
+import {
+  AlertIcon,
+  ArrowRightIcon,
+  ArrowUpRightIcon,
+  CategoryIcon,
+  ChatIcon,
+  CheckIcon,
+  ChevronIcon,
+  PhoneIcon,
+  ShieldAlertIcon,
+} from './CategoryIcon';
 import {
   findCategory,
   findSubcategory,
@@ -41,22 +54,23 @@ export interface StepHeadingProps {
   readonly headingRef: RefObject<HTMLHeadingElement | null>;
 }
 
+/** Editorial Instrument Serif hospitality heading paired with serene lead copy. */
 export function StepHeading({ title, lead, headingRef }: StepHeadingProps) {
   return (
     <div className="flex flex-col gap-2">
       <h1
         ref={headingRef}
         tabIndex={-1}
-        className="text-[32px] leading-[1.1] font-semibold tracking-[-0.025em] text-balance text-text outline-none md:text-[40px]"
+        className="font-display text-[36px] leading-[1.08] font-normal tracking-[-0.015em] text-balance text-text outline-none sm:text-[42px]"
       >
         {title}
       </h1>
-      {lead && <p className="max-w-[58ch] text-[16px] leading-relaxed text-pretty text-text-muted">{lead}</p>}
+      {lead && <p className="max-w-[56ch] text-[15px] leading-relaxed text-pretty text-text-muted sm:text-[16px]">{lead}</p>}
     </div>
   );
 }
 
-/** Apple Support elevated category tile for the 4-col desktop / 2-col mobile grid. */
+/** Luxury Bento category tile for the 4-col desktop / 2-col mobile grid. */
 function CategoryCard({
   title,
   hint,
@@ -76,12 +90,12 @@ function CategoryCard({
       onClick={onClick}
       aria-current={selected ? 'true' : undefined}
       className={cn(
-        'group relative flex min-h-[126px] w-full cursor-pointer flex-col justify-between rounded-2xl p-4 text-left',
+        'group relative flex min-h-[136px] w-full cursor-pointer flex-col justify-between rounded-2xl p-4 text-left sm:p-5',
         'transition-[border-color,background-color,box-shadow,transform] duration-150 ease-standard',
         'hover:-translate-y-0.5 active:scale-[0.985] motion-reduce:transition-none motion-reduce:hover:translate-y-0 motion-reduce:active:scale-100',
         selected
-          ? 'border border-accent bg-surface-raised shadow-raised ring-2 ring-accent/25'
-          : 'border border-border bg-surface-raised shadow-raised hover:border-border-strong hover:shadow-lift',
+          ? 'border border-accent bg-surface-raised shadow-raised ring-2 ring-accent/20'
+          : 'border border-border/90 bg-surface-raised shadow-raised hover:border-border-strong hover:shadow-lift',
       )}
     >
       <div className="flex w-full items-start justify-between gap-2">
@@ -89,32 +103,35 @@ function CategoryCard({
           className={cn(
             'inline-flex size-10 shrink-0 items-center justify-center rounded-xl transition-colors duration-150 ease-standard motion-reduce:transition-none',
             selected
-              ? 'bg-accent text-on-accent'
-              : 'bg-surface-sunken text-accent-text group-hover:bg-accent/10',
+              ? 'bg-accent text-on-accent shadow-2xs'
+              : 'bg-surface-sunken text-accent-text group-hover:bg-accent/12',
           )}
         >
           {icon}
         </span>
-        {selected && (
+        {selected ? (
           <span
             aria-hidden="true"
             className="inline-flex size-5 shrink-0 items-center justify-center rounded-full bg-accent text-on-accent"
           >
             <CheckIcon className="size-3" />
           </span>
+        ) : (
+          <ArrowUpRightIcon className="size-4 shrink-0 text-text-subtle/70 opacity-0 transition-[opacity,transform] duration-150 ease-standard group-hover:translate-x-0.5 group-hover:-translate-y-0.5 group-hover:text-accent-text group-hover:opacity-100 motion-reduce:transition-none" />
         )}
       </div>
-      <span className="mt-3.5 flex min-w-0 flex-col gap-1">
+
+      <span className="mt-4 flex min-w-0 flex-col gap-1">
         <span className="text-[15px] leading-snug font-semibold tracking-[-0.015em] break-words text-text">
           {title}
         </span>
-        {hint && <span className="line-clamp-2 text-xs leading-snug text-text-muted">{hint}</span>}
+        {hint && <span className="line-clamp-2 text-[12.5px] leading-snug text-text-muted">{hint}</span>}
       </span>
     </button>
   );
 }
 
-/** Tactile Apple grouped choice row used for subcategories: >=56px tap target, crisp selection state. */
+/** Tactile grouped choice row used for subcategories: >=56px tap target, crisp selection state. */
 function ChoiceCard({
   title,
   selected,
@@ -135,7 +152,7 @@ function ChoiceCard({
         'active:scale-[0.99] motion-reduce:transition-none motion-reduce:active:scale-100',
         selected
           ? 'border border-accent bg-accent/[0.06] text-text ring-2 ring-accent/20'
-          : 'border border-border bg-surface-raised text-text hover:border-border-strong hover:bg-surface-sunken/55',
+          : 'border border-border/90 bg-surface-raised text-text hover:border-border-strong hover:bg-surface-sunken/55',
       )}
     >
       <span className="flex min-w-0 items-center gap-3">
@@ -196,7 +213,7 @@ export function SubcategoryStep({
   const i18n = useI18n();
   const category = findCategory(catalog, state.category);
   return (
-    <div className="flex flex-col gap-4 rounded-2xl border border-border/90 bg-surface-raised p-4 shadow-raised sm:p-6">
+    <Card className="flex flex-col gap-4 p-4 sm:p-6">
       <ul className="grid grid-cols-1 gap-2.5 @min-[520px]:grid-cols-2">
         {(category?.subcategories ?? []).map((sub) => (
           <li key={sub.id} className="min-w-0">
@@ -208,10 +225,9 @@ export function SubcategoryStep({
           </li>
         ))}
       </ul>
-      <div className="border-t border-border/75 pt-3">
-        <NotSureButton dispatch={dispatch} />
-      </div>
-    </div>
+      <Separator />
+      <NotSureButton dispatch={dispatch} />
+    </Card>
   );
 }
 
@@ -258,7 +274,7 @@ function QuestionField({
   const groupId = `q-${question.id}`;
   return (
     <fieldset className="flex flex-col gap-3" aria-describedby={question.type === 'multi' ? `${groupId}-hint` : undefined}>
-      <legend className="mb-1.5 text-[17px] leading-snug font-semibold tracking-[-0.015em] text-text">
+      <legend className="mb-1.5 text-[16px] leading-snug font-semibold tracking-[-0.015em] text-text sm:text-[17px]">
         {label}
       </legend>
       {question.type === 'multi' && (
@@ -313,17 +329,18 @@ export function QuestionsStep({
   const { t } = useI18n();
   const sub = findSubcategory(catalog, state.category, state.subcategory);
   return (
-    <div className="flex flex-col gap-6 rounded-2xl border border-border/90 bg-surface-raised p-5 shadow-raised sm:p-6">
+    <Card className="flex flex-col gap-6 p-5 sm:p-6">
       {(sub?.questions ?? []).map((question) => (
         <QuestionField key={question.id} question={question} value={state.answers[question.id]} dispatch={dispatch} />
       ))}
-      <div className="flex flex-wrap items-center gap-3 border-t border-border/75 pt-4">
+      <Separator />
+      <div className="flex flex-wrap items-center gap-3">
         <Button className="w-full sm:w-auto" onClick={() => dispatch({ type: 'questions_done' })}>
           {t('guest.intake.continue')}
         </Button>
         <NotSureButton dispatch={dispatch} />
       </div>
-    </div>
+    </Card>
   );
 }
 
@@ -382,8 +399,8 @@ export function CheckStep({
   const answered = (sub?.questions ?? []).filter((question) => state.answers[question.id] !== undefined);
 
   return (
-    <div className="flex flex-col gap-6 rounded-2xl border border-border/90 bg-surface-raised p-5 shadow-raised sm:p-6">
-      <dl className="divide-y divide-border/75 rounded-xl border border-border/80 bg-surface-sunken/55 px-4">
+    <Card className="flex flex-col gap-6 p-5 sm:p-6">
+      <dl className="divide-y divide-border/75 rounded-xl border border-border/80 bg-surface-sunken/50 px-4">
         <SummaryRow
           label={t('guest.pass.issue')}
           value={category ? labelFor(i18n, category.labelKey) : null}
@@ -408,18 +425,25 @@ export function CheckStep({
           />
         ))}
         <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1 py-3.5">
-          <dt className="w-full text-xs font-medium text-text-muted">
-            {t('guest.intake.summary.urgency')}
-          </dt>
-          <dd className="min-w-0 flex-1 text-[16px] leading-snug font-semibold tracking-[-0.015em] text-text">
-            {t(state.urgent ? 'guest.intake.summary.urgent' : 'guest.intake.summary.normal')}
+          <dt className="w-full text-xs font-medium text-text-muted">{t('guest.intake.summary.urgency')}</dt>
+          <dd className="min-w-0 flex-1">
+            {state.urgent ? (
+              <Badge variant="changed" className="py-1 text-xs font-semibold">
+                <AlertIcon className="size-3.5" />
+                {t('guest.intake.summary.urgent')}
+              </Badge>
+            ) : (
+              <span className="text-[16px] leading-snug font-semibold tracking-[-0.015em] text-text">
+                {t('guest.intake.summary.normal')}
+              </span>
+            )}
           </dd>
           {!state.urgent && (
             <dd>
               <Button
                 variant="ghost"
                 size="sm"
-                className="text-alert-text hover:bg-changed-tint hover:text-alert-text"
+                className="text-changed-text hover:bg-changed-tint hover:text-changed-text"
                 onClick={() => dispatch({ type: 'urgent' })}
               >
                 {t('guest.intake.urgent_cta')}
@@ -430,7 +454,7 @@ export function CheckStep({
       </dl>
 
       {state.partial && (
-        <p className="rounded-xl border border-border/80 bg-surface-sunken/70 px-4 py-3 text-sm text-text-muted">
+        <p className="rounded-xl border border-border/80 bg-surface-sunken/65 px-4 py-3 text-sm text-text-muted">
           {t('guest.intake.summary.partial')}
         </p>
       )}
@@ -448,7 +472,7 @@ export function CheckStep({
           {saving ? t('guest.intake.saving') : t('guest.intake.confirm')}
         </Button>
       </div>
-    </div>
+    </Card>
   );
 }
 
@@ -497,7 +521,7 @@ export function ChannelStep({
               'motion-reduce:transition-none motion-reduce:hover:translate-y-0 motion-reduce:active:scale-100 disabled:cursor-not-allowed disabled:opacity-45 disabled:hover:translate-y-0',
               option.primary
                 ? 'border border-transparent bg-accent text-on-accent hover:bg-accent-hover'
-                : 'border border-border bg-surface-raised text-text hover:border-border-strong',
+                : 'border border-border/90 bg-surface-raised text-text hover:border-border-strong',
               pending && 'disabled:opacity-100',
             )}
           >
@@ -513,11 +537,11 @@ export function ChannelStep({
                   {option.icon}
                 </span>
                 {option.primary && (
-                  <span aria-hidden="true" className="inline-flex size-2.5 rounded-full bg-on-accent/80" />
+                  <span aria-hidden="true" className="inline-flex size-2.5 rounded-full bg-on-accent/85" />
                 )}
               </div>
 
-              <span className="block text-[22px] leading-tight font-semibold tracking-[-0.02em]">
+              <span className="block text-[21px] leading-tight font-semibold tracking-[-0.02em]">
                 {option.title}
               </span>
               <span
@@ -546,19 +570,20 @@ export function ChannelStep({
   );
 }
 
+/** Warm tinted "Urgent or unsafe?" priority callout card below the category grid. */
 export function UrgentPanel({ onUrgent }: { readonly onUrgent: () => void }) {
   const { t } = useI18n();
   return (
     <aside
       aria-labelledby="urgent-title"
-      className="flex flex-col gap-3.5 rounded-2xl border border-alert/25 bg-surface-raised p-5 shadow-raised sm:flex-row sm:items-center sm:justify-between"
+      className="flex flex-col gap-4 rounded-2xl border border-changed/30 bg-changed-tint/70 p-4 shadow-raised sm:flex-row sm:items-center sm:justify-between sm:p-5"
     >
-      <div className="flex min-w-0 items-start gap-3">
+      <div className="flex min-w-0 items-start gap-3.5">
         <span
           aria-hidden="true"
-          className="mt-0.5 inline-flex size-9 shrink-0 items-center justify-center rounded-xl bg-changed-tint text-alert-text"
+          className="mt-0.5 inline-flex size-10 shrink-0 items-center justify-center rounded-xl border border-changed/25 bg-surface-raised/90 text-changed-text shadow-2xs"
         >
-          <AlertIcon className="size-4" />
+          <ShieldAlertIcon className="size-4.5" />
         </span>
         <div className="flex min-w-0 flex-col gap-1">
           <h2 id="urgent-title" className="text-[16px] leading-snug font-semibold tracking-[-0.015em] text-text">
@@ -567,8 +592,8 @@ export function UrgentPanel({ onUrgent }: { readonly onUrgent: () => void }) {
           <p className="max-w-[54ch] text-sm leading-relaxed text-text-muted">{t('guest.intake.urgent_body')}</p>
         </div>
       </div>
-      <Button variant="secondary" className="w-full shrink-0 sm:w-auto" onClick={onUrgent}>
-        <AlertIcon className="size-4 text-alert-text" />
+      <Button variant="urgent" className="w-full shrink-0 sm:w-auto" onClick={onUrgent}>
+        <AlertIcon className="size-4" />
         {t('guest.intake.urgent_cta')}
       </Button>
     </aside>

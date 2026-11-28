@@ -34,11 +34,11 @@ export function ResolutionFeedbackBar({ api, publicCase, onCase }: ResolutionFee
       <p
         role="status"
         data-resolution-feedback={result.outcome}
-        className="flex items-start gap-2.5 rounded-xl border border-border/80 bg-surface-sunken/70 px-4 py-3 text-sm font-medium text-text"
+        className="flex items-start gap-2.5 rounded-xl border border-success/25 bg-success-tint/55 px-4 py-3 text-sm font-medium text-text"
       >
         <span
           aria-hidden="true"
-          className="mt-0.5 inline-flex size-5 shrink-0 items-center justify-center rounded-full bg-success-tint text-success"
+          className="mt-0.5 inline-flex size-5 shrink-0 items-center justify-center rounded-full bg-success text-on-accent"
         >
           <CheckIcon className="size-3.5" />
         </span>
@@ -65,11 +65,12 @@ export function ResolutionFeedbackBar({ api, publicCase, onCase }: ResolutionFee
   };
 
   return (
-    <div data-resolution-feedback="ask" className="rounded-xl border border-border/85 bg-surface-sunken/60 p-4">
+    <div data-resolution-feedback="ask" className="rounded-xl border border-border/85 bg-surface-sunken/55 p-4">
       <h3 className="text-[15px] font-semibold tracking-[-0.015em] text-text">{t('guest.resolution.title')}</h3>
       <div className="mt-3 flex flex-col gap-2 min-[420px]:flex-row min-[420px]:flex-wrap">
         {showConfirm && (
           <Button className="flex-1" disabled={sending !== null} onClick={() => void send('confirmed')}>
+            <CheckIcon className="size-4" />
             {sending === 'confirmed' ? t('guest.resolution.sending') : t('guest.resolution.confirm')}
           </Button>
         )}

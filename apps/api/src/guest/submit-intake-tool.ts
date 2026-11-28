@@ -27,6 +27,7 @@ import {
   detectGuestLanguage,
   detectSafetyOrVulnerabilityOverride,
 } from '../agents/service-standards.js';
+import { linkIntakeMediaToCase } from '../media/service.js';
 import { loadGuestCatalog, sanitizeSummary } from './catalog.js';
 
 export const SUBMIT_INTAKE_TOOL: ToolName = 'submit_guest_intake';
@@ -277,6 +278,15 @@ export const submitGuestIntakeHandler: ToolHandler<'submit_guest_intake'> = asyn
       and organization_id = ${org}::uuid
       and customer_user_id = ${userId}::uuid
   `;
+
+  await linkIntakeMediaToCase(tx, {
+    organizationId: org,
+    userId,
+    intakeId: input.intakeId,
+    caseId: caseRow.id,
+    conversationId,
+    caseVersion: Number(caseRow.version),
+  });
 
   const handoff = ConciergeHandoffContext.parse({
     intakeId: input.intakeId,

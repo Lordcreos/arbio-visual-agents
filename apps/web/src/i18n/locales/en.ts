@@ -40,10 +40,16 @@ export const en = {
   'nav.primary_label': 'Primary navigation',
   'nav.guest_home': 'Guest portal',
   'nav.audit_board': 'Auditor console',
+  'nav.workspace_label': 'Workspace',
+  'nav.concierge_badge': 'Guest Concierge',
 
   // Login (email OTP only)
   'login.title': 'Sign in',
   'login.subtitle': 'Enter your email to receive a 6-digit sign-in code.',
+  'login.hero_title': 'Autonomous guest care for modern European residences.',
+  'login.hero_subtitle': 'Seven specialized AI agents resolving guest stays with full human oversight.',
+  'login.hero_badge': 'Live multi-agent orchestration',
+  'login.hero_sla': '≤20s Triage · ≤60s First reply · 100% Auditable',
   'login.email_label': 'Email',
   'login.email_placeholder': 'you@example.com',
   'login.send_code': 'Send code',

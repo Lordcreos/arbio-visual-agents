@@ -41,6 +41,8 @@ import {
 import type { z } from 'zod';
 import type postgres from 'postgres';
 import { AppError } from '../errors.js';
+import { enrichAuditEvidenceWithSignedUrls } from '../media/service.js';
+import type { MediaStorageAdapter } from '../media/storage.js';
 import { loadEscalationQueues } from './queues.js';
 import { detectV2Schema, type V2SchemaCapabilities } from './schema-caps.js';
 
@@ -735,6 +737,7 @@ export async function loadAuditCase(
   sql: Queryable,
   scope: AuditScope,
   caseId: string,
+  options?: { mediaStorage?: MediaStorageAdapter },
 ): Promise<AuditCaseResponse | null> {
   const serverTime = new Date().toISOString();
   const org = scope.organizationId;
@@ -1016,6 +1019,26 @@ export async function loadAuditCase(
         },
   );
 
+  const parsedEvidence = evidenceRows.map((e) =>
+    Evidence.parse({
+      id: e.id,
+      organizationId: e.organization_id,
+      caseId: e.case_id,
+      taskId: e.task_id,
+      kind: e.kind,
+      source: e.source,
+      summary: e.summary,
+      storagePath: e.storage_path,
+      data: e.data ?? {},
+      guestVisible: e.guest_visible,
+      recordedAt: iso(e.recorded_at),
+    }),
+  );
+  const enrichedEvidence = await enrichAuditEvidenceWithSignedUrls(
+    parsedEvidence,
+    options?.mediaStorage,
+  );
+
   return AuditCaseResponse.parse({
     card,
     events: eventRows.map(mapActionEvent),
@@ -1099,21 +1122,7 @@ export async function loadAuditCase(
         updatedAt: iso(r.updated_at),
       }),
     ),
-    evidence: evidenceRows.map((e) =>
-      Evidence.parse({
-        id: e.id,
-        organizationId: e.organization_id,
-        caseId: e.case_id,
-        taskId: e.task_id,
-        kind: e.kind,
-        source: e.source,
-        summary: e.summary,
-        storagePath: e.storage_path,
-        data: e.data ?? {},
-        guestVisible: e.guest_visible,
-        recordedAt: iso(e.recorded_at),
-      }),
-    ),
+    evidence: enrichedEvidence,
     humanTasks: humanTaskRows.map((h) =>
       HumanTask.parse({
         id: h.id,

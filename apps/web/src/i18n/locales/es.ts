@@ -41,10 +41,16 @@ export const es: TranslationDictionary = {
   'nav.primary_label': 'Navegación principal',
   'nav.guest_home': 'Portal del huésped',
   'nav.audit_board': 'Consola de auditoría',
+  'nav.workspace_label': 'Espacio',
+  'nav.concierge_badge': 'Concierge',
 
   // Login (email OTP only)
   'login.title': 'Iniciar sesión',
   'login.subtitle': 'Introduce tu correo para recibir un código de acceso de 6 dígitos.',
+  'login.hero_title': 'Atención autónoma para residencias europeas modernas.',
+  'login.hero_subtitle': 'Siete agentes de IA especializados resolviendo cada estancia con supervisión humana.',
+  'login.hero_badge': 'Orquestación multiagente en vivo',
+  'login.hero_sla': '≤20 s Triaje · ≤60 s Primera respuesta · 100 % Auditable',
   'login.email_label': 'Correo electrónico',
   'login.email_placeholder': 'tu@ejemplo.com',
   'login.send_code': 'Enviar código',

@@ -165,4 +165,11 @@ export const guestCatalogDe: GuestCatalogDictionary = {
   'intake.option.requested_items.extra_towels': 'Zusätzliche Handtücher',
   'intake.option.requested_items.parking_info': 'Infos zum Parken',
   'intake.option.requested_items.other_item': 'Etwas anderes',
+  'intake.subcategory.other.info_request': 'Allgemeine Fragen zum Aufenthalt',
+  'intake.question.info_topic': 'Wozu möchtest du etwas wissen?',
+  'intake.option.info_topic.checkin_arrival': 'Check-in & Anreisedetails',
+  'intake.option.info_topic.directions_luggage': 'Anfahrt & Gepäckaufbewahrung',
+  'intake.option.info_topic.apartment_amenities': 'Ausstattung & Bedienung',
+  'intake.option.info_topic.house_rules_visitors': 'Hausregeln & Besucher',
+  'intake.option.info_topic.other_info': 'Etwas anderes',
 };

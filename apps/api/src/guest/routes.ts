@@ -39,6 +39,7 @@ import type postgres from 'postgres';
 import {
   detectGuestLanguage,
 } from '../agents/service-standards.js';
+import { createVersionAwareToolCaller } from '../agents/step-executors.js';
 import type { AppVariables } from '../app.js';
 import type { DatabaseSql } from '../db.js';
 import { AppError } from '../errors.js';
@@ -1625,6 +1626,13 @@ export function createGuestRoutes(deps: GuestRouteDeps): Hono<{ Variables: AppVa
         let informedMsgId = prep.latestPublicMsgId;
 
         if (runId) {
+          const toolCaller = createVersionAwareToolCaller({
+            sql,
+            toolExecutor: deps.toolExecutor,
+            organizationId: scope.organizationId,
+            caseId,
+            initialVersion: currentVersion,
+          });
           if (owned.control_mode === 'agents') {
             const closingBodyByLang: Record<string, string> = {
               es: `Gracias por confirmar que el caso ${owned.reference} está resuelto. Cerramos el caso ahora; si el problema vuelve a aparecer, puedes reabrirlo en cualquier momento.`,
@@ -1634,28 +1642,22 @@ export function createGuestRoutes(deps: GuestRouteDeps): Hono<{ Variables: AppVa
               en: `Thank you for confirming case ${owned.reference} is resolved. We are closing the case now; if the issue returns, you can reopen it anytime.`,
             };
             const langKey = owned.language.toLowerCase().slice(0, 2);
-            const pubRes = await deps.toolExecutor.executeTool(
-              {
-                tool: 'publish_customer_update',
-                idempotencyKey: `guest-confirm-close-msg:${scope.userId}:${caseId}:${body.idempotencyKey}`,
-                organizationId: scope.organizationId,
+            const pubRes = await toolCaller.call({
+              tool: 'publish_customer_update',
+              idempotencyKey: `guest-confirm-close-msg:${scope.userId}:${caseId}:${body.idempotencyKey}`,
+              actor: { type: 'agent', agentId: 'concierge', runId },
+              input: {
                 caseId,
-                expectedCaseVersion: currentVersion,
-                actor: { type: 'agent', agentId: 'concierge', runId },
-                input: {
-                  caseId,
-                  conversationId: owned.conversation_id,
-                  body: closingBodyByLang[langKey] ?? closingBodyByLang['en']!,
-                  language: langKey,
-                  purpose: 'closing',
-                  factRefs: [
-                    { type: 'evidence', id: prep.guestEvId },
-                    { type: 'case', id: caseId },
-                  ],
-                },
+                conversationId: owned.conversation_id,
+                body: closingBodyByLang[langKey] ?? closingBodyByLang['en']!,
+                language: langKey,
+                purpose: 'closing',
+                factRefs: [
+                  { type: 'evidence', id: prep.guestEvId },
+                  { type: 'case', id: caseId },
+                ],
               },
-              { kind: 'server' },
-            );
+            });
             if (pubRes.status === 'ok') {
               informedMsgId = (pubRes.output as { messageId: string }).messageId;
               if (pubRes.caseVersion !== null) currentVersion = pubRes.caseVersion;
@@ -1664,22 +1666,16 @@ export function createGuestRoutes(deps: GuestRouteDeps): Hono<{ Variables: AppVa
 
           if (informedMsgId) {
             const evidenceIds = prep.fixEvId ? [prep.fixEvId, prep.guestEvId] : [prep.guestEvId];
-            const resClose = await deps.toolExecutor.executeTool(
-              {
-                tool: 'resolve_case',
-                idempotencyKey: `guest-confirm-resolve:${scope.userId}:${caseId}:${body.idempotencyKey}`,
-                organizationId: scope.organizationId,
+            const resClose = await toolCaller.call({
+              tool: 'resolve_case',
+              idempotencyKey: `guest-confirm-resolve:${scope.userId}:${caseId}:${body.idempotencyKey}`,
+              actor: { type: 'agent', agentId: 'concierge', runId },
+              input: {
                 caseId,
-                expectedCaseVersion: currentVersion,
-                actor: { type: 'agent', agentId: 'concierge', runId },
-                input: {
-                  caseId,
-                  evidenceIds,
-                  guestInformedMessageId: informedMsgId,
-                },
+                evidenceIds,
+                guestInformedMessageId: informedMsgId,
               },
-              { kind: 'server' },
-            );
+            });
             if (resClose.status === 'ok') {
               // Cancel any pending follow-up timers once resolved
               await sql`

@@ -1,3 +1,4 @@
+import { AlertTriangle, Zap } from 'lucide-react';
 import {
   FIRST_REPLY_DEADLINE_MS,
   HANDLING_DEADLINE_MS,
@@ -50,9 +51,12 @@ export function TriageInfo({ card, now, surface, detailed = false }: TriageInfoP
         : 'bg-accent';
 
     return (
-      <div className={cn('flex flex-col gap-1 text-[11.5px] leading-snug', muted)} data-triage="pending">
+      <div className={cn('flex flex-col gap-1 text-[11px] leading-snug', muted)} data-triage="pending">
         <p className="flex flex-wrap items-baseline gap-x-1.5">
-          <span className={cn('font-semibold', labelInk)}>{t('audit.triage.pending')}</span>
+          <span className={cn('inline-flex items-center gap-1 font-semibold', labelInk)}>
+            <Zap className="size-2.5 shrink-0 text-signal" aria-hidden="true" />
+            <span>{t('audit.triage.pending')}</span>
+          </span>
           <span className={cn('font-code font-semibold tabular-nums', data)}>
             {t('audit.triage.elapsed', {
               elapsed: formatSeconds(Math.min(elapsedMs, 10 * FIRST_REPLY_DEADLINE_MS), locale),
@@ -60,7 +64,7 @@ export function TriageInfo({ card, now, surface, detailed = false }: TriageInfoP
             })}
           </span>
           {!overBudget && (
-            <span className="font-code text-[11px] tabular-nums" data-triage-remaining>
+            <span className="font-code text-[10.5px] tabular-nums" data-triage-remaining>
               · {t('audit.triage.remaining', { remaining: formatSeconds(remainingMs, locale) })}
             </span>
           )}
@@ -72,7 +76,7 @@ export function TriageInfo({ card, now, surface, detailed = false }: TriageInfoP
         </p>
         <div
           aria-hidden="true"
-          className={cn('h-[3px] w-full overflow-hidden rounded-full', trackBg)}
+          className={cn('h-[4px] w-full overflow-hidden rounded-full', trackBg)}
         >
           <span
             data-triage-progress
@@ -91,7 +95,7 @@ export function TriageInfo({ card, now, surface, detailed = false }: TriageInfoP
   const budgetMissed = triage.decisionBudgetMissed ?? triage.latencyMs > TRIAGE_DECISION_BUDGET_MS;
 
   return (
-    <div className={cn('flex flex-col gap-1 text-[11.5px] leading-snug', muted)} data-triage="decided">
+    <div className={cn('flex flex-col gap-1 text-[11px] leading-snug', muted)} data-triage="decided">
       <p className="flex flex-wrap items-baseline gap-x-1.5">
         <span className={cn('font-semibold', surface === 'board' ? 'text-board-text' : 'text-text')}>
           {t(keys.triageDecision(triage.decision))}
@@ -99,21 +103,24 @@ export function TriageInfo({ card, now, surface, detailed = false }: TriageInfoP
         <span aria-hidden="true">·</span>
         <span>{t(keys.triageBy(triage.decidedBy))}</span>
       </p>
-      <p className={cn('font-code text-[11px] font-semibold tabular-nums', data)}>
+      <p className={cn('font-code text-[10.5px] font-semibold tabular-nums', data)}>
         {t('audit.triage.latency', { latency: formatSeconds(triage.latencyMs, locale), deadline: budget })}
       </p>
       {(failsafe || triage.deadlineMissed || budgetMissed) && (
         <p
           className={cn(
-            'inline-flex w-fit items-center rounded-md px-2 py-0.5 text-[11px] font-semibold',
+            'inline-flex w-fit items-center gap-1 rounded-md px-2 py-0.5 text-[10.5px] font-semibold',
             surface === 'board' ? 'bg-board-text text-board' : 'bg-blocked text-on-blocked',
           )}
         >
-          {failsafe
-            ? t('audit.triage.failsafe')
-            : triage.deadlineMissed
-              ? t('audit.triage.missed')
-              : t('audit.triage.over_budget')}
+          <AlertTriangle className="size-3 shrink-0" aria-hidden="true" />
+          <span>
+            {failsafe
+              ? t('audit.triage.failsafe')
+              : triage.deadlineMissed
+                ? t('audit.triage.missed')
+                : t('audit.triage.over_budget')}
+          </span>
         </p>
       )}
       {detailed && (
@@ -150,8 +157,8 @@ export function HandlingTimer({ card, now, surface, detailed = false }: Handling
   const trackBg = surface === 'board' ? 'bg-board-high' : 'bg-surface-sunken';
   const badgeClass =
     surface === 'board'
-      ? 'border border-board-border/75 bg-board-high text-board-text'
-      : 'border border-border/75 bg-surface-sunken text-text';
+      ? 'border border-board-border/80 bg-board-high text-board-text'
+      : 'border border-border/80 bg-surface-sunken text-text';
   const alertBadgeClass =
     surface === 'board'
       ? 'bg-board-text text-board'
@@ -178,17 +185,17 @@ export function HandlingTimer({ card, now, surface, detailed = false }: Handling
 
     firstReplyNode = (
       <div
-        className={cn('flex flex-col gap-1 text-[11.5px] leading-snug', muted)}
+        className={cn('flex flex-col gap-1 text-[11px] leading-snug', muted)}
         data-sla-first-reply={missed ? 'missed' : 'pending'}
       >
         <p className="flex flex-wrap items-baseline gap-x-1.5">
           <span className={cn('font-semibold', labelInk)}>{t('audit.first_reply.label')}</span>
           {missed ? (
-            <span className={cn('rounded-md px-1.5 py-0.5 text-[11px] font-semibold', alertBadgeClass)}>
+            <span className={cn('rounded-md px-1.5 py-0.5 text-[10.5px] font-semibold', alertBadgeClass)}>
               {t('audit.first_reply.missed')}
             </span>
           ) : (
-            <span className={cn('font-code text-[11px] font-semibold tabular-nums', data)}>
+            <span className={cn('font-code text-[10.5px] font-semibold tabular-nums', data)}>
               {t('audit.first_reply.remaining', {
                 remaining: formatSeconds(remainingMs, locale),
                 deadline: firstReplyDeadlineLabel,
@@ -196,7 +203,7 @@ export function HandlingTimer({ card, now, surface, detailed = false }: Handling
             </span>
           )}
         </p>
-        <div aria-hidden="true" className={cn('h-[3px] w-full overflow-hidden rounded-full', trackBg)}>
+        <div aria-hidden="true" className={cn('h-[4px] w-full overflow-hidden rounded-full', trackBg)}>
           <span
             className={cn(
               'block h-full w-full origin-left rounded-full transition-transform duration-150 ease-linear motion-reduce:transition-none',
@@ -211,18 +218,18 @@ export function HandlingTimer({ card, now, surface, detailed = false }: Handling
     const latencyMs = Math.max(0, Date.parse(sla.firstReplyAt) - startedMs);
     firstReplyNode = (
       <p
-        className={cn('flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-[11.5px] leading-snug', muted)}
+        className={cn('flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-[11px] leading-snug', muted)}
         data-sla-first-reply="sent"
       >
         <span className={cn('font-semibold', labelInk)}>{t('audit.first_reply.label')}</span>
-        <span className={cn('font-code text-[11px] font-semibold tabular-nums', data)}>
+        <span className={cn('font-code text-[10.5px] font-semibold tabular-nums', data)}>
           {t('audit.first_reply.sent', {
             latency: formatSeconds(latencyMs, locale),
             deadline: firstReplyDeadlineLabel,
           })}
         </span>
         {sla.firstReplyByTemplate === true && (
-          <span className={cn('rounded-md px-1.5 py-0.5 font-code text-[10.5px] font-semibold', badgeClass)}>
+          <span className={cn('rounded-md px-1.5 py-0.5 font-code text-[10px] font-semibold', badgeClass)}>
             {t('audit.first_reply.template')}
           </span>
         )}
@@ -248,12 +255,12 @@ export function HandlingTimer({ card, now, surface, detailed = false }: Handling
 
     handlingNode = (
       <div
-        className={cn('flex flex-col gap-1 text-[11.5px] leading-snug', muted)}
+        className={cn('flex flex-col gap-1 text-[11px] leading-snug', muted)}
         data-handling-timer={over ? 'overdue' : 'active'}
       >
         <p className="flex flex-wrap items-baseline gap-x-1.5">
           <span className={cn('font-semibold', labelInk)}>{t('audit.handling.label')}</span>
-          <span className={cn('font-code text-[11px] font-semibold tabular-nums', data)}>
+          <span className={cn('font-code text-[10.5px] font-semibold tabular-nums', data)}>
             {over
               ? t('audit.handling.overdue')
               : t('audit.handling.remaining', {
@@ -262,7 +269,7 @@ export function HandlingTimer({ card, now, surface, detailed = false }: Handling
                 })}
           </span>
         </p>
-        <div aria-hidden="true" className={cn('h-[3px] w-full overflow-hidden rounded-full', trackBg)}>
+        <div aria-hidden="true" className={cn('h-[4px] w-full overflow-hidden rounded-full', trackBg)}>
           <span
             className={cn(
               'block h-full w-full origin-left rounded-full transition-transform duration-150 ease-linear motion-reduce:transition-none',
@@ -277,15 +284,15 @@ export function HandlingTimer({ card, now, surface, detailed = false }: Handling
     const latencyMs = Math.max(0, Date.parse(sla.handledAt) - startedMs);
     handlingNode = (
       <p
-        className={cn('flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-[11.5px] leading-snug', muted)}
+        className={cn('flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-[11px] leading-snug', muted)}
         data-handling-timer="handled"
       >
         <span className={cn('font-semibold', labelInk)}>{t('audit.handling.label')}</span>
-        <span className={cn('font-code text-[11px] font-semibold tabular-nums', data)}>
+        <span className={cn('font-code text-[10.5px] font-semibold tabular-nums', data)}>
           {t('audit.handling.done', { latency: formatCountdownMmSs(latencyMs) })}
         </span>
         {sla.handlingClass && (
-          <span className={cn('rounded-md px-1.5 py-0.5 text-[10.5px] font-semibold', badgeClass)}>
+          <span className={cn('rounded-md px-1.5 py-0.5 text-[10px] font-semibold', badgeClass)}>
             {t(keys.handlingClass(sla.handlingClass))}
           </span>
         )}

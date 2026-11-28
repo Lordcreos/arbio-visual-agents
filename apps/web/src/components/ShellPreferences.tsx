@@ -1,17 +1,15 @@
+import { ChevronDown, Globe, Moon, Sun } from 'lucide-react';
 import { UI_LOCALES, type UiLocale } from '@arbio/contracts';
 import { useI18n } from '../i18n';
 import { cn } from '../lib/cn';
+import { THEME_PREFERENCES, useTheme } from '../theme/ThemeProvider';
 import {
-  THEME_PREFERENCES,
-  useTheme,
-  type ThemePreference,
-} from '../theme/ThemeProvider';
-
-const THEME_OPTION_KEYS: Readonly<Record<ThemePreference, 'app.theme_system' | 'app.theme_light' | 'app.theme_dark'>> = {
-  system: 'app.theme_system',
-  light: 'app.theme_light',
-  dark: 'app.theme_dark',
-};
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuLabel,
+  DropdownMenuTrigger,
+} from './ui/dropdown-menu';
 
 const LOCALE_OPTION_KEYS: Readonly<Record<UiLocale, 'locales.en' | 'locales.es' | 'locales.de'>> = {
   en: 'locales.en',
@@ -19,120 +17,85 @@ const LOCALE_OPTION_KEYS: Readonly<Record<UiLocale, 'locales.en' | 'locales.es' 
   de: 'locales.de',
 };
 
-/** Display order (EN · DE · ES), backed by contract UI_LOCALES. */
 const PREFERRED_LOCALE_ORDER: readonly UiLocale[] = ['en', 'de', 'es'];
 const ORDERED_LOCALES: readonly UiLocale[] = [
   ...PREFERRED_LOCALE_ORDER.filter((code) => UI_LOCALES.includes(code)),
   ...UI_LOCALES.filter((code) => !PREFERRED_LOCALE_ORDER.includes(code)),
 ];
 
-const ORDERED_THEMES: readonly ThemePreference[] = [
-  THEME_PREFERENCES.LIGHT,
-  THEME_PREFERENCES.DARK,
-  THEME_PREFERENCES.SYSTEM,
-];
-
-function ThemeIcon({ option }: { readonly option: ThemePreference }) {
-  if (option === THEME_PREFERENCES.LIGHT) {
-    return (
-      <svg aria-hidden="true" viewBox="0 0 16 16" fill="none" className="size-4">
-        <circle cx="8" cy="8" r="3" stroke="currentColor" strokeWidth="1.5" />
-        <path
-          d="M8 1.5v1.5M8 13v1.5M1.5 8H3M13 8h1.5M3.4 3.4l1.1 1.1M11.5 11.5l1.1 1.1M12.6 3.4l-1.1 1.1M4.5 11.5l-1.1 1.1"
-          stroke="currentColor"
-          strokeWidth="1.5"
-          strokeLinecap="round"
-        />
-      </svg>
-    );
+function resolveDarkActive(theme: string): boolean {
+  if (theme === THEME_PREFERENCES.DARK) return true;
+  if (theme === THEME_PREFERENCES.LIGHT) return false;
+  if (typeof window !== 'undefined' && typeof window.matchMedia === 'function') {
+    return window.matchMedia('(prefers-color-scheme: dark)').matches;
   }
-  if (option === THEME_PREFERENCES.DARK) {
-    return (
-      <svg aria-hidden="true" viewBox="0 0 16 16" fill="none" className="size-4">
-        <path
-          d="M12.9 10.2A5.3 5.3 0 0 1 5.8 3.1a5.5 5.5 0 1 0 7.1 7.1Z"
-          stroke="currentColor"
-          strokeWidth="1.5"
-          strokeLinejoin="round"
-        />
-      </svg>
-    );
-  }
-  return (
-    <svg aria-hidden="true" viewBox="0 0 16 16" fill="none" className="size-4">
-      <rect x="2" y="2.5" width="12" height="8.5" rx="1.75" stroke="currentColor" strokeWidth="1.5" />
-      <path d="M5.5 13.5h5M8 11v2.5" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
-    </svg>
-  );
+  return false;
 }
 
-export function ShellPreferences() {
+/**
+ * Refined shadcn/Radix utility controls:
+ * - Compact Globe dropdown for language selection (EN / DE / ES)
+ * - Single tactile Light/Dark toggle button (zero clunky 3-icon sun/moon/computer clutter)
+ */
+export function ShellPreferences({ compact = false }: { readonly compact?: boolean }) {
   const { locale, setLocale, t } = useI18n();
   const { theme, setTheme } = useTheme();
+  const isDark = resolveDarkActive(theme);
+
+  const toggleTheme = () => {
+    setTheme(isDark ? THEME_PREFERENCES.LIGHT : THEME_PREFERENCES.DARK);
+  };
 
   return (
-    <div className="flex flex-wrap items-center gap-2">
-      <div
-        role="group"
-        aria-label={t('app.language_label')}
-        className="inline-flex items-center rounded-full border border-border/75 bg-segmented-track p-0.5"
-      >
-        {ORDERED_LOCALES.map((code) => {
-          const active = locale === code;
-          const fullLabel = t(LOCALE_OPTION_KEYS[code]);
-          return (
-            <button
+    <div className={cn('flex items-center gap-1.5', compact && 'w-full justify-between')}>
+      <DropdownMenu>
+        <DropdownMenuTrigger asChild>
+          <button
+            type="button"
+            aria-label={t('app.language_label')}
+            className={cn(
+              'inline-flex min-h-11 cursor-pointer items-center gap-1.5 rounded-xl border border-border/80 bg-surface-raised px-2.5 text-xs font-semibold text-text-muted shadow-2xs',
+              'transition-[background-color,color,border-color,transform] duration-150 ease-standard hover:border-border-strong hover:bg-surface-sunken/70 hover:text-text active:scale-[0.98]',
+              'motion-reduce:transition-none motion-reduce:active:scale-100 sm:min-h-9',
+            )}
+          >
+            <Globe className="size-3.5 shrink-0 text-text-subtle" aria-hidden="true" />
+            <span className="font-code tracking-[0.02em]">{locale.toUpperCase()}</span>
+            <ChevronDown className="size-3 shrink-0 text-text-subtle" aria-hidden="true" />
+          </button>
+        </DropdownMenuTrigger>
+        <DropdownMenuContent align="end" className="w-40">
+          <DropdownMenuLabel>{t('app.language_label')}</DropdownMenuLabel>
+          {ORDERED_LOCALES.map((code) => (
+            <DropdownMenuItem
               key={code}
-              type="button"
-              aria-pressed={active}
-              aria-label={fullLabel}
-              title={fullLabel}
-              onClick={() => setLocale(code)}
-              className={cn(
-                'inline-flex min-h-11 min-w-11 cursor-pointer items-center justify-center rounded-full px-2.5 text-xs font-semibold tracking-[0.02em] select-none sm:min-h-9 sm:min-w-9',
-                'transition-[background-color,color,box-shadow,transform] duration-150 ease-standard',
-                'active:scale-[0.97] motion-reduce:transition-none motion-reduce:active:scale-100',
-                active
-                  ? 'bg-segmented-active text-text shadow-xs ring-1 ring-border/70'
-                  : 'text-text-muted hover:text-text',
-              )}
+              active={locale === code}
+              onSelect={() => setLocale(code)}
             >
-              {code.toUpperCase()}
-            </button>
-          );
-        })}
-      </div>
+              <span className="font-code text-[11px] font-semibold text-text-subtle">{code.toUpperCase()}</span>
+              <span>{t(LOCALE_OPTION_KEYS[code])}</span>
+            </DropdownMenuItem>
+          ))}
+        </DropdownMenuContent>
+      </DropdownMenu>
 
-      <div
-        role="group"
-        aria-label={t('app.theme_label')}
-        className="inline-flex items-center rounded-full border border-border/75 bg-segmented-track p-0.5"
+      <button
+        type="button"
+        onClick={toggleTheme}
+        aria-label={t(isDark ? 'app.theme_light' : 'app.theme_dark')}
+        title={t(isDark ? 'app.theme_light' : 'app.theme_dark')}
+        className={cn(
+          'inline-flex size-11 shrink-0 cursor-pointer items-center justify-center rounded-xl border border-border/80 bg-surface-raised text-text-muted shadow-2xs',
+          'transition-[background-color,color,border-color,transform] duration-150 ease-standard hover:border-border-strong hover:bg-surface-sunken/70 hover:text-text active:scale-[0.96]',
+          'motion-reduce:transition-none motion-reduce:active:scale-100 sm:size-9',
+        )}
       >
-        {ORDERED_THEMES.map((option) => {
-          const active = theme === option;
-          const label = t(THEME_OPTION_KEYS[option]);
-          return (
-            <button
-              key={option}
-              type="button"
-              aria-pressed={active}
-              aria-label={label}
-              title={label}
-              onClick={() => setTheme(option)}
-              className={cn(
-                'inline-flex min-h-11 min-w-11 cursor-pointer items-center justify-center rounded-full select-none sm:min-h-9 sm:min-w-9',
-                'transition-[background-color,color,box-shadow,transform] duration-150 ease-standard',
-                'active:scale-[0.97] motion-reduce:transition-none motion-reduce:active:scale-100',
-                active
-                  ? 'bg-segmented-active text-text shadow-xs ring-1 ring-border/70'
-                  : 'text-text-muted hover:text-text',
-              )}
-            >
-              <ThemeIcon option={option} />
-            </button>
-          );
-        })}
-      </div>
+        {isDark ? (
+          <Sun className="size-4" aria-hidden="true" />
+        ) : (
+          <Moon className="size-4" aria-hidden="true" />
+        )}
+      </button>
     </div>
   );
 }

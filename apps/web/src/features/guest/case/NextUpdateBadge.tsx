@@ -3,7 +3,14 @@ import type { PublicCase } from '@arbio/contracts';
 import { Button } from '../../../components/ui/Button';
 import { useI18n } from '../../../i18n';
 import { formatTime } from '../../../lib/format';
-import { nextUpdatePhase, nextUpdateTickMs, waitingOnOf, WAITING_OWNED_KEYS, WAITING_OWNED_NO_TIME_KEYS } from './status-model';
+import { ClockIcon } from '../intake/CategoryIcon';
+import {
+  nextUpdatePhase,
+  nextUpdateTickMs,
+  waitingOnOf,
+  WAITING_OWNED_KEYS,
+  WAITING_OWNED_NO_TIME_KEYS,
+} from './status-model';
 
 /** Refetch moments inside the 2-minute grace window, in case no live push arrived (§3.3). */
 export const GRACE_REFETCH_OFFSETS_MS = [15_000, 45_000] as const;
@@ -19,9 +26,9 @@ export interface NextUpdateBadgeProps {
 }
 
 /**
- * The "next update by HH:MM" promise as a calm Apple tinted ETA card. It never shows a frozen 00:00:
- * after the deadline it reads "Update in progress" for 2 minutes (refetching), then an honest
- * "Update delayed" in the blocked tone (never the `changed` colour) with immediate ways out.
+ * The "next update by HH:MM" promise as a tinted concierge ETA card with Lucide Clock.
+ * Never shows a frozen 00:00: after the deadline it reads "Update in progress" for 2 minutes
+ * (refetching), then an honest "Update delayed" in the blocked tone (never the `changed` colour).
  */
 export function NextUpdateBadge({ publicCase, clockOffsetMs, onRefresh, onTalkToPerson }: NextUpdateBadgeProps) {
   const { t, locale } = useI18n();
@@ -61,7 +68,10 @@ export function NextUpdateBadge({ publicCase, clockOffsetMs, onRefresh, onTalkTo
     const waitingOn = waitingOnOf(publicCase);
     return (
       <Box tone="neutral" phase={phase.kind}>
-        {label}
+        <div className="flex items-center gap-1.5 text-text-muted">
+          <ClockIcon className="size-3.5 shrink-0" />
+          {label}
+        </div>
         <p className="mt-1 text-[14px] font-semibold text-text">
           {t(phase.kind === 'calculating' ? 'guest.hero.next_update_calculating' : 'guest.hero.next_update_on_news')}
         </p>
@@ -75,8 +85,13 @@ export function NextUpdateBadge({ publicCase, clockOffsetMs, onRefresh, onTalkTo
   if (phase.kind === 'overdue') {
     return (
       <Box tone="blocked" phase={phase.kind}>
-        <p className="text-[14px] leading-snug font-semibold">{t('guest.hero.next_update_overdue', { time })}</p>
-        <p className="mt-1 text-xs leading-relaxed opacity-85 sm:text-[13px]">{t('guest.hero.next_update_overdue_body')}</p>
+        <div className="flex items-start gap-2">
+          <ClockIcon className="mt-0.5 size-4 shrink-0 opacity-85" />
+          <div className="min-w-0 flex-1">
+            <p className="text-[14px] leading-snug font-semibold">{t('guest.hero.next_update_overdue', { time })}</p>
+            <p className="mt-1 text-xs leading-relaxed opacity-85 sm:text-[13px]">{t('guest.hero.next_update_overdue_body')}</p>
+          </div>
+        </div>
         <div className="mt-2.5 flex flex-col gap-2 min-[380px]:flex-row min-[380px]:flex-wrap">
           <Button variant="secondary" size="sm" onClick={onRefresh}>
             {t('guest.hero.next_update_request_now')}
@@ -94,8 +109,8 @@ export function NextUpdateBadge({ publicCase, clockOffsetMs, onRefresh, onTalkTo
   if (phase.kind === 'checking') {
     return (
       <Box tone="accent" phase={phase.kind}>
-        <div className="flex items-center gap-2">
-          <span aria-hidden="true" className="size-2 shrink-0 rounded-full bg-accent" />
+        <div className="flex items-center gap-2 text-accent-text">
+          <ClockIcon className="size-3.5 shrink-0" />
           {label}
         </div>
         <p className="mt-1 text-[14px] font-semibold text-text">{t('guest.hero.next_update_checking')}</p>
@@ -117,13 +132,14 @@ export function NextUpdateBadge({ publicCase, clockOffsetMs, onRefresh, onTalkTo
     <Box tone="accent" phase={phase.kind}>
       <div className="flex items-center justify-between gap-2">
         <div className="flex items-center gap-2">
-          <span className="relative flex size-2 shrink-0" aria-hidden="true">
-            <span className="absolute inline-flex size-full animate-ping rounded-full bg-success opacity-55 motion-reduce:hidden" />
-            <span className="relative inline-flex size-2 rounded-full bg-success" />
-          </span>
+          <ClockIcon className="size-3.5 shrink-0 text-accent-text" />
           {label}
         </div>
-        <span className="rounded-full border border-border/80 bg-surface-raised px-2.5 py-0.5 font-code text-xs font-medium text-text-muted tabular-nums">
+        <span className="inline-flex items-center gap-1.5 rounded-full border border-border/80 bg-surface-raised px-2.5 py-0.5 font-code text-xs font-medium text-text-muted tabular-nums shadow-2xs">
+          <span className="relative flex size-1.5 shrink-0" aria-hidden="true">
+            <span className="absolute inline-flex size-full animate-ping rounded-full bg-success opacity-55 motion-reduce:hidden" />
+            <span className="relative inline-flex size-1.5 rounded-full bg-success" />
+          </span>
           {relative}
         </span>
       </div>
@@ -155,9 +171,9 @@ function Box({
       ? 'border border-accent/20 bg-accent/[0.06] text-text'
       : tone === 'blocked'
         ? 'bg-blocked text-on-blocked'
-        : 'border border-border/80 bg-surface-sunken/75 text-text';
+        : 'border border-border/80 bg-surface-sunken/70 text-text';
   return (
-    <div data-next-update={phase} className={`mt-3 rounded-xl px-3.5 py-3 ${toneClass}`}>
+    <div data-next-update={phase} className={`mt-2.5 rounded-xl px-3.5 py-2.5 sm:py-3 ${toneClass}`}>
       {children}
     </div>
   );

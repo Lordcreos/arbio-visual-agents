@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { LayoutGroup, motion, useReducedMotion } from 'motion/react';
+import { Inbox } from 'lucide-react';
 import { KANBAN_COLUMNS, type CaseCard, type KanbanColumn } from '@arbio/contracts';
 import type { AgentKey } from '../lib/agents';
 import { useI18n } from '../../../i18n';
@@ -46,6 +47,7 @@ const COLUMN_MARKER: Readonly<Record<KanbanColumn, string>> = {
  * travel between lanes with a shared layoutId (FLIP); presence cursors and focus rings live in the
  * board-level PresenceOverlay so they ride with moving cards using the same spring and re-sync on
  * scroll/resize (AC12). Under 768px each lane is 84vw with snap and clean pill stage jump tabs.
+ * Desktop grid scrolls cleanly inside the rounded board container when narrow, preventing page overflow.
  */
 export function StagesView({
   cases,
@@ -113,7 +115,7 @@ export function StagesView({
       {/* Mobile stage jump pills (360/390px horizontal snap navigation) */}
       <nav
         aria-label={t('audit.board.stage_tabs_label')}
-        className="border-b border-board-border/80 bg-board-raised/50 px-3 py-2.5 md:hidden"
+        className="border-b border-board-border/80 bg-board-raised/60 px-3 py-2.5 md:hidden"
       >
         <ul className="audit-strip-scroll flex gap-1.5 overflow-x-auto">
           {KANBAN_COLUMNS.map((column) => (
@@ -148,8 +150,8 @@ export function StagesView({
           ref={setLanesEl}
           data-stages-grid
           className={cn(
-            'relative grid snap-x snap-mandatory auto-cols-[84vw] grid-flow-col overflow-x-auto',
-            'md:snap-none md:grid-flow-row md:auto-cols-auto md:grid-cols-[repeat(5,minmax(168px,1fr))_minmax(136px,.74fr)]',
+            'audit-board-scroll relative grid snap-x snap-mandatory auto-cols-[84vw] grid-flow-col overflow-x-auto',
+            'md:snap-none md:grid-flow-row md:auto-cols-auto md:grid-cols-[repeat(5,minmax(156px,1fr))_minmax(108px,.72fr)]',
           )}
         >
           {KANBAN_COLUMNS.map((column, index) => {
@@ -168,15 +170,15 @@ export function StagesView({
                 data-column={column}
                 className={cn(
                   'flex min-w-0 snap-start flex-col',
-                  index > 0 && 'border-l border-board-border/80',
+                  index > 0 && 'border-l border-board-border/75',
                   isResolved && 'bg-board-high/35',
                 )}
               >
-                <h3 className="sticky top-0 z-[2] flex items-center justify-between gap-2 border-b border-board-border/75 bg-board/95 px-3 py-3 text-[13px] leading-none font-semibold tracking-[-0.01em] whitespace-nowrap text-board-text backdrop-blur-sm">
-                  <span className="flex min-w-0 items-center gap-2">
+                <h3 className="sticky top-0 z-[2] flex items-center justify-between gap-1.5 border-b border-board-border/80 bg-board/95 px-2.5 py-2.5 text-[12.5px] leading-none font-semibold tracking-[-0.01em] whitespace-nowrap text-board-text backdrop-blur-sm">
+                  <span className="flex min-w-0 items-center gap-1.5">
                     <span
                       aria-hidden="true"
-                      className={cn('size-[7px] shrink-0 rounded-full', COLUMN_MARKER[column])}
+                      className={cn('size-2 shrink-0 rounded-full ring-2 ring-board', COLUMN_MARKER[column])}
                     />
                     <span
                       id={headingId}
@@ -204,7 +206,7 @@ export function StagesView({
 
                 <ol
                   className={cn(
-                    'flex min-h-32 flex-col px-2.5 pb-5',
+                    'flex min-h-36 flex-col px-2 pb-5',
                     isResolved ? 'gap-2.5 pt-3.5' : 'gap-7 pt-8',
                   )}
                 >
@@ -244,11 +246,12 @@ export function StagesView({
                   {lane.length === 0 && laneExiting.length === 0 && (
                     <li
                       className={cn(
-                        'rounded-xl border border-dashed border-board-border/80 px-3 py-5 text-center text-[12.5px] text-board-text-muted',
+                        'flex flex-col items-center justify-center gap-1.5 rounded-xl border border-dashed border-board-border/80 bg-board-raised/35 px-2.5 py-5 text-center text-[12px] text-board-text-muted',
                         !isResolved && '-mt-4',
                       )}
                     >
-                      {t('audit.board.stage_empty')}
+                      <Inbox className="size-3.5 opacity-55" aria-hidden="true" />
+                      <span>{t('audit.board.stage_empty')}</span>
                     </li>
                   )}
                 </ol>

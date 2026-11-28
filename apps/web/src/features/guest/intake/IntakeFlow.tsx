@@ -1,17 +1,36 @@
-import { useEffect, useReducer, useRef, useState, type ReactNode } from 'react';
-import { motion, useReducedMotion } from 'motion/react';
+import { Fragment, useEffect, useReducer, useRef, useState, type ReactNode } from 'react';
+import { LayoutGroup, motion, useReducedMotion } from 'motion/react';
 import type { Channel, GuestCatalog } from '@arbio/contracts';
 import { Button } from '../../../components/ui/Button';
-import { DURATION_ENTER_S, EASE_OUT, TRANSITION_INSTANT } from '../../../components/ui/motion';
+import {
+  DURATION_ENTER_S,
+  EASE_OUT,
+  SPRING_SETTLE,
+  TRANSITION_INSTANT,
+} from '../../../components/ui/motion';
 import { StatePanel } from '../../../components/ui/StatePanel';
-import { Stepper } from '../../../components/ui/Stepper';
 import { useI18n } from '../../../i18n';
+import { cn } from '../../../lib/cn';
 import type { ApiClient, SubmitIntakeResponseType } from '../../../lib/api-client';
 import type { GuestReservation } from '../StayBand';
-import { ArrowLeftIcon } from './CategoryIcon';
+import { ArrowLeftIcon, CheckIcon, ChevronIcon } from './CategoryIcon';
 import { DraftPass, PassStub } from './DraftPass';
-import { createIntakeReducer, INITIAL_INTAKE_STATE, INTAKE_STEPS, stepIndex, type IntakeStep } from './intake-model';
-import { CategoryStep, ChannelStep, CheckStep, QuestionsStep, StepHeading, SubcategoryStep, UrgentPanel } from './IntakeSteps';
+import {
+  createIntakeReducer,
+  INITIAL_INTAKE_STATE,
+  INTAKE_STEPS,
+  stepIndex,
+  type IntakeStep,
+} from './intake-model';
+import {
+  CategoryStep,
+  ChannelStep,
+  CheckStep,
+  QuestionsStep,
+  StepHeading,
+  SubcategoryStep,
+  UrgentPanel,
+} from './IntakeSteps';
 import { readStoredDraft, useIntakeSubmission, writeStoredDraft } from './use-intake-submission';
 
 export interface IntakeFlowProps {
@@ -143,18 +162,63 @@ export function IntakeFlow({
   }
 
   return (
-    <div className="flex flex-col gap-6 pt-1">
+    <div className="flex flex-col gap-6 pt-0.5">
       <div role="status" aria-live="polite" aria-atomic="true" className="sr-only">
         {stepAnnouncement}
       </div>
 
-      <div className="border-b border-border/65 pb-4">
-        <Stepper
-          label={t('guest.intake.steps_label')}
-          steps={INTAKE_STEPS.map((step) => t(STEPPER_KEYS[step]))}
-          current={currentIdx}
-        />
-      </div>
+      {/* Sleek numbered 5-step progress rail (1 Issue -> 2 Detail -> 3 Questions -> 4 Check -> 5 Channel) */}
+      <nav aria-label={t('guest.intake.steps_label')} className="border-b border-border/75 pb-4">
+        <LayoutGroup id="intake-progress-rail">
+          <ol className="flex flex-wrap items-center gap-1.5 sm:gap-2">
+            {INTAKE_STEPS.map((step, index) => {
+              const name = t(STEPPER_KEYS[step]);
+              const active = index === currentIdx;
+              const done = index < currentIdx;
+              const hasNext = index < INTAKE_STEPS.length - 1;
+              return (
+                <Fragment key={step}>
+                  <li
+                    aria-current={active ? 'step' : undefined}
+                    className={cn(
+                      'relative inline-flex min-h-9 items-center gap-2 rounded-full text-[13px] font-medium tracking-[-0.01em]',
+                      active ? 'py-1 pr-3.5 pl-1 font-semibold text-text' : 'text-text-muted',
+                    )}
+                  >
+                    {active && (
+                      <motion.span
+                        aria-hidden="true"
+                        layoutId={reduceMotion ? undefined : 'intake-rail-active-pill'}
+                        transition={reduceMotion ? TRANSITION_INSTANT : SPRING_SETTLE}
+                        className="pointer-events-none absolute inset-0 rounded-full border border-border/90 bg-surface-raised shadow-raised"
+                      />
+                    )}
+                    <span
+                      aria-hidden="true"
+                      className={cn(
+                        'relative inline-flex size-7 items-center justify-center rounded-full border font-code text-xs font-semibold tabular-nums transition-colors duration-[180ms] motion-reduce:transition-none',
+                        active
+                          ? 'border-accent bg-accent text-on-accent'
+                          : done
+                            ? 'border-success/35 bg-success-tint text-success'
+                            : 'border-border-strong/90 bg-surface-raised text-text-muted',
+                      )}
+                    >
+                      {done ? <CheckIcon className="size-3.5" /> : index + 1}
+                    </span>
+                    <span className={cn('relative', active ? '' : 'sr-only md:not-sr-only')}>{name}</span>
+                  </li>
+                  {hasNext && (
+                    <li aria-hidden="true" className="hidden items-center text-text-subtle/75 md:inline-flex">
+                      <ChevronIcon className="size-3.5" />
+                    </li>
+                  )}
+                </Fragment>
+              );
+            })}
+          </ol>
+        </LayoutGroup>
+      </nav>
 
       <div className="min-[1100px]:hidden">
         <PassStub reservation={reservation} catalog={catalog} state={state} guestName={guestName} />
@@ -186,7 +250,12 @@ export function IntakeFlow({
           )}
 
           {state.step !== 'category' && (
-            <Button variant="ghost" className="self-start text-accent-text hover:text-accent-text" disabled={busy} onClick={() => dispatch({ type: 'back' })}>
+            <Button
+              variant="ghost"
+              className="self-start text-accent-text hover:bg-accent/10 hover:text-accent-text"
+              disabled={busy}
+              onClick={() => dispatch({ type: 'back' })}
+            >
               <ArrowLeftIcon className="size-4" />
               {t('guest.intake.back')}
             </Button>
@@ -196,7 +265,7 @@ export function IntakeFlow({
         </div>
 
         <aside className="hidden min-[1100px]:block">
-          <div className="sticky top-6">
+          <div className="sticky top-22">
             <DraftPass catalog={catalog} state={state} reservation={reservation} guestName={guestName} />
           </div>
         </aside>

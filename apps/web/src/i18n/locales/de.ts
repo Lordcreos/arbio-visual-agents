@@ -41,10 +41,16 @@ export const de: TranslationDictionary = {
   'nav.primary_label': 'Hauptnavigation',
   'nav.guest_home': 'Gästeportal',
   'nav.audit_board': 'Prüfkonsole',
+  'nav.workspace_label': 'Arbeitsbereich',
+  'nav.concierge_badge': 'Gäste-Concierge',
 
   // Login (email OTP only)
   'login.title': 'Anmelden',
   'login.subtitle': 'Gib deine E-Mail-Adresse ein, um einen 6-stelligen Anmeldecode zu erhalten.',
+  'login.hero_title': 'Autonome Gästebetreuung für moderne europäische Residenzen.',
+  'login.hero_subtitle': 'Sieben spezialisierte KI-Agenten für jeden Aufenthalt mit voller menschlicher Aufsicht.',
+  'login.hero_badge': 'Live-Multi-Agenten-Orchestrierung',
+  'login.hero_sla': '≤20 s Triage · ≤60 s Erstantwort · 100 % Prüfbarkeit',
   'login.email_label': 'E-Mail',
   'login.email_placeholder': 'du@beispiel.de',
   'login.send_code': 'Code senden',

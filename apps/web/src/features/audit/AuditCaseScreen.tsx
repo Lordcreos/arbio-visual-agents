@@ -1,7 +1,37 @@
 import './audit.css';
 import { Link } from 'react-router';
+import {
+  Activity,
+  AlertCircle,
+  AlertTriangle,
+  ArrowLeft,
+  Building2,
+  CalendarClock,
+  CheckCircle2,
+  Clock,
+  CreditCard,
+  Flag,
+  Flame,
+  GitCommitHorizontal,
+  HelpCircle,
+  Info,
+  KeyRound,
+  Receipt,
+  ShieldAlert,
+  Sparkles,
+  Tag,
+  User,
+  UserCheck,
+  Volume2,
+  Wifi,
+  Wrench,
+} from 'lucide-react';
 import { MotionConfig } from 'motion/react';
-import { Chip } from '../../components/ui/Chip';
+import type { IntakeCategory, Priority } from '@arbio/contracts';
+import { Badge } from '../../components/ui/badge';
+import { Card } from '../../components/ui/card';
+import { Separator } from '../../components/ui/separator';
+import { Skeleton } from '../../components/ui/skeleton';
 import { useI18n } from '../../i18n';
 import { cn } from '../../lib/cn';
 import { formatDateTime, formatTime } from '../../lib/format';
@@ -25,31 +55,45 @@ const NOTICE_CLASS: Readonly<Record<Notice['tone'], string>> = {
   error: 'border-blocked/45 bg-surface-raised text-text',
 };
 
+const NOTICE_ICON = {
+  success: CheckCircle2,
+  info: Info,
+  conflict: AlertTriangle,
+  error: ShieldAlert,
+} as const;
+
+const CATEGORY_ICON: Readonly<Record<IntakeCategory, typeof Wrench>> = {
+  apartment_equipment: Wrench,
+  cleaning: Sparkles,
+  payments: CreditCard,
+  access_checkin: KeyRound,
+  wifi: Wifi,
+  booking_schedule: CalendarClock,
+  noise: Volume2,
+  other: HelpCircle,
+};
+
+function priorityBadgeVariant(priority: Priority) {
+  if (priority === 'urgent') return 'blocked' as const;
+  if (priority === 'high') return 'changed' as const;
+  if (priority === 'medium') return 'accent' as const;
+  return 'default' as const;
+}
+
 function BackLink() {
   const { t } = useI18n();
   return (
     <Link
       to="/audit"
-      className="inline-flex min-h-11 items-center gap-1.5 rounded-full px-3.5 text-sm font-medium tracking-[-0.01em] text-text-muted transition-colors duration-150 ease-standard hover:bg-surface-sunken hover:text-text motion-reduce:transition-none"
+      className="inline-flex min-h-11 items-center gap-1.5 rounded-xl px-3 text-[13.5px] font-medium tracking-[-0.01em] text-text-muted transition-colors duration-150 ease-standard hover:bg-surface-sunken/85 hover:text-text motion-reduce:transition-none"
     >
-      <svg
-        viewBox="0 0 16 16"
-        width="14"
-        height="14"
-        aria-hidden="true"
-        className="shrink-0"
-      >
-        <path
-          d="M10.28 3.22a.75.75 0 0 1 0 1.06L6.56 8l3.72 3.72a.75.75 0 1 1-1.06 1.06l-4.25-4.25a.75.75 0 0 1 0-1.06l4.25-4.25a.75.75 0 0 1 1.06 0Z"
-          fill="currentColor"
-        />
-      </svg>
+      <ArrowLeft className="size-4 shrink-0" aria-hidden="true" />
       <span>{t('audit.case.back_to_board')}</span>
     </Link>
   );
 }
 
-/** /audit/case/:id — case detail and auditor decision review (WP-P5). */
+/** /audit/case/:id — Case Decision & Inspector Workspace (WP-P5). */
 export function AuditCaseScreen({ caseId }: { readonly caseId: string }) {
   const { t, tDynamic, locale } = useI18n();
   const { data, status, errorKey, reload } = useAuditCase(caseId);
@@ -61,7 +105,7 @@ export function AuditCaseScreen({ caseId }: { readonly caseId: string }) {
     return (
       <div className="flex flex-col gap-5">
         <div className="flex flex-wrap items-center justify-between gap-3">
-          <h1 className="text-[26px] leading-tight font-semibold tracking-[-0.025em] text-text">
+          <h1 className="text-[24px] leading-tight font-semibold tracking-[-0.025em] text-text">
             {t('audit.case.title', { id: caseId })}
           </h1>
           <BackLink />
@@ -73,7 +117,18 @@ export function AuditCaseScreen({ caseId }: { readonly caseId: string }) {
             onRetry={reload}
           />
         ) : (
-          <LoadingBlock label={t('audit.case.loading')} />
+          <div className="flex flex-col gap-5">
+            <LoadingBlock label={t('audit.case.loading')} />
+            <Card aria-hidden="true" className="flex flex-col gap-4 p-6">
+              <Skeleton className="h-7 w-56" />
+              <div className="grid grid-cols-2 gap-4 sm:grid-cols-4">
+                <Skeleton className="h-12 w-full" />
+                <Skeleton className="h-12 w-full" />
+                <Skeleton className="h-12 w-full" />
+                <Skeleton className="h-12 w-full" />
+              </div>
+            </Card>
+          </div>
         )}
       </div>
     );
@@ -81,6 +136,7 @@ export function AuditCaseScreen({ caseId }: { readonly caseId: string }) {
 
   const { card } = data;
   const c = card.case;
+  const CategoryIcon = CATEGORY_ICON[c.category];
   const pendingReviews = data.reviews
     .filter((r) => r.status === 'pending')
     .sort((a, b) => b.proposalVersion - a.proposalVersion);
@@ -102,80 +158,139 @@ export function AuditCaseScreen({ caseId }: { readonly caseId: string }) {
         ? t('audit.board.due', { time: formatTime(due, locale) })
         : null;
 
+  const NoticeIcon = actions.notice ? NOTICE_ICON[actions.notice.tone] : null;
+
+  const metaFields = [
+    { key: 'audit.case.guest_label', value: card.guestName, mono: false, Icon: User },
+    { key: 'audit.case.unit_label', value: card.unitName, mono: false, Icon: Building2 },
+    { key: 'audit.case.priority_label', value: t(keys.priority(c.priority)), mono: false, Icon: Flag },
+    { key: 'audit.case.status_label', value: t(keys.op(c.operationalStatus)), mono: false, Icon: Wrench },
+    { key: 'audit.case.commercial_label', value: t(keys.com(c.commercialStatus)), mono: false, Icon: Receipt },
+    {
+      key: 'audit.case.version_label',
+      value: t('audit.case.version', { version: c.version }),
+      mono: true,
+      Icon: GitCommitHorizontal,
+    },
+    {
+      key: 'audit.case.created_label',
+      value: formatDateTime(c.createdAt, locale),
+      mono: true,
+      Icon: Clock,
+    },
+    { key: 'audit.case.case_type_label', value: c.caseType ?? '—', mono: true, Icon: Tag },
+  ] as const;
+
   return (
     <MotionConfig reducedMotion="user">
-      <div className="flex flex-col gap-6">
-        {/* macOS-style inspector top bar + Apple elevated case summary card */}
+      <div className="flex flex-col gap-5">
+        {/* Sticky Translucent Context Bar */}
         <header className="flex flex-col gap-4">
-          <div className="apple-glass flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-border/90 px-3.5 py-2.5 shadow-raised">
+          <div className="apple-glass sticky top-[64px] z-20 flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-border/80 px-4 py-2.5 shadow-raised lg:top-3">
             <div className="flex min-w-0 flex-wrap items-center gap-2 sm:gap-2.5">
               <BackLink />
-              <span aria-hidden="true" className="hidden h-5 w-px bg-border sm:inline-block" />
-              <p className="inline-flex items-center rounded-full border border-border/80 bg-surface-sunken px-3 py-1 font-code text-[13.5px] leading-none font-medium text-text tabular-nums">
+              <Separator orientation="vertical" className="hidden h-5 sm:block" />
+              <Badge
+                variant="secondary"
+                className="border-border/80 px-3 py-1 font-code text-[13px] font-semibold tracking-[-0.01em] text-text tabular-nums"
+              >
                 {c.reference}
-              </p>
-              <Chip
-                tone={
+              </Badge>
+              <Badge
+                variant={
                   c.operationalStatus === 'resolved'
                     ? 'success'
                     : c.operationalStatus === 'awaiting_review'
                       ? 'changed'
                       : c.operationalStatus.startsWith('waiting')
                         ? 'waiting'
-                        : 'neutral'
+                        : 'default'
                 }
+                className="py-1 text-xs"
               >
                 {t(keys.op(c.operationalStatus))}
-              </Chip>
+              </Badge>
               {slaPillLabel && (
                 <span
                   className={cn(
-                    'inline-flex items-center gap-1.5 rounded-full px-3 py-1 font-code text-xs leading-none font-medium tabular-nums',
+                    'inline-flex items-center gap-1.5 rounded-full px-3 py-1 font-code text-xs leading-none font-semibold tabular-nums',
                     overdue ? 'bg-blocked text-on-blocked' : 'bg-signal text-on-signal',
                   )}
                 >
                   <span
                     aria-hidden="true"
                     className={cn(
-                      'size-1.5 rounded-full',
+                      'size-1.5 shrink-0 rounded-full',
                       overdue ? 'bg-on-blocked' : 'audit-live-dot bg-on-signal',
                     )}
                   />
-                  {slaPillLabel}
+                  <Clock className="size-3 shrink-0" aria-hidden="true" />
+                  <span>{slaPillLabel}</span>
                 </span>
               )}
             </div>
-            {takeControl && <div className="shrink-0">{takeControl}</div>}
+
+            <div className="shrink-0">
+              {human ? (
+                <Badge variant="solid" className="px-3 py-1.5 text-xs font-semibold">
+                  <UserCheck className="size-3.5 shrink-0" aria-hidden="true" />
+                  <span>{t('audit.board.human_control')}</span>
+                </Badge>
+              ) : (
+                <TakeControlButton
+                  prominent
+                  pending={actions.pending}
+                  onTake={() => void actions.takeover()}
+                />
+              )}
+            </div>
           </div>
 
-          {/* Elevated case summary card */}
-          <div className="flex flex-col gap-5 rounded-2xl border border-border/90 bg-surface-raised p-6 shadow-raised">
-            <h1 className="text-[28px] leading-[1.12] font-semibold tracking-[-0.025em] text-text md:text-[34px]">
-              {t(keys.category(c.category))}
-            </h1>
+          {/* Bento Case Overview Card */}
+          <Card className="flex flex-col gap-5 p-5 sm:p-6">
+            <div className="flex flex-wrap items-start justify-between gap-3">
+              <div className="flex min-w-0 items-center gap-3.5">
+                <span
+                  aria-hidden="true"
+                  className="flex size-11 shrink-0 items-center justify-center rounded-xl border border-border/80 bg-surface-sunken/70 text-accent-text shadow-2xs"
+                >
+                  <CategoryIcon className="size-5" />
+                </span>
+                <h1 className="min-w-0 text-[24px] leading-[1.18] font-semibold tracking-[-0.025em] text-text">
+                  {t(keys.category(c.category))}
+                </h1>
+              </div>
 
-            <dl className="grid grid-cols-2 gap-x-6 gap-y-4 rounded-xl bg-surface-sunken/70 p-4 text-sm sm:grid-cols-4">
-              {(
-                [
-                  ['audit.case.guest_label', card.guestName, false],
-                  ['audit.case.unit_label', card.unitName, false],
-                  ['audit.case.priority_label', t(keys.priority(c.priority)), false],
-                  ['audit.case.status_label', t(keys.op(c.operationalStatus)), false],
-                  ['audit.case.commercial_label', t(keys.com(c.commercialStatus)), false],
-                  ['audit.case.version_label', t('audit.case.version', { version: c.version }), true],
-                  ['audit.case.created_label', formatDateTime(c.createdAt, locale), true],
-                  ['audit.case.case_type_label', c.caseType ?? '—', true],
-                ] as const
-              ).map(([label, value, mono]) => (
-                <div key={label} className="min-w-0">
-                  <dt className="text-xs font-medium text-text-muted">{t(label)}</dt>
+              <div className="flex shrink-0 flex-wrap items-center gap-2">
+                <Badge variant={priorityBadgeVariant(c.priority)} className="px-2.5 py-1 text-xs font-semibold">
+                  {c.priority === 'urgent' ? (
+                    <Flame className="size-3.5 shrink-0" aria-hidden="true" />
+                  ) : c.priority === 'high' ? (
+                    <AlertCircle className="size-3.5 shrink-0" aria-hidden="true" />
+                  ) : (
+                    <Flag className="size-3 shrink-0" aria-hidden="true" />
+                  )}
+                  <span>{t(keys.priority(c.priority))}</span>
+                </Badge>
+              </div>
+            </div>
+
+            {/* Structured 4-Column Bento Metadata Grid */}
+            <dl className="grid grid-cols-2 gap-x-5 gap-y-4 rounded-xl border border-border/75 bg-surface-sunken/55 p-4 text-sm sm:grid-cols-4">
+              {metaFields.map(({ key, value, mono, Icon }) => (
+                <div key={key} className="min-w-0">
+                  <dt className="inline-flex max-w-full items-center gap-1.5 text-[11.5px] font-medium text-text-muted">
+                    <Icon className="size-3.5 shrink-0 text-text-subtle" aria-hidden="true" />
+                    <span className="truncate">{t(key)}</span>
+                  </dt>
                   <dd
                     className={cn(
-                      'mt-0.5 truncate text-text',
+                      'mt-1 truncate text-text',
                       mono
-                        ? 'font-code text-[13.5px] font-medium tabular-nums'
-                        : 'text-[15px] font-semibold tracking-[-0.01em]',
+                        ? 'font-code text-[13px] font-medium tabular-nums'
+                        : 'text-[14.5px] font-semibold tracking-[-0.01em]',
                     )}
+                    title={typeof value === 'string' ? value : undefined}
                   >
                     {value}
                   </dd>
@@ -183,44 +298,64 @@ export function AuditCaseScreen({ caseId }: { readonly caseId: string }) {
               ))}
             </dl>
 
-            <div className="flex flex-col gap-3 rounded-xl border border-border/70 bg-surface-sunken/45 px-4 py-3.5 sm:flex-row sm:items-start sm:gap-6">
+            {/* Bottom SLA & Triage Telemetry Strip */}
+            <div className="flex flex-col gap-3 rounded-xl border border-border/70 bg-surface-sunken/40 px-4 py-3.5 sm:flex-row sm:items-start sm:gap-6">
               <div className="flex min-w-0 flex-1 flex-col gap-1.5">
-                <p className="text-xs font-semibold text-text-muted">{t('audit.triage.label')}</p>
+                <p className="inline-flex items-center gap-1.5 text-[11.5px] font-semibold text-text-muted">
+                  <Activity className="size-3.5 shrink-0 text-accent-text" aria-hidden="true" />
+                  <span>{t('audit.triage.label')}</span>
+                </p>
                 <TriageInfo card={card} now={now} surface="paper" detailed />
               </div>
-              <div className="min-w-0 border-t border-border/70 pt-3 empty:hidden sm:w-64 sm:shrink-0 sm:border-t-0 sm:border-l sm:pt-0 sm:pl-6">
+              <div className="min-w-0 border-t border-border/70 pt-3 empty:hidden sm:w-68 sm:shrink-0 sm:border-t-0 sm:border-l sm:pt-0 sm:pl-6">
                 <HandlingTimer card={card} now={now} surface="paper" detailed />
               </div>
             </div>
-          </div>
+          </Card>
         </header>
 
-        {actions.notice && (
+        {/* Action Feedback Notice */}
+        {actions.notice && NoticeIcon && (
           <div
             role={actions.notice.tone === 'error' || actions.notice.tone === 'conflict' ? 'alert' : 'status'}
             data-notice={actions.notice.tone}
             className={cn(
-              'rounded-2xl border px-5 py-3.5 text-[15px] shadow-raised',
+              'flex items-start gap-3 rounded-2xl border px-5 py-3.5 text-[14.5px] shadow-raised',
               NOTICE_CLASS[actions.notice.tone],
             )}
           >
-            <p className="font-semibold tracking-[-0.01em]">{actions.notice.text}</p>
-            {actions.notice.detail && (
-              <p className="mt-1 font-code text-[13px] opacity-90">{actions.notice.detail}</p>
-            )}
+            <NoticeIcon
+              aria-hidden="true"
+              className={cn(
+                'mt-0.5 size-4.5 shrink-0',
+                actions.notice.tone === 'success' && 'text-success',
+                actions.notice.tone === 'conflict' && 'text-changed-text',
+                actions.notice.tone === 'info' && 'text-accent-text',
+                actions.notice.tone === 'error' && 'text-text',
+              )}
+            />
+            <div className="min-w-0 flex-1">
+              <p className="font-semibold tracking-[-0.01em]">{actions.notice.text}</p>
+              {actions.notice.detail && (
+                <p className="mt-1 font-code text-[12.5px] opacity-90">{actions.notice.detail}</p>
+              )}
+            </div>
           </div>
         )}
 
+        {/* Authoritative Human-in-Control Banner & Staff Composer */}
         {human && (
           <ControlBanner pending={actions.pending} onRelease={actions.release} onSend={actions.sendMessage} />
         )}
 
-        <div className="grid grid-cols-1 items-start gap-6 min-[1100px]:grid-cols-[minmax(0,1fr)_380px]">
-          <div className="flex min-w-0 flex-col gap-6">
+        {/* 2-Column Inspector Split */}
+        <div className="grid grid-cols-1 items-start gap-5 min-[1080px]:grid-cols-[minmax(0,1fr)_clamp(300px,30%,380px)]">
+          <div className="flex min-w-0 flex-col gap-5">
             {pendingReviews.length === 0 ? (
-              <section className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-border/90 bg-surface-raised px-6 py-5 shadow-raised">
-                <p className="text-[15px] text-text-muted">{t('audit.case.no_pending')}</p>
-              </section>
+              <Card className="flex flex-wrap items-center gap-3 px-5 py-4.5">
+                <CheckCircle2 className="size-4.5 shrink-0 text-text-subtle" aria-hidden="true" />
+                <p className="text-[14.5px] text-text-muted">{t('audit.case.no_pending')}</p>
+              </Card>
             ) : (
               pendingReviews.map((review) => (
                 <div key={`${review.id}:${review.proposalVersion}`} className="flex flex-col gap-5">
@@ -240,7 +375,7 @@ export function AuditCaseScreen({ caseId }: { readonly caseId: string }) {
               <section aria-labelledby="past-reviews" className="flex flex-col gap-3.5">
                 <h2
                   id="past-reviews"
-                  className="px-1 text-[15px] font-semibold tracking-[-0.015em] text-text-muted"
+                  className="px-1 text-[14.5px] font-semibold tracking-[-0.015em] text-text-muted"
                 >
                   {t('audit.case.past_reviews')}
                 </h2>
@@ -250,7 +385,8 @@ export function AuditCaseScreen({ caseId }: { readonly caseId: string }) {
               </section>
             )}
           </div>
-          <aside className="flex min-w-0 flex-col gap-6">
+
+          <aside className="flex min-w-0 flex-col gap-5 min-[1080px]:sticky min-[1080px]:top-20">
             <TwoTracks card={card} events={data.events} />
             <TaskList card={card} />
             <Timeline events={data.events} />

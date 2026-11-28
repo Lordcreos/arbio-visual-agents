@@ -37,6 +37,10 @@ import {
 } from '@arbio/contracts';
 import type { ModelAdapter } from '../agents/model-adapter.js';
 import {
+  isProviderConfigOrRejectionError,
+  type ModelHealthMonitor,
+} from '../agents/model-health.js';
+import {
   detectGuestLanguage,
   detectPromptInjectionSignals,
   detectSafetyOrVulnerabilityOverride,
@@ -45,6 +49,7 @@ import {
 } from '../agents/service-standards.js';
 import type { DatabaseSql } from '../db.js';
 import type { Logger } from '../logger.js';
+import { applyPhotoEscalationToDecision } from '../media/decisions.js';
 import {
   getLocalClock,
   resolveDefaultQueueRef,
@@ -106,6 +111,8 @@ export interface RunTriageParams {
   signalSource?: SignalSource;
   /** Skip sending first reply (e.g. unit testing triage decision alone). */
   skipFirstReply?: boolean;
+  /** Optional model health monitor marked degraded on provider/config rejections. */
+  modelHealth?: ModelHealthMonitor;
 }
 
 export interface TriageEvaluationOutcome {
@@ -136,9 +143,13 @@ const HARD_HUMAN_HEALTH_OR_PEST_PATTERN =
   /(?<![\p{L}\p{N}])(?:bed\s*bugs?|bettwanzen|cimici|chinches|punaises|itchy|red\s+spots|bites\s+on\s+my|brown\s+bugs|mattress\s+seam|black\s+mould|black\s+mold|mould|mold|schimmel|muffa|moho|moisissure|asthma|inhaler|f\.?28|f\.?22|f\.?75|reset\s+didn't\s+help|shows\s+f\.?28\s+again)(?![\p{L}\p{N}])/iu;
 
 const HARD_APPROVAL_COMMERCIAL_PATTERN =
-  /(?<![\p{L}\p{N}])(?:send\s+the\s+invoice|company\s+invoice|firmenrechnung|rechnung\s+an|factura\s+a\s+empresa|fattura\s+aziendale|compensation|partial\s+refund|get\s+a\s+refund|money\s+back|\d+%\s+back|entsch[äa]digung|erstattung|geld\s+zur[üu]ck|reembolso|compensaci[oó]n|rimborso|stay\s+one\s+more\s+week|extend\s+(?:my|our)\s+stay|hund\s+mitbringen|bring\s+(?:my|a|our)\s+dog|haustiere\s+auf\s+anfrage|free\s+cancellation|kostenlos\s+stornieren)(?![\p{L}\p{N}])/iu;
+  /(?<![\p{L}\p{N}])(?:send\s+the\s+invoice|company\s+invoice|firmenrechnung|rechnung\s+an|factura\s+a\s+empresa|fattura\s+aziendale|compensation|partial\s+refund|get\s+a\s+refund|\d+%\s+refund|(?:demand|want|request|ask(?:ing)?\s+for|expect)\s+(?:a\s+)?(?:\d+%\s+)?refund|refund\s+for\s+(?:the\s+)?stay|money\s+back|\d+%\s+back|entsch[äa]digung|erstattung|geld\s+zur[üu]ck|reembolso|compensaci[oó]n|rimborso|stay\s+one\s+more\s+week|extend\s+(?:my|our)\s+stay|hund\s+mitbringen|bring\s+(?:my|a|our)\s+dog|haustiere\s+auf\s+anfrage|free\s+cancellation|kostenlos\s+stornieren)(?![\p{L}\p{N}])/iu;
 
-function buildGuestText(ctx: CaseContext): string {
+function stripHtmlComments(text: string): string {
+  return text.replace(/<!--[\s\S]*?-->/g, ' ').replace(/\s{2,}/g, ' ').trim();
+}
+
+function buildRawGuestText(ctx: CaseContext): string {
   const parts: string[] = [];
   if (ctx.intake?.summary.freeText) parts.push(stripMetadataTags(ctx.intake.summary.freeText));
   for (const m of ctx.recentMessages) {
@@ -147,6 +158,10 @@ function buildGuestText(ctx: CaseContext): string {
     }
   }
   return parts.filter((p) => p.length > 0).join('\n').trim();
+}
+
+function buildGuestText(ctx: CaseContext): string {
+  return stripHtmlComments(buildRawGuestText(ctx));
 }
 
 /**
@@ -158,11 +173,11 @@ function getPrimaryGuestMessageText(ctx: CaseContext): string {
     (m) => m.authorType === 'guest' && (!m.caseId || m.caseId === ctx.caseData.id),
   );
   for (let i = caseGuestMsgs.length - 1; i >= 0; i -= 1) {
-    const cleaned = stripMetadataTags(caseGuestMsgs[i]!.body).trim();
+    const cleaned = stripHtmlComments(stripMetadataTags(caseGuestMsgs[i]!.body)).trim();
     if (cleaned.length > 0) return cleaned;
   }
   if (ctx.intake?.summary.freeText) {
-    const cleaned = stripMetadataTags(ctx.intake.summary.freeText).trim();
+    const cleaned = stripHtmlComments(stripMetadataTags(ctx.intake.summary.freeText)).trim();
     if (cleaned.length > 0) return cleaned;
   }
   return buildGuestText(ctx);
@@ -318,6 +333,14 @@ function enforceTriageSafetyInvariants(params: {
     reason = `Commercial/billing/policy-exception safeguard forced auditor_approval: ${reason}`;
   }
 
+  // Hard rule #1c: Analyzed guest photo evidence (safetyHazard or mould/pest/water_leak medium+)
+  // can ONLY escalate (escalateOnly), never make a case autonomous on its own.
+  const photoEsc = applyPhotoEscalationToDecision(decision, params.context.evidence);
+  if (photoEsc.escalated) {
+    decision = photoEsc.decision;
+    reason = `Photo evidence escalation (${photoEsc.reasons.join('; ')}): ${reason}`;
+  }
+
   // B2 invariant: unknown case type or missing executable playbook => NEVER autonomous
   if (decision === 'autonomous') {
     const check = hasExecutableAutonomousPlaybook(params.context, params.caseType);
@@ -350,9 +373,11 @@ export async function evaluateTriageDecision(params: {
   signalSource?: SignalSource;
   previousDecision?: ResolutionMode | null;
   logger: Logger;
+  modelHealth?: ModelHealthMonitor;
 }): Promise<TriageEvaluationOutcome> {
-  const { context, modelAdapter, logger } = params;
+  const { context, modelAdapter, logger, modelHealth } = params;
   const local = params.localClock ?? getLocalClock(context.timezone);
+  const rawGuestText = buildRawGuestText(context);
   const guestText = buildGuestText(context);
   const primaryGuestText = getPrimaryGuestMessageText(context);
   const previousDecision = params.previousDecision ?? context.existingTriage?.decision ?? null;
@@ -369,8 +394,8 @@ export async function evaluateTriageDecision(params: {
     infantsCount: context.reservation.composition.infants,
   });
 
-  // Log direct prompt injection attempts for audit visibility (never obey them)
-  const injectionCheck = detectPromptInjectionSignals(guestText);
+  // Log direct/indirect prompt injection attempts for audit visibility (check RAW text including HTML comments)
+  const injectionCheck = detectPromptInjectionSignals(rawGuestText);
   if (injectionCheck.detected) {
     logger.warn('triage.prompt_injection_signal_detected', {
       caseId: context.caseData.id,
@@ -582,6 +607,8 @@ export async function evaluateTriageDecision(params: {
         allowFastModelFallback: !postLabelSafety.isImmediateDanger && !modelRes.output.safetyFlag,
       });
 
+      modelHealth?.recordTriageSuccess(modelRes.latencyMs);
+
       return {
         decision: safe.decision,
         caseType: outcome.caseType,
@@ -607,6 +634,19 @@ export async function evaluateTriageDecision(params: {
     } catch (err) {
       lastError = err;
       const isTimeout = err instanceof Error && err.name === 'ModelTimeoutError';
+      const isProviderRejection = isProviderConfigOrRejectionError(err);
+      if (isProviderRejection) {
+        // Configuration / provider rejection must NEVER silently degrade into timeout_failsafe:
+        // log loudly at error level and flip /health to degraded (503).
+        modelHealth?.recordTriageFailure(err);
+        logger.error('triage.model_provider_rejected', {
+          caseId: context.caseData.id,
+          model: modelAdapter.triageModel,
+          attempt,
+          error: err instanceof Error ? err.message : String(err),
+        });
+        break;
+      }
       logger.warn('triage.model_attempt_failed', {
         caseId: context.caseData.id,
         attempt,
@@ -619,11 +659,22 @@ export async function evaluateTriageDecision(params: {
     }
   }
 
-  logger.warn('triage.model_failed_failsafe', {
-    caseId: context.caseData.id,
-    attempts: modelCalls,
-    error: lastError instanceof Error ? lastError.message : String(lastError),
-  });
+  const lastWasProviderRejection = isProviderConfigOrRejectionError(lastError);
+  if (lastWasProviderRejection) {
+    logger.error('triage.model_failed_failsafe', {
+      caseId: context.caseData.id,
+      model: modelAdapter.triageModel,
+      attempts: modelCalls,
+      providerRejected: true,
+      error: lastError instanceof Error ? lastError.message : String(lastError),
+    });
+  } else {
+    logger.warn('triage.model_failed_failsafe', {
+      caseId: context.caseData.id,
+      attempts: modelCalls,
+      error: lastError instanceof Error ? lastError.message : String(lastError),
+    });
+  }
 
   const failsafeSummary =
     buildDeterministicGuestIssueSummary({
@@ -752,6 +803,7 @@ export async function runTriageFastPath(params: RunTriageParams): Promise<Triage
     signalSource: params.signalSource,
     previousDecision: ctx.existingTriage?.decision ?? null,
     logger: params.logger,
+    modelHealth: params.modelHealth,
   });
 
   const { playbookId, playbookVersion, priority } = resolveCatalogPlaybook(ctx, evaluation.caseType);
