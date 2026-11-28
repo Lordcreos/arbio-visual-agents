@@ -8,6 +8,7 @@ import { Case, ServiceRequest } from './case.js';
 import { Channel, IsoDateTime, Money, SimulationKind, Uuid } from './common.js';
 import { Compensation, RefundRequest } from './compensation.js';
 import { Message } from './conversation.js';
+import { ActionEvent, type EventType } from './events.js';
 import { IntakeCategory, Slug } from './intake.js';
 import { TriageDecision } from './triage.js';
 
@@ -60,6 +61,21 @@ export const PublicService = z.strictObject({
   /** Only present once a real acceptance is recorded (AC07). */
   scheduledFor: IsoDateTime.nullable(),
   simulated: z.boolean(),
+  /** v2: when the request was dispatched / last changed (guest timeline). */
+  requestedAt: IsoDateTime.optional(),
+  updatedAt: IsoDateTime.optional(),
+});
+
+/**
+ * v2: the 60 s / 5 min promise as the guest may see it — never the class, the reason or who failed.
+ * `handled` = everything on our side is done and requested; it is NOT "fixed".
+ */
+export const PublicHandling = z.strictObject({
+  state: z.enum(['in_progress', 'handled', 'with_staff']),
+  firstReplyAt: IsoDateTime.nullable(),
+  handledAt: IsoDateTime.nullable(),
+  /** Next time the guest hears from us (follow-up timer), if one is scheduled. */
+  nextUpdateBy: IsoDateTime.nullable(),
 });
 
 export const PublicBenefit = z.strictObject({
@@ -105,6 +121,9 @@ export const PublicCase = z.strictObject({
   simulatedLabels: z.array(SimulationKind),
   version: z.number().int().nonnegative(),
   updatedAt: IsoDateTime,
+  /** v2 (optional so v1 payloads parse; `toPublicCase` always sets them). */
+  createdAt: IsoDateTime.optional(),
+  handling: PublicHandling.optional(),
 });
 export type PublicCase = z.infer<typeof PublicCase>;
 
@@ -115,6 +134,20 @@ export interface InternalCaseView {
   compensations: Compensation[];
   refunds: RefundRequest[];
   messages: Message[];
+  /** v2: due time of the next scheduled follow-up timer, if any. */
+  nextFollowUpAt?: string | null;
+}
+
+function publicHandling(view: InternalCaseView): z.infer<typeof PublicHandling> {
+  const c = view.case;
+  const handled = c.handledAt ?? null;
+  const withStaff = c.controlMode === 'human' || c.handlingClass === 'C_needs_person' || view.triage?.decision === 'human_escalation';
+  return {
+    state: withStaff ? 'with_staff' : handled ? 'handled' : 'in_progress',
+    firstReplyAt: c.firstReplyAt ?? null,
+    handledAt: handled,
+    nextUpdateBy: view.nextFollowUpAt ?? null,
+  };
 }
 
 function publicStatus(view: InternalCaseView): PublicCaseStatus {
@@ -167,6 +200,8 @@ function publicService(s: ServiceRequest): z.infer<typeof PublicService> {
     status,
     scheduledFor: confirmed || s.status === 'completed' ? s.scheduledFor : null,
     simulated: s.simulation !== null,
+    requestedAt: s.createdAt,
+    updatedAt: s.updatedAt,
   };
 }
 
@@ -240,5 +275,91 @@ export function toPublicCase(view: InternalCaseView): PublicCase {
     simulatedLabels: [...simulated].sort(),
     version: view.case.version,
     updatedAt: view.case.updatedAt,
+    createdAt: view.case.createdAt,
+    handling: publicHandling(view),
   });
+}
+
+// ---------- v2: guest updates feed + guest Realtime (AC17) ----------
+
+/**
+ * The ONLY shape the guest updates endpoint and the guest Realtime channel carry. It says "something
+ * changed, refetch" — never an ActionEvent (no actor, run ids, tool, payload, summaries).
+ * `seq` is an opaque resume cursor.
+ */
+export const PUBLIC_UPDATE_KINDS = ['case_changed', 'message'] as const;
+export const PublicUpdate = z.strictObject({
+  id: Uuid,
+  seq: z.number().int().nonnegative(),
+  kind: z.enum(PUBLIC_UPDATE_KINDS),
+  at: IsoDateTime,
+});
+export type PublicUpdate = z.infer<typeof PublicUpdate>;
+
+/** Events that change something the guest can see in PublicCase. Everything else is dropped. */
+export const GUEST_VISIBLE_EVENT_TYPES = [
+  'case.created',
+  'case.triaged',
+  'case.retriaged',
+  'case.status_changed',
+  'case.reopened',
+  'case.resolved',
+  'case.first_reply_sent',
+  'case.handled',
+  'service.requested',
+  'service.accepted',
+  'service.failed',
+  'service.completed',
+  'compensation.issued',
+  'compensation.delivered',
+  'approval.requested',
+  'human.escalated',
+  'conversation.takeover_started',
+  'conversation.takeover_ended',
+  'refund.requested',
+  'refund.accepted',
+  'refund.failed',
+  'followup.scheduled',
+] as const satisfies readonly EventType[];
+
+/**
+ * Pure projection of an internal event for the guest of that case. Returns null for anything the
+ * guest must not even learn happened (internal messages, runs, delegations, verification, proposals).
+ * `message.sent` is forwarded only when its payload says `visibility: 'public'` (fails closed).
+ * The caller must already have checked that `event.caseId` belongs to the guest.
+ */
+export function toPublicUpdate(event: ActionEvent): PublicUpdate | null {
+  if (!event.caseId) return null;
+  if (event.type === 'message.sent') {
+    if (event.payload['visibility'] !== 'public') return null;
+    return { id: event.id, seq: event.seq, kind: 'message', at: event.createdAt };
+  }
+  if (!(GUEST_VISIBLE_EVENT_TYPES as readonly EventType[]).includes(event.type)) return null;
+  return { id: event.id, seq: event.seq, kind: 'case_changed', at: event.createdAt };
+}
+
+/**
+ * Guest Realtime: one PRIVATE broadcast topic per case, carrying PublicUpdate only. Authorization is
+ * a Realtime RLS policy on `realtime.messages` (topic's case belongs to auth.uid()); guests are never
+ * subscribed to postgres_changes of internal tables.
+ */
+export const GUEST_REALTIME = {
+  topicPrefix: 'guest:case:',
+  event: 'public_update',
+  private: true,
+} as const;
+export function guestCaseTopic(caseId: string): string {
+  return `${GUEST_REALTIME.topicPrefix}${caseId}`;
+}
+/**
+ * Auditor Realtime topic per organization, carrying ActionEvent. Optional: the auditor may instead
+ * keep postgres_changes on action_events (staff RLS); guests may NOT.
+ */
+export const AUDIT_REALTIME = {
+  topicPrefix: 'audit:org:',
+  event: 'action_event',
+  private: true,
+} as const;
+export function auditOrgTopic(organizationId: string): string {
+  return `${AUDIT_REALTIME.topicPrefix}${organizationId}`;
 }

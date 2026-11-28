@@ -21,9 +21,9 @@ const uuid = (n: number) => `00000000-0000-4000-8000-${n.toString().padStart(12,
 const now = '2026-11-28T10:00:00+01:00';
 
 describe('agents', () => {
-  it('has exactly four agent identities (AC05)', () => {
-    expect(AGENT_IDS).toEqual(['concierge', 'operations', 'compensation', 'verifier']);
-    expect(Object.keys(AGENTS)).toHaveLength(4);
+  it('agent identities follow the registry roster, not a fixed count (AC05 v0.8)', () => {
+    expect(Object.keys(AGENTS)).toEqual([...AGENT_IDS]);
+    for (const id of AGENT_IDS) expect(AGENTS[id].id).toBe(id);
   });
 
   it('only the Concierge speaks to the guest and publishes updates', () => {
