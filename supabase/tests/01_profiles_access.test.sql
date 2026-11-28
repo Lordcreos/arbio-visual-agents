@@ -1,4 +1,6 @@
 -- Access rules for organizations / profiles.
+-- Depends on supabase/seed.sql: run after `supabase db reset` (the seeded Arbio
+-- organization, guest and auditor are part of the fixtures).
 -- Fixtures (rolled back): org A = seeded Arbio, org B = another tenant.
 --   guest_a   seeded guest (org A)        auditor_a seeded auditor (org A)
 --   guest_a2  extra guest (org A)         admin_a   extra admin (org A)
@@ -6,7 +8,7 @@
 begin;
 create extension if not exists pgtap with schema extensions;
 
-select plan(32);
+select plan(42);
 
 -- Fixtures --------------------------------------------------------------------
 insert into public.organizations (id, slug, name)
@@ -250,6 +252,39 @@ select is(
   'auditor'::public.app_role,
   'role change by service role persisted'
 );
+select lives_ok(
+  $$ insert into public.profiles (id, org_id, role, display_name)
+     values ('00000000-0000-4000-c000-0000000000d1', '00000000-0000-4000-a000-000000000001', 'guest', 'Provisioned') $$,
+  'service role can create a profile'
+);
+select lives_ok(
+  $$ update public.profiles set org_id = '00000000-0000-4000-a000-0000000000b0' where id = '00000000-0000-4000-c000-0000000000d1' $$,
+  'service role can move a profile to another organization'
+);
+select is(
+  (select org_id from public.profiles where id = '00000000-0000-4000-c000-0000000000d1'),
+  '00000000-0000-4000-a000-0000000000b0'::uuid,
+  'organization change by service role persisted'
+);
+reset role;
+
+-- Fail closed: authenticated user without a profile -----------------------------
+insert into auth.users (id, email, aud, role) values
+  ('00000000-0000-4000-c000-0000000000d2', 'no-profile@example.com', 'authenticated', 'authenticated');
+select pg_temp.act_as('00000000-0000-4000-c000-0000000000d2');
+set local role authenticated;
+select is_empty('select 1 from public.profiles', 'authenticated user without a profile reads no profile');
+select is_empty('select 1 from public.organizations', 'authenticated user without a profile reads no organization');
+select is(private.current_user_role(), null::public.app_role, 'role helper is NULL without a profile');
+select is(private.current_user_org_id(), null::uuid, 'organization helper is NULL without a profile');
+reset role;
+
+-- Fail closed: authenticated session without JWT claims ---------------------------
+select set_config('request.jwt.claims', '', true);
+set local role authenticated;
+select is_empty('select 1 from public.profiles', 'authenticated session without claims reads no profile');
+select is_empty('select 1 from public.organizations', 'authenticated session without claims reads no organization');
+select is(private.current_user_role(), null::public.app_role, 'role helper is NULL without claims');
 reset role;
 
 select * from finish();

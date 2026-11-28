@@ -8,7 +8,7 @@
 
 insert into public.organizations (id, slug, name)
 values ('00000000-0000-4000-a000-000000000001', 'arbio', 'Arbio')
-on conflict (id) do nothing;
+on conflict do nothing;
 
 -- Auth users -----------------------------------------------------------------
 -- Token columns and encrypted_password are set to '' because GoTrue rejects
@@ -18,7 +18,8 @@ insert into auth.users (
   instance_id, id, aud, role, email, encrypted_password,
   email_confirmed_at, raw_app_meta_data, raw_user_meta_data,
   created_at, updated_at,
-  confirmation_token, recovery_token, email_change_token_new, email_change
+  confirmation_token, recovery_token, email_change_token_new, email_change,
+  email_change_token_current, phone_change, phone_change_token, reauthentication_token
 )
 select
   '00000000-0000-0000-0000-000000000000',
@@ -32,12 +33,13 @@ select
   jsonb_build_object('display_name', u.display_name),
   now(),
   now(),
+  '', '', '', '',
   '', '', '', ''
 from (values
   ('00000000-0000-4000-b000-000000000001'::uuid, 'guest.dev@example.com',   'Dev Guest'),
   ('00000000-0000-4000-b000-000000000002'::uuid, 'auditor.dev@example.com', 'Dev Auditor')
 ) as u(id, email, display_name)
-on conflict (id) do nothing;
+on conflict do nothing;
 
 insert into auth.identities (
   provider_id, user_id, identity_data, provider,
@@ -62,4 +64,4 @@ insert into public.profiles (id, org_id, role, display_name, locale)
 values
   ('00000000-0000-4000-b000-000000000001', '00000000-0000-4000-a000-000000000001', 'guest',   'Dev Guest',   'en'),
   ('00000000-0000-4000-b000-000000000002', '00000000-0000-4000-a000-000000000001', 'auditor', 'Dev Auditor', 'en')
-on conflict (id) do nothing;
+on conflict do nothing;

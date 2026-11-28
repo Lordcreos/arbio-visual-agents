@@ -1,0 +1,25 @@
+{
+  "name": "@arbio/supabase-seed",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "packageManager": "pnpm@9.15.9",
+  "description": "Domain seed: loads the Arbio importer fixtures and knowledge/*.yaml into the local Supabase database (owned by track/backend).",
+  "engines": {
+    "node": ">=24"
+  },
+  "scripts": {
+    "seed": "node seed.ts",
+    "reset": "cd ../.. && supabase db reset && cd supabase/seed && node seed.ts",
+    "typecheck": "tsc -p tsconfig.json --noEmit"
+  },
+  "dependencies": {
+    "@arbio/contracts": "link:../../packages/contracts",
+    "postgres": "^3.4.7",
+    "yaml": "^2.7.0"
+  },
+  "devDependencies": {
+    "@types/node": "^24.19.4",
+    "typescript": "~6.0.3"
+  }
+}

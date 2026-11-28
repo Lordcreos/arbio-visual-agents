@@ -15,6 +15,11 @@ const EnvSchema = z.object({
   GOOGLE_GENERATIVE_AI_API_KEY: z.string().min(1),
   AGENT_MODEL: z.string().min(1),
   TRIAGE_MODEL: z.string().min(1),
+  /** Only honor X-Forwarded-For when explicitly deployed behind a trusted reverse proxy. */
+  TRUST_PROXY: z
+    .enum(['true', 'false', '1', '0'])
+    .default('false')
+    .transform((v) => v === 'true' || v === '1'),
 });
 export type Env = z.infer<typeof EnvSchema>;
 
@@ -22,7 +27,9 @@ export function loadEnv(source: Record<string, string | undefined> = process.env
   const parsed = EnvSchema.safeParse(source);
   if (!parsed.success) {
     const missing = parsed.error.issues.map((i) => i.path.join('.')).join(', ');
-    throw new Error(`Missing or invalid server configuration: ${missing}. Copy .env.example to .env and fill it in.`);
+    throw new Error(
+      `Missing or invalid server configuration: ${missing}. Copy .env.example to .env and fill it in.`,
+    );
   }
   return parsed.data;
 }

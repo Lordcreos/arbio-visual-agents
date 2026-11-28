@@ -1,6 +1,7 @@
 -- Seed integrity checks: verifies local seed creates Arbio plus one guest
 -- and one auditor with confirmed emails, no usable password, and no role in
 -- user_metadata.
+-- Depends on supabase/seed.sql: run after `supabase db reset`.
 begin;
 create extension if not exists pgtap with schema extensions;
 
