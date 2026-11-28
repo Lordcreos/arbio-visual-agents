@@ -49,6 +49,26 @@ export const TOOL_METADATA: Readonly<Record<ToolName, ToolMetadata>> = {
   request_refund: { tool: 'request_refund', mutating: true, scope: TOOL_SCOPES.CASE },
   publish_customer_update: { tool: 'publish_customer_update', mutating: true, scope: TOOL_SCOPES.CASE },
   resolve_case: { tool: 'resolve_case', mutating: true, scope: TOOL_SCOPES.CASE },
+  // --- v2 MINIMAL variant (PRD §27) ---
+  check_availability: { tool: 'check_availability', mutating: false, scope: TOOL_SCOPES.ORG },
+  get_turnover_window: { tool: 'get_turnover_window', mutating: false, scope: TOOL_SCOPES.ORG },
+  get_device_status: { tool: 'get_device_status', mutating: false, scope: TOOL_SCOPES.ORG },
+  get_unit_status: { tool: 'get_unit_status', mutating: false, scope: TOOL_SCOPES.ORG },
+  lookup_related_cases: { tool: 'lookup_related_cases', mutating: false, scope: TOOL_SCOPES.ORG },
+  set_followup_timer: { tool: 'set_followup_timer', mutating: true, scope: TOOL_SCOPES.CASE },
+  ingest_signal: { tool: 'ingest_signal', mutating: true, scope: TOOL_SCOPES.ORG },
+  link_signal_to_case: { tool: 'link_signal_to_case', mutating: true, scope: TOOL_SCOPES.CASE },
+  send_template_reply: { tool: 'send_template_reply', mutating: true, scope: TOOL_SCOPES.CASE },
+  mark_case_handled: { tool: 'mark_case_handled', mutating: true, scope: TOOL_SCOPES.CASE },
+  // --- v2 RECOMMENDED variant ---
+  propose_stay_change: { tool: 'propose_stay_change', mutating: true, scope: TOOL_SCOPES.CASE },
+  hold_unit: { tool: 'hold_unit', mutating: true, scope: TOOL_SCOPES.CASE },
+  set_access_window: { tool: 'set_access_window', mutating: true, scope: TOOL_SCOPES.CASE },
+  update_job: { tool: 'update_job', mutating: true, scope: TOOL_SCOPES.CASE },
+  create_payment_link: { tool: 'create_payment_link', mutating: true, scope: TOOL_SCOPES.CASE },
+  upsert_fact: { tool: 'upsert_fact', mutating: true, scope: TOOL_SCOPES.ORG },
+  flag_kb_conflict: { tool: 'flag_kb_conflict', mutating: true, scope: TOOL_SCOPES.ORG },
+  check_provider_status: { tool: 'check_provider_status', mutating: false, scope: TOOL_SCOPES.ORG },
 } as const;
 
 export function createToolRegistry(): ToolRegistry {

@@ -240,6 +240,7 @@ export function rateLimitByUser(options: AuthenticatedRateLimitOptions): Middlew
       throw new AppError({
         code: 'rate_limited',
         messageKey: 'errors.rate_limited',
+        retryAfterSeconds: result.retryAfterSeconds,
         headers: { 'Retry-After': String(result.retryAfterSeconds) },
       });
     }

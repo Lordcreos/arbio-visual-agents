@@ -9,9 +9,12 @@
  */
 import { createHash } from 'node:crypto';
 import {
+  ActionEvent,
+  GUEST_VISIBLE_EVENT_TYPES,
   GuestCaseResponse,
   GuestCatalog,
   GuestReservationsResponse,
+  GuestUpdatesResponse,
   PublicMessage,
   SaveIntakeDraftRequest,
   SaveIntakeDraftResponse,
@@ -21,6 +24,8 @@ import {
   SubmitIntakeRequest,
   SubmitIntakeResponse,
   Uuid,
+  toPublicUpdate,
+  type PublicUpdate,
   type ToolResult,
 } from '@arbio/contracts';
 import { Hono, type Context } from 'hono';
@@ -32,7 +37,7 @@ import { RateLimiter, rateLimitByUser } from '../rate-limit.js';
 import type { ToolExecutor, ToolPrincipal } from '../tools/types.js';
 import { loadGuestCatalog, sanitizeSummary } from './catalog.js';
 import { listOwnedCaseIds, loadOwnedPublicCase, type GuestScope } from './case-view.js';
-import { GuestCasesResponse, GuestUpdatesQuery, GuestUpdatesResponse, PublicNotice } from './schemas.js';
+import { GuestCasesResponse, GuestUpdatesQuery } from './schemas.js';
 import { CONCIERGE_OUTBOX_DESTINATION, SUBMIT_INTAKE_TOOL } from './submit-intake-tool.js';
 
 export interface GuestRouteDeps {
@@ -122,11 +127,12 @@ export function createGuestRoutes(deps: GuestRouteDeps): Hono<{ Variables: AppVa
         arrival_date: string;
         departure_date: string;
         lifecycle_state: string;
+        guest: { firstName?: unknown; fullName?: unknown } | null;
       }[]
     >`
       select r.id, u.name as unit_name, n.city,
              r.arrival_date::text as arrival_date, r.departure_date::text as departure_date,
-             r.lifecycle_state
+             r.lifecycle_state, r.guest
       from public.reservations r
       join public.units u on u.id = r.unit_id and u.organization_id = r.organization_id
       left join public.property_nodes n
@@ -147,15 +153,24 @@ export function createGuestRoutes(deps: GuestRouteDeps): Hono<{ Variables: AppVa
       order by c.created_at desc
     `;
     const body = GuestReservationsResponse.parse({
-      reservations: reservations.map((r) => ({
-        reservationId: r.id,
-        unitName: r.unit_name,
-        city: r.city,
-        arrivalDate: r.arrival_date,
-        departureDate: r.departure_date,
-        lifecycleState: r.lifecycle_state,
-        openCaseIds: openCases.filter((oc) => oc.reservation_id === r.id).map((oc) => oc.id),
-      })),
+      reservations: reservations.map((r) => {
+        const guestFirstName =
+          typeof r.guest?.firstName === 'string' && r.guest.firstName.trim().length > 0
+            ? r.guest.firstName.trim()
+            : typeof r.guest?.fullName === 'string' && r.guest.fullName.trim().length > 0
+              ? r.guest.fullName.trim().split(/\s+/)[0]
+              : undefined;
+        return {
+          reservationId: r.id,
+          unitName: r.unit_name,
+          city: r.city,
+          arrivalDate: r.arrival_date,
+          departureDate: r.departure_date,
+          lifecycleState: r.lifecycle_state,
+          openCaseIds: openCases.filter((oc) => oc.reservation_id === r.id).map((oc) => oc.id),
+          ...(guestFirstName !== undefined ? { guestFirstName } : {}),
+        };
+      }),
     });
     return c.json(body, 200);
   });
@@ -352,50 +367,76 @@ export function createGuestRoutes(deps: GuestRouteDeps): Hono<{ Variables: AppVa
     const caseId = pathUuid(c, 'caseId');
     const query = GuestUpdatesQuery.parse({
       afterSeq: c.req.query('afterSeq') || undefined,
-      afterEventSeq: c.req.query('afterEventSeq') || undefined,
     });
     const pc = await loadOwnedPublicCase(sql, scope, caseId);
     if (!pc) throw notFound();
 
-    const messages = pc.case.messages.filter((m) => m.seq > query.afterSeq);
-    // Only the guest-safe publicSummary of events is exposed; payload/actor/tool never leave.
-    const eventRows = await sql<{ id: string; seq: string; public_summary: unknown; created_at: Date }[]>`
-      select id, seq::text, public_summary, created_at
+    // Filter to candidate guest-visible event types in SQL, then project strictly through toPublicUpdate (AC17).
+    const candidateTypes: string[] = [...GUEST_VISIBLE_EVENT_TYPES, 'message.sent'];
+    const eventRows = await sql<
+      {
+        id: string;
+        seq: string;
+        organization_id: string;
+        conversation_id: string | null;
+        case_id: string | null;
+        task_id: string | null;
+        run_id: string | null;
+        parent_run_id: string | null;
+        actor: unknown;
+        type: string;
+        target_ref: string | null;
+        tool: string | null;
+        status: string;
+        public_summary: unknown;
+        payload: unknown;
+        case_version: number | null;
+        created_at: Date;
+      }[]
+    >`
+      select
+        id, seq::text, organization_id, conversation_id, case_id, task_id, run_id, parent_run_id,
+        actor, type, target_ref, tool, status, public_summary, payload, case_version, created_at
       from public.action_events
       where case_id = ${caseId}::uuid
         and organization_id = ${scope.organizationId}::uuid
-        and public_summary is not null
-        and seq > ${query.afterEventSeq}
-      order by seq
+        and seq > ${query.afterSeq}
+        and type = any(${candidateTypes})
+      order by seq asc
       limit 200
     `;
-    const notices: PublicNotice[] = [];
-    for (const ev of eventRows) {
-      const summary = ev.public_summary as { key?: unknown; params?: unknown };
-      const parsed = PublicNotice.safeParse({
-        id: ev.id,
-        seq: Number(ev.seq),
-        key: summary.key,
-        params: summary.params ?? {},
-        createdAt: new Date(ev.created_at).toISOString(),
+
+    const updates: PublicUpdate[] = [];
+    for (const row of eventRows) {
+      const parsed = ActionEvent.safeParse({
+        id: row.id,
+        seq: Number(row.seq),
+        organizationId: row.organization_id,
+        conversationId: row.conversation_id,
+        caseId: row.case_id,
+        taskId: row.task_id,
+        runId: row.run_id,
+        parentRunId: row.parent_run_id,
+        actor: row.actor,
+        type: row.type,
+        targetRef: row.target_ref,
+        tool: row.tool,
+        status: row.status,
+        publicSummary: row.public_summary,
+        payload: row.payload ?? {},
+        caseVersion: row.case_version === null ? null : Number(row.case_version),
+        createdAt: new Date(row.created_at).toISOString(),
       });
-      if (parsed.success) notices.push(parsed.data);
+      if (!parsed.success) continue;
+      const update = toPublicUpdate(parsed.data);
+      if (update) updates.push(update);
     }
 
-    const lastMessage = messages.at(-1);
-    const lastNotice = notices.at(-1);
+    const lastUpdate = updates.at(-1);
     return c.json(
       GuestUpdatesResponse.parse({
-        caseId,
-        status: pc.case.status,
-        triage: pc.case.triage,
-        humanInControl: pc.case.humanInControl,
-        version: pc.case.version,
-        updatedAt: pc.case.updatedAt,
-        messages,
-        notices,
-        nextAfterSeq: lastMessage ? lastMessage.seq : query.afterSeq,
-        nextAfterEventSeq: lastNotice ? lastNotice.seq : query.afterEventSeq,
+        updates,
+        nextAfterSeq: lastUpdate ? lastUpdate.seq : query.afterSeq,
       }),
       200,
     );
@@ -492,7 +533,7 @@ export function createGuestRoutes(deps: GuestRouteDeps): Hono<{ Variables: AppVa
 
       // Event last: keeps the per-organization seq lock short.
       const actor = tx.json({ type: 'user', userId: scope.userId, role: 'guest' });
-      const eventPayload = tx.json({ messageId: row.id, channel: body.channel });
+      const eventPayload = tx.json({ messageId: row.id, channel: body.channel, visibility: 'public' });
       await tx`
         insert into public.action_events (
           organization_id, conversation_id, case_id, actor, type, target_ref, status, payload, case_version

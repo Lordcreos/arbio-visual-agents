@@ -2,49 +2,20 @@ import { randomInt } from 'node:crypto';
 import { isIP } from 'node:net';
 import type { Context } from 'hono';
 import { Hono } from 'hono';
-import { z } from 'zod';
-import { MeResponse, ROLE_HOME } from '@arbio/contracts';
+import {
+  MeResponse,
+  OtpEmail,
+  OtpRequestBody,
+  OtpRequestResponse,
+  OtpVerifyBody,
+  OtpVerifyResponse,
+  ROLE_HOME,
+} from '@arbio/contracts';
 import type { ProfileLoader } from '../db.js';
 import { AppError, formatZodIssues } from '../errors.js';
 import { hashIdentifier, type Logger } from '../logger.js';
 import { OtpLockoutStore, RateLimiter } from '../rate-limit.js';
 import { OTP_REQUEST_OUTCOMES, type AuthClient } from './supabase-auth.js';
-
-/**
- * Local auth OTP contracts (proposed for addition to packages/contracts/src/api.ts;
- * packages/contracts is owned by main and not modified by track/backend).
- */
-export const OtpEmailSchema = z.string().trim().toLowerCase().email().max(254);
-
-export const OtpRequestBody = z.object({
-  email: OtpEmailSchema,
-});
-export type OtpRequestBody = z.infer<typeof OtpRequestBody>;
-
-export const OtpRequestResponse = z.object({
-  ok: z.literal(true),
-  messageKey: z.literal('auth.otp.sent_if_registered'),
-});
-export type OtpRequestResponse = z.infer<typeof OtpRequestResponse>;
-
-export const OtpVerifyBody = z.object({
-  email: OtpEmailSchema,
-  code: z
-    .string()
-    .trim()
-    .regex(/^\d{6}$/, 'code must be a 6-digit code'),
-});
-export type OtpVerifyBody = z.infer<typeof OtpVerifyBody>;
-
-export const OtpVerifyResponse = z.object({
-  accessToken: z.string().min(1),
-  refreshToken: z.string().min(1),
-  expiresAt: z.number().int().nullable(),
-  expiresIn: z.number().int().positive(),
-  tokenType: z.literal('bearer'),
-  user: MeResponse,
-});
-export type OtpVerifyResponse = z.infer<typeof OtpVerifyResponse>;
 
 /** Returns the client IP, or null when none can be resolved (callers must not share a fallback key). */
 export type ClientIpResolver = (c: Context) => string | null;
@@ -166,6 +137,7 @@ export function createOtpRoutes(deps: OtpRoutesDeps): Hono<{ Variables: OtpRoute
       throw new AppError({
         code: 'rate_limited',
         messageKey: 'errors.rate_limited',
+        retryAfterSeconds: ipLimit.retryAfterSeconds,
         headers: { 'Retry-After': String(ipLimit.retryAfterSeconds) },
       });
     }
@@ -186,6 +158,7 @@ export function createOtpRoutes(deps: OtpRoutesDeps): Hono<{ Variables: OtpRoute
       throw new AppError({
         code: 'rate_limited',
         messageKey: 'errors.rate_limited',
+        retryAfterSeconds: emailLimit.retryAfterSeconds,
         headers: { 'Retry-After': String(emailLimit.retryAfterSeconds) },
       });
     }
@@ -227,6 +200,7 @@ export function createOtpRoutes(deps: OtpRoutesDeps): Hono<{ Variables: OtpRoute
       throw new AppError({
         code: 'rate_limited',
         messageKey: 'errors.rate_limited',
+        retryAfterSeconds: ipLimit.retryAfterSeconds,
         headers: { 'Retry-After': String(ipLimit.retryAfterSeconds) },
       });
     }
@@ -235,15 +209,16 @@ export function createOtpRoutes(deps: OtpRoutesDeps): Hono<{ Variables: OtpRoute
 
     // If an email is present and already locked, reject immediately before touching GoTrue.
     if (typeof rawBody === 'object' && rawBody !== null && 'email' in rawBody) {
-      const emailCheck = OtpEmailSchema.safeParse((rawBody as { email?: unknown }).email);
+      const emailCheck = OtpEmail.safeParse((rawBody as { email?: unknown }).email);
       if (emailCheck.success) {
         const earlyHash = hashIdentifier(emailCheck.data);
         const earlyLock = lockoutStore.check(earlyHash);
         if (earlyLock.locked) {
           deps.logger.warn('auth.otp.verify_locked', { emailHash: earlyHash }, requestId);
           throw new AppError({
-            code: 'rate_limited',
+            code: 'otp_locked',
             messageKey: 'errors.otp_locked',
+            retryAfterSeconds: earlyLock.retryAfterSeconds,
             headers: { 'Retry-After': String(earlyLock.retryAfterSeconds) },
           });
         }
@@ -264,8 +239,9 @@ export function createOtpRoutes(deps: OtpRoutesDeps): Hono<{ Variables: OtpRoute
     if (lockState.locked) {
       deps.logger.warn('auth.otp.verify_locked', { emailHash }, requestId);
       throw new AppError({
-        code: 'rate_limited',
+        code: 'otp_locked',
         messageKey: 'errors.otp_locked',
+        retryAfterSeconds: lockState.retryAfterSeconds,
         headers: { 'Retry-After': String(lockState.retryAfterSeconds) },
       });
     }
@@ -295,8 +271,8 @@ export function createOtpRoutes(deps: OtpRoutesDeps): Hono<{ Variables: OtpRoute
         requestId,
       );
       throw new AppError({
-        code: 'unauthorized',
-        messageKey: 'errors.invalid_otp',
+        code: 'otp_invalid',
+        messageKey: 'errors.otp_invalid',
         detail: null,
       });
     }

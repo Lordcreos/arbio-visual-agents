@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { ApiError, MeResponse } from '@arbio/contracts';
+import { ApiError, MeResponse, OtpRequestResponse, OtpVerifyResponse } from '@arbio/contracts';
 import { Hono } from 'hono';
 import { createApp } from '../app.js';
 import type { ProfileRecord } from '../db.js';
@@ -7,7 +7,6 @@ import { handleError } from '../errors.js';
 import { createLogger, type LogEntry } from '../logger.js';
 import { OtpLockoutStore, RateLimiter, rateLimitByUser } from '../rate-limit.js';
 import { requireAuth } from './middleware.js';
-import { OtpRequestResponse, OtpVerifyResponse } from './otp-routes.js';
 import { OTP_REQUEST_OUTCOMES, type AuthClient } from './supabase-auth.js';
 
 const ORG_ID = '00000000-0000-4000-a000-000000000001';
@@ -291,7 +290,7 @@ describe('OTP auth proxy routes', () => {
       logs,
     });
 
-    // 5 failed attempts => 401 each
+    // 5 failed attempts => 401 otp_invalid each
     for (let i = 0; i < 5; i += 1) {
       const res = await app.request('/api/auth/otp/verify', {
         method: 'POST',
@@ -299,10 +298,13 @@ describe('OTP auth proxy routes', () => {
         body: JSON.stringify({ email: 'guest.dev@example.com', code: '998877' }),
       });
       expect(res.status).toBe(401);
+      const errBody = ApiError.parse(await res.json());
+      expect(errBody.error.code).toBe('otp_invalid');
+      expect(errBody.error.messageKey).toBe('errors.otp_invalid');
     }
     expect(verifySpy).toHaveBeenCalledTimes(5);
 
-    // 6th attempt — even with mixed-case email and the VALID code — is locked out (429) without invoking GoTrue
+    // 6th attempt — even with mixed-case email and the VALID code — is locked out (429 otp_locked) without invoking GoTrue
     const lockedRes = await app.request('/api/auth/otp/verify', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -310,7 +312,10 @@ describe('OTP auth proxy routes', () => {
     });
     expect(lockedRes.status).toBe(429);
     expect(lockedRes.headers.get('retry-after')).toBeTruthy();
-    expect(ApiError.parse(await lockedRes.json()).error.messageKey).toBe('errors.otp_locked');
+    const lockedErr = ApiError.parse(await lockedRes.json());
+    expect(lockedErr.error.code).toBe('otp_locked');
+    expect(lockedErr.error.messageKey).toBe('errors.otp_locked');
+    expect(lockedErr.error.retryAfterSeconds).toBeGreaterThan(0);
     expect(verifySpy).toHaveBeenCalledTimes(5);
 
     // Advance clock past 15-minute window => valid code now succeeds

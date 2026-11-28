@@ -1,7 +1,11 @@
 import { serve } from '@hono/node-server';
+import { createGeminiModelAdapter } from './agents/model-adapter.js';
 import { createApp } from './app.js';
+import { registerAuditTools } from './audit/tools.js';
 import { createSupabaseAuthClient } from './auth/supabase-auth.js';
 import { withTokenCache } from './auth/token-cache.js';
+import { registerResolutionToolHandlers } from './engine/tool-handlers.js';
+import { createResolutionWorker } from './engine/worker.js';
 import { registerGuestTools } from './guest/submit-intake-tool.js';
 import { createPostgresTransactionRunner, createToolExecutor } from './tools/executor.js';
 import { createToolRegistry } from './tools/registry.js';
@@ -21,11 +25,27 @@ const authClient = withTokenCache(
 
 const toolRegistry = createToolRegistry();
 registerGuestTools(toolRegistry);
+registerResolutionToolHandlers(toolRegistry);
+registerAuditTools(toolRegistry);
 const toolExecutor = createToolExecutor({
   runner: createPostgresTransactionRunner(db.sql),
   registry: toolRegistry,
   logger,
 });
+
+const modelAdapter = createGeminiModelAdapter({
+  apiKey: env.GOOGLE_GENERATIVE_AI_API_KEY,
+  triageModel: env.TRIAGE_MODEL,
+  agentModel: env.AGENT_MODEL,
+});
+
+const resolutionWorker = createResolutionWorker({
+  sql: db.sql,
+  toolExecutor,
+  modelAdapter,
+  logger,
+});
+resolutionWorker.start();
 
 const app = createApp({
   webOrigin: env.WEB_ORIGIN,
@@ -34,6 +54,7 @@ const app = createApp({
   logger,
   trustProxy: env.TRUST_PROXY,
   guest: { sql: db.sql, toolExecutor },
+  audit: { sql: db.sql, toolExecutor, logger },
 });
 
 const server = serve({ fetch: app.fetch, port: env.API_PORT }, (info) => {
@@ -42,6 +63,7 @@ const server = serve({ fetch: app.fetch, port: env.API_PORT }, (info) => {
 
 async function shutdown(signal: string): Promise<void> {
   logger.info('server.shutdown', { signal });
+  resolutionWorker.stop();
   server.close();
   await db.close();
 }

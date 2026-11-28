@@ -595,6 +595,44 @@ describe('tool executor', () => {
     expect(state.idempotency.size).toBe(0);
   });
 
+  it('returns typed not_implemented failure for registered-metadata tools without a handler (v2)', async () => {
+    const { state, runner } = createInMemoryRunner();
+    const registry = createToolRegistry();
+    const executor = createToolExecutor({ runner, registry, logger: createLogger(() => undefined) });
+
+    const res = await executor.executeTool({
+      tool: 'propose_stay_change',
+      idempotencyKey: 'idem-unimpl-001',
+      organizationId: ORG_A,
+      caseId: CASE_A,
+      expectedCaseVersion: 0,
+      actor: { type: 'agent', agentId: 'stays', runId: RUN_1 },
+      input: {
+        caseId: CASE_A,
+        reservationId: RSV_A,
+        kind: 'late_checkout',
+        requested: {
+          checkInAt: null,
+          checkOutAt: '2026-11-30T14:00:00.000Z',
+          arrivalDate: null,
+          departureDate: null,
+        },
+        targetUnitExternalRef: null,
+        consequences: [],
+        rationale: 'Guest asked for late checkout',
+      },
+    });
+
+    expect(res).toEqual({
+      status: 'failed',
+      errorCode: 'not_implemented',
+      message: 'Tool "propose_stay_change" is not implemented',
+      retryable: false,
+    });
+    expect(state.events).toHaveLength(0);
+    expect(state.idempotency.size).toBe(0);
+  });
+
   it('namespaces idempotency keys per actor', async () => {
     const { namespacedIdempotencyKey } = await import('./executor.js');
     const a = namespacedIdempotencyKey({ type: 'user', userId: GUEST_USER }, 'same-key-123');

@@ -15,6 +15,7 @@ import {
   GuestCaseResponse,
   GuestCatalog,
   GuestReservationsResponse,
+  GuestUpdatesResponse,
   SaveIntakeDraftResponse,
   SendMessageResponse,
   SubmitIntakeResponse,
@@ -25,7 +26,6 @@ import { createDatabase, type Database } from '../db.js';
 import { createLogger } from '../logger.js';
 import { createPostgresTransactionRunner, createToolExecutor } from '../tools/executor.js';
 import { createToolRegistry } from '../tools/registry.js';
-import { GuestUpdatesResponse } from './schemas.js';
 import { registerGuestTools } from './submit-intake-tool.js';
 
 const DATABASE_URL = process.env.DATABASE_URL || 'postgresql://postgres:postgres@127.0.0.1:56322/postgres';
@@ -497,20 +497,17 @@ describe.skipIf(!reachable)('WP-B4 guest routes against local Postgres', () => {
     expect(res.status).toBe(200);
     const json = await res.json();
     const updates = GuestUpdatesResponse.parse(json);
-    expect(updates.messages.map((m) => m.id)).toContain(sent.message.id);
-    expect(updates.notices.map((n) => n.key)).toContain('guest.updates.intake_submitted');
+    expect(updates.updates.some((u) => u.kind === 'message')).toBe(true);
+    expect(updates.updates.some((u) => u.kind === 'case_changed')).toBe(true);
+    expect(updates.nextAfterSeq).toBeGreaterThan(0);
     expectNoInternalFields(json, [INTERNAL_NOTE, WAITING_REASON]);
 
     const after = GuestUpdatesResponse.parse(
       await (
-        await call(
-          'a',
-          'GET',
-          `/api/guest/cases/${targetCase}/updates?afterSeq=${updates.nextAfterSeq}&afterEventSeq=${updates.nextAfterEventSeq}`,
-        )
+        await call('a', 'GET', `/api/guest/cases/${targetCase}/updates?afterSeq=${updates.nextAfterSeq}`)
       ).json(),
     );
-    expect(after.messages).toEqual([]);
-    expect(after.notices).toEqual([]);
+    expect(after.updates).toEqual([]);
+    expect(after.nextAfterSeq).toBe(updates.nextAfterSeq);
   });
 });

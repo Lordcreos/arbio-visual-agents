@@ -1,8 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { ApiError, MeResponse } from '@arbio/contracts';
+import { ApiError, MeResponse, OtpRequestResponse, OtpVerifyResponse } from '@arbio/contracts';
 import { createApp } from './app.js';
-import { OtpRequestResponse, OtpVerifyResponse } from './auth/otp-routes.js';
 import { createSupabaseAuthClient } from './auth/supabase-auth.js';
 import { createDatabase, type Database } from './db.js';
 import { createLogger } from './logger.js';
@@ -241,14 +240,14 @@ describe.skipIf(!reachable)('integration against local Supabase (Auth + Postgres
     expect(forgedRes.status).toBe(401);
     expect(ApiError.parse(await forgedRes.json()).error.code).toBe('unauthorized');
 
-    // Verify wrong OTP code is rejected with 401 against real GoTrue
+    // Verify wrong OTP code is rejected with 401 otp_invalid against real GoTrue
     const wrongOtpRes = await app.request('/api/auth/otp/verify', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ email: `nonexistent-${ephemeralTag}@example.com`, code: '998877' }),
     });
     expect(wrongOtpRes.status).toBe(401);
-    expect(ApiError.parse(await wrongOtpRes.json()).error.code).toBe('unauthorized');
+    expect(ApiError.parse(await wrongOtpRes.json()).error.code).toBe('otp_invalid');
 
     // 2. If Mailpit received a fresh code (not within GoTrue's 60s resend cooldown from a prior run),
     //    verify it end-to-end and test /api/me + /api/audit/* with the real Supabase JWT!

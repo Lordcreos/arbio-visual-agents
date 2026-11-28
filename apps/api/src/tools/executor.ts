@@ -573,13 +573,13 @@ export function createToolExecutor(deps: ToolExecutorDeps): ToolExecutor {
         };
       }
 
-      // 5. Ensure handler is registered
+      // 5. Ensure handler is registered (unimplemented tools fail cleanly, never a fake success)
       const registered = deps.registry.get(toolName);
       if (!registered) {
         return {
           status: 'failed',
-          errorCode: 'tool_not_implemented',
-          message: `Tool "${toolName}" is not registered`,
+          errorCode: 'not_implemented',
+          message: `Tool "${toolName}" is not implemented`,
           retryable: false,
         };
       }

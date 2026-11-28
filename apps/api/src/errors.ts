@@ -13,6 +13,8 @@ export const API_ERROR_HTTP_STATUS: Readonly<Record<ApiErrorCode, ContentfulStat
   conflict: 409,
   invalid: 400,
   rate_limited: 429,
+  otp_invalid: 401,
+  otp_locked: 429,
   config_missing: 500,
   upstream_failed: 502,
   internal: 500,
@@ -24,6 +26,7 @@ export interface AppErrorOptions {
   detail?: string | null;
   status?: ContentfulStatusCode;
   currentVersion?: number | null;
+  retryAfterSeconds?: number | null;
   headers?: Record<string, string>;
 }
 
@@ -37,6 +40,7 @@ export class AppError extends Error {
   readonly messageKey: string;
   readonly detail: string | null;
   readonly currentVersion: number | null | undefined;
+  readonly retryAfterSeconds: number | null | undefined;
   readonly headers: Record<string, string> | undefined;
 
   constructor(options: AppErrorOptions) {
@@ -47,6 +51,7 @@ export class AppError extends Error {
     this.messageKey = options.messageKey ?? `errors.${options.code}`;
     this.detail = options.detail ?? null;
     this.currentVersion = options.currentVersion;
+    this.retryAfterSeconds = options.retryAfterSeconds;
     this.headers = options.headers;
   }
 
@@ -57,6 +62,9 @@ export class AppError extends Error {
         messageKey: this.messageKey,
         detail: this.detail,
         ...(this.currentVersion !== undefined ? { currentVersion: this.currentVersion } : {}),
+        ...(this.retryAfterSeconds !== undefined
+          ? { retryAfterSeconds: this.retryAfterSeconds }
+          : {}),
       },
     });
   }

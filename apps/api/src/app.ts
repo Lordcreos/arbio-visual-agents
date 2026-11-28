@@ -15,6 +15,7 @@ import type { AuthClient } from './auth/supabase-auth.js';
 import type { ProfileLoader } from './db.js';
 import { AppError, handleError, handleNotFound, sendAppError } from './errors.js';
 import { createLogger, type Logger } from './logger.js';
+import { createAuditRoutes, type AuditRouteDeps } from './audit/routes.js';
 import { createGuestRoutes, type GuestRouteDeps } from './guest/routes.js';
 import { RateLimiter, type OtpLockoutStore } from './rate-limit.js';
 
@@ -38,6 +39,8 @@ export interface CreateAppDeps {
   otpSleep?: (ms: number) => Promise<void>;
   /** Guest domain routes (WP-B4). Omitted in auth-only unit tests. */
   guest?: GuestRouteDeps;
+  /** Auditor domain routes (WP-B7). Omitted in auth-only unit tests. */
+  audit?: AuditRouteDeps;
   /** Per-IP limit on authenticated API routes, applied before token verification (default 300/min). */
   apiIpLimiter?: RateLimiter;
 }
@@ -143,6 +146,7 @@ export function createApp(deps: CreateAppDeps): Hono<{ Variables: AppVariables }
       throw new AppError({
         code: 'rate_limited',
         messageKey: 'errors.rate_limited',
+        retryAfterSeconds: result.retryAfterSeconds,
         headers: { 'Retry-After': String(result.retryAfterSeconds) },
       });
     }
@@ -178,6 +182,9 @@ export function createApp(deps: CreateAppDeps): Hono<{ Variables: AppVariables }
 
   if (deps.guest) {
     app.route('/api/guest', createGuestRoutes(deps.guest));
+  }
+  if (deps.audit) {
+    app.route('/api/audit', createAuditRoutes(deps.audit));
   }
 
   // Uniform error & 404 responses (ApiError contract, never leaks stack traces)
