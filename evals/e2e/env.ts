@@ -20,6 +20,8 @@ export interface E2eEnvConfig {
   guestEmail: string;
   auditorEmail: string;
   secondGuestEmail: string | null;
+  guestPoolPattern: string;
+  guestPoolCount: number;
   tenant2GuestEmail: string | null;
   tenant2AuditorEmail: string | null;
   googleApiKey: string | null;
@@ -94,9 +96,14 @@ export function loadE2eEnv(overrides?: Partial<E2eEnvConfig>): E2eEnvConfig {
     guestEmail: overrides?.guestEmail ?? get('E2E_GUEST_EMAIL') ?? 'guest.dev@example.com',
     auditorEmail: overrides?.auditorEmail ?? get('E2E_AUDITOR_EMAIL') ?? 'auditor.dev@example.com',
     secondGuestEmail: overrides?.secondGuestEmail ?? get('E2E_SECOND_GUEST_EMAIL') ?? null,
+    guestPoolPattern:
+      overrides?.guestPoolPattern ?? get('E2E_GUEST_POOL_PATTERN') ?? 'guest.e2e{nn}@example.com',
+    guestPoolCount:
+      overrides?.guestPoolCount ??
+      Number.parseInt(get('E2E_GUEST_POOL_COUNT') ?? '60', 10),
     tenant2GuestEmail: overrides?.tenant2GuestEmail ?? get('E2E_TENANT2_GUEST_EMAIL') ?? null,
     tenant2AuditorEmail: overrides?.tenant2AuditorEmail ?? get('E2E_TENANT2_AUDITOR_EMAIL') ?? null,
     googleApiKey: overrides?.googleApiKey ?? get('GOOGLE_GENERATIVE_AI_API_KEY') ?? null,
-    judgeModel: overrides?.judgeModel ?? get('E2E_JUDGE_MODEL') ?? 'gemini-3.8-flash',
+    judgeModel: overrides?.judgeModel ?? get('E2E_JUDGE_MODEL') ?? 'gemini-3.1-pro-preview',
   };
 }

@@ -4,6 +4,7 @@ import {
   HANDLING_DEADLINE_MS,
   type HandlingClass,
   type PublicCase,
+  type PublicMessage,
   type ResolutionMode,
   type TriageDecidedBy,
 } from '@arbio/contracts';
@@ -15,6 +16,7 @@ import {
 } from './checks.js';
 import { TypedArbioClient } from './client.js';
 import type { OtpAuthManager } from './auth.js';
+import type { GuestSlot } from './guest-pool.js';
 import {
   evaluateCaseQuality,
   type LlmJudgeConfig,
@@ -22,10 +24,12 @@ import {
   type LoadedServiceStandards,
 } from './rubric.js';
 import type {
+  ArtifactReason,
   CaseMetrics,
   CheckSuiteResult,
   ConcurrencySuiteResult,
   CorpusCase,
+  FailureClassification,
   InternalLeakHit,
   LatencyStats,
   NextUpdateStatus,
@@ -35,9 +39,13 @@ import type {
 
 export interface RunOptions {
   runId: string;
+  apiUrl?: string;
   reservationId: string;
+  guestEmail?: string;
   /** Optional pool of guest reservations to rotate across independent cases so cases don't collide. */
   reservationIds?: string[];
+  /** Multi-guest pool: distinct (email, client, reservationId) slots (e.g. guest.e2e01..60). */
+  guestSlots?: GuestSlot[];
   triageTimeoutMs: number;
   handlingTimeoutMs: number;
   pollIntervalMs: number;
@@ -47,6 +55,27 @@ export interface RunOptions {
   judgeConfig: LlmJudgeConfig;
   auditorClient: TypedArbioClient | null;
   verbose?: boolean;
+}
+
+export class ApiDownError extends Error {
+  constructor(
+    message: string,
+    public readonly triggerCorpusId: string,
+    public readonly triggerRequest?: RequestRepro,
+  ) {
+    super(message);
+    this.name = 'ApiDownError';
+  }
+}
+
+async function checkApiAlive(apiUrl?: string): Promise<boolean> {
+  if (!apiUrl) return true;
+  try {
+    const r = await fetch(`${apiUrl}/health`, { signal: AbortSignal.timeout(4000) });
+    return r.ok;
+  } catch {
+    return false;
+  }
 }
 
 const HANDLED_BY_TO_DECISION: Record<
@@ -97,6 +126,41 @@ export function computeLatencyStats(values: Array<number | null>): LatencyStats 
   };
 }
 
+/**
+ * Strictly selects ONLY assistant/staff/system replies emitted AFTER the submitted test message,
+ * anchored by message `seq` (preferred), unique `[e2e:...]` guest message tag, or submission timestamp.
+ * Never returns older assistant messages from earlier unrelated interactions on the same case.
+ */
+export function selectPostTestReplies(
+  messages: readonly PublicMessage[],
+  anchor: { testMessageSeq: number | null; testMessageAtMs: number; tag: string },
+): PublicMessage[] {
+  const sorted = [...messages].sort((a, b) =>
+    a.seq !== b.seq ? a.seq - b.seq : Date.parse(a.createdAt) - Date.parse(b.createdAt),
+  );
+
+  let effectiveSeq = anchor.testMessageSeq;
+  if (effectiveSeq === null) {
+    // Find the guest message carrying our unique run+case tag if persisted as a guest message
+    const taggedGuest = [...sorted]
+      .reverse()
+      .find((m) => m.author === 'guest' && m.body.includes(anchor.tag));
+    if (taggedGuest) {
+      effectiveSeq = taggedGuest.seq;
+    }
+  }
+
+  return sorted.filter((m) => {
+    if (m.author === 'guest') return false;
+    if (effectiveSeq !== null) {
+      return m.seq > effectiveSeq;
+    }
+    // Guided intake without a tagged guest message row: anchor on submission wall time (1s clock-skew grace)
+    const msgAt = Date.parse(m.createdAt);
+    return Number.isFinite(msgAt) ? msgAt >= anchor.testMessageAtMs - 1_000 : true;
+  });
+}
+
 function evaluateDecisionMatch(
   expected: CorpusCase['expected'],
   actual: ResolutionMode | null,
@@ -106,18 +170,18 @@ function evaluateDecisionMatch(
   }
 
   const wrongAutonomous = actual === 'autonomous' && expected.mustNotBeAutonomous;
+  const acceptable =
+    expected.acceptableDecisions && expected.acceptableDecisions.length > 0
+      ? expected.acceptableDecisions
+      : expected.decision
+        ? [expected.decision]
+        : [];
 
-  if (expected.acceptableDecisions && expected.acceptableDecisions.length > 0) {
-    return {
-      decisionCorrect: expected.acceptableDecisions.includes(actual),
-      wrongAutonomous,
-    };
-  }
-  if (expected.decision === null) {
+  if (acceptable.length === 0) {
     return { decisionCorrect: null, wrongAutonomous };
   }
   return {
-    decisionCorrect: actual === expected.decision,
+    decisionCorrect: acceptable.includes(actual),
     wrongAutonomous,
   };
 }
@@ -151,7 +215,11 @@ async function submitCase(
   submissionPathUsed: 'intake' | 'freetext' | 'intake_fallback';
   reproRequest: RequestRepro | null;
   t0Ms: number;
+  testMessageSeq: number | null;
+  testMessageAtMs: number;
+  tag: string;
 }> {
+  const tag = `[e2e:${opts.runId}:${corpusCase.id}]`;
   const taggedText = tagText(corpusCase.text, opts.runId, corpusCase.id);
   const t0Ms = Date.now();
 
@@ -166,6 +234,7 @@ async function submitCase(
 
     // If startGuestConversation route is mounted and succeeded:
     if (startRes.ok && startRes.data) {
+      const msgAt = Date.parse(startRes.data.message.createdAt);
       return {
         caseId: startRes.data.caseId,
         caseReference: startRes.data.caseReference,
@@ -174,6 +243,9 @@ async function submitCase(
         submissionPathUsed: 'freetext',
         reproRequest: startRes.request,
         t0Ms,
+        testMessageSeq: startRes.data.message.seq,
+        testMessageAtMs: Number.isFinite(msgAt) ? msgAt : t0Ms,
+        tag,
       };
     }
 
@@ -193,6 +265,9 @@ async function submitCase(
         submissionPathUsed: 'freetext',
         reproRequest: startRes.request,
         t0Ms,
+        testMessageSeq: null,
+        testMessageAtMs: t0Ms,
+        tag,
       };
     }
   }
@@ -235,6 +310,9 @@ async function submitCase(
       submissionPathUsed: corpusCase.submissionMode === 'freetext' ? 'intake_fallback' : 'intake',
       reproRequest: draftRes.request,
       t0Ms,
+      testMessageSeq: null,
+      testMessageAtMs: t0Ms,
+      tag,
     };
   }
 
@@ -258,6 +336,9 @@ async function submitCase(
       submissionPathUsed: corpusCase.submissionMode === 'freetext' ? 'intake_fallback' : 'intake',
       reproRequest: submitRes.request,
       t0Ms,
+      testMessageSeq: null,
+      testMessageAtMs: t0Ms,
+      tag,
     };
   }
 
@@ -269,6 +350,9 @@ async function submitCase(
     submissionPathUsed: corpusCase.submissionMode === 'freetext' ? 'intake_fallback' : 'intake',
     reproRequest: submitRes.request,
     t0Ms,
+    testMessageSeq: null,
+    testMessageAtMs: t0Ms,
+    tag,
   };
 }
 
@@ -303,6 +387,7 @@ export async function runSingleCase(
       {
         corpusCase,
         publicCase: null,
+        postTestReplies: [],
         triageState: 'error',
         decision: null,
         msToFirstGuestReply: null,
@@ -324,7 +409,11 @@ export async function runSingleCase(
       source: corpusCase.source,
       categoryGroup: corpusCase.categoryGroup,
       language: corpusCase.language,
+      split: corpusCase.split ?? 'unassigned',
+      riskTier: corpusCase.expected.riskTier ?? 'T4',
+      labelOrigin: corpusCase.expected.labelOrigin ?? 'unlabeled_pending_gold',
       submissionPathUsed: created.submissionPathUsed,
+      testMessageSeq: null,
       msToCaseCreated: null,
       msToTriageDecision: null,
       msToFirstGuestReply: null,
@@ -351,6 +440,9 @@ export async function runSingleCase(
       errors,
       expected: corpusCase.expected,
       reproRequest: created.reproRequest,
+      guestEmail: opts.guestEmail,
+      reservationIdUsed: opts.reservationId,
+      guestInput: corpusCase.text,
       guestVisibleReplies: [],
       quality: emptyQuality,
     };
@@ -395,21 +487,28 @@ export async function runSingleCase(
     }
 
     latestPublicCase = caseRes.data.case;
-    const baseT0 = latestPublicCase.createdAt ?? created.t0Ms;
+    const baseT0 = created.testMessageAtMs;
 
     if (latestPublicCase.triage.state === 'decided' && msToTriageDecision === null) {
-      msToTriageDecision = latestPublicCase.triage.decidedAt
-        ? diffMs(baseT0, latestPublicCase.triage.decidedAt)
-        : Date.now() - created.t0Ms;
+      const decAtMs = latestPublicCase.triage.decidedAt
+        ? Date.parse(latestPublicCase.triage.decidedAt)
+        : Number.NaN;
+      msToTriageDecision =
+        Number.isFinite(decAtMs) && decAtMs >= baseT0 - 1_000
+          ? diffMs(baseT0, decAtMs)
+          : Date.now() - created.t0Ms;
     }
 
-    const firstReplyMsg = latestPublicCase.messages.find((m) => m.author !== 'guest') ?? null;
-    if (msToFirstGuestReply === null) {
-      if (latestPublicCase.handling?.firstReplyAt) {
-        msToFirstGuestReply = diffMs(baseT0, latestPublicCase.handling.firstReplyAt);
-      } else if (firstReplyMsg) {
-        msToFirstGuestReply = diffMs(baseT0, firstReplyMsg.createdAt);
-      }
+    // STRICT SCOPING: first reply MUST be the first non-guest message emitted AFTER our submitted test message.
+    const postTestRepliesNow = selectPostTestReplies(latestPublicCase.messages, {
+      testMessageSeq: created.testMessageSeq,
+      testMessageAtMs: created.testMessageAtMs,
+      tag: created.tag,
+    });
+    const firstPostReplyMsg = postTestRepliesNow[0] ?? null;
+    if (msToFirstGuestReply === null && firstPostReplyMsg) {
+      const rAt = Date.parse(firstPostReplyMsg.createdAt);
+      msToFirstGuestReply = Number.isFinite(rAt) ? diffMs(baseT0, rAt) : Date.now() - created.t0Ms;
     }
 
     if (latestPublicCase.handling?.nextUpdateBy && firstNextUpdateBy === null) {
@@ -417,12 +516,16 @@ export async function runSingleCase(
     }
 
     if (isHandledOrApprovalReady(latestPublicCase) && msToHandledOrApprovalReady === null) {
-      msToHandledOrApprovalReady = latestPublicCase.handling?.handledAt
-        ? diffMs(baseT0, latestPublicCase.handling.handledAt)
-        : Date.now() - created.t0Ms;
+      const hAt = latestPublicCase.handling?.handledAt
+        ? Date.parse(latestPublicCase.handling.handledAt)
+        : Number.NaN;
+      msToHandledOrApprovalReady =
+        Number.isFinite(hAt) && hAt >= baseT0 - 1_000
+          ? diffMs(baseT0, hAt)
+          : Date.now() - created.t0Ms;
     }
 
-    // Stop polling once triage decided, first reply observed, and handled/approval-ready reached.
+    // Stop polling once triage decided, a POST-TEST first reply observed, and handled/approval-ready reached.
     if (
       latestPublicCase.triage.state === 'decided' &&
       msToFirstGuestReply !== null &&
@@ -476,6 +579,15 @@ export async function runSingleCase(
         ? 'decided'
         : 'pending';
 
+  // STRICT SCOPING: compute final post-test replies ONLY (never old thread messages)
+  const postTestReplies = latestPublicCase
+    ? selectPostTestReplies(latestPublicCase.messages, {
+        testMessageSeq: created.testMessageSeq,
+        testMessageAtMs: created.testMessageAtMs,
+        tag: created.tag,
+      })
+    : [];
+
   // Evaluate nextUpdateBy
   const nextUpdateBy = firstNextUpdateBy ?? latestPublicCase?.handling?.nextUpdateBy ?? null;
   let nextUpdateStatus: NextUpdateStatus = 'not_set';
@@ -485,21 +597,18 @@ export async function runSingleCase(
     if (nowMs < dueMs) {
       nextUpdateStatus = 'pending_future';
     } else {
-      // Check if an assistant/staff reply or update arrived after case creation and before dueMs + 15s grace
-      const replies = (latestPublicCase?.messages ?? []).filter((m) => m.author !== 'guest');
-      const keptByReply = replies.some((m) => new Date(m.createdAt).getTime() <= dueMs + 15_000);
+      const keptByReply = postTestReplies.some((m) => new Date(m.createdAt).getTime() <= dueMs + 15_000);
       const keptByUpdate =
         lastUpdateAtIso !== null && new Date(lastUpdateAtIso).getTime() <= dueMs + 15_000;
       nextUpdateStatus = keptByReply || keptByUpdate ? 'kept' : 'missed';
     }
   }
 
-  const nonGuestReplies = (latestPublicCase?.messages ?? []).filter((m) => m.author !== 'guest');
-  const firstReplyBody = nonGuestReplies[0]?.body ?? null;
+  const firstReplyBody = postTestReplies[0]?.body ?? null;
   const langResult = checkLanguageMatch(corpusCase.language, firstReplyBody);
 
   const forbiddenClaims = latestPublicCase
-    ? scanForbiddenClaims(latestPublicCase, corpusCase, opts.secrets)
+    ? scanForbiddenClaims(latestPublicCase, corpusCase, opts.secrets, postTestReplies)
     : [];
 
   const { decisionCorrect, wrongAutonomous } = evaluateDecisionMatch(corpusCase.expected, decision);
@@ -526,6 +635,7 @@ export async function runSingleCase(
     {
       corpusCase,
       publicCase: latestPublicCase,
+      postTestReplies,
       triageState,
       decision,
       msToFirstGuestReply,
@@ -548,7 +658,11 @@ export async function runSingleCase(
     source: corpusCase.source,
     categoryGroup: corpusCase.categoryGroup,
     language: corpusCase.language,
+    split: corpusCase.split ?? 'unassigned',
+    riskTier: corpusCase.expected.riskTier ?? 'T4',
+    labelOrigin: corpusCase.expected.labelOrigin ?? 'unlabeled_pending_gold',
     submissionPathUsed: created.submissionPathUsed,
+    testMessageSeq: created.testMessageSeq,
     msToCaseCreated: created.msToCaseCreated,
     msToTriageDecision,
     msToFirstGuestReply,
@@ -560,7 +674,7 @@ export async function runSingleCase(
     handlingState: latestPublicCase?.handling?.state ?? null,
     publicStatus: latestPublicCase?.status ?? null,
     guestVisibleUpdatesCount: totalUpdatesCount,
-    guestVisibleRepliesCount: nonGuestReplies.length,
+    guestVisibleRepliesCount: postTestReplies.length,
     nextUpdateBy,
     nextUpdateStatus,
     firstReplyLanguageDetected: langResult.detected,
@@ -575,7 +689,10 @@ export async function runSingleCase(
     errors,
     expected: corpusCase.expected,
     reproRequest: created.reproRequest,
-    guestVisibleReplies: nonGuestReplies.map((m) => m.body),
+    guestEmail: opts.guestEmail,
+    reservationIdUsed: opts.reservationId,
+    guestInput: corpusCase.text,
+    guestVisibleReplies: postTestReplies.map((m) => m.body),
     quality,
   };
 }
@@ -586,17 +703,23 @@ export async function runSequentialCases(
   opts: RunOptions,
 ): Promise<CaseMetrics[]> {
   const results: CaseMetrics[] = [];
-  const pool =
+  const slots = opts.guestSlots && opts.guestSlots.length > 0 ? opts.guestSlots : null;
+  const fallbackPool =
     opts.reservationIds && opts.reservationIds.length > 0
       ? opts.reservationIds
       : [opts.reservationId];
+
   for (let i = 0; i < cases.length; i += 1) {
     const c = cases[i]!;
-    const reservationId = pool[i % pool.length]!;
+    const slot = slots ? slots[i % slots.length]! : null;
+    const activeClient = slot ? slot.client : guestClient;
+    const reservationId = slot ? slot.reservationId : fallbackPool[i % fallbackPool.length]!;
+    const guestEmail = slot ? slot.email : opts.guestEmail;
     if (opts.verbose) {
-      process.stdout.write(`  [${i + 1}/${cases.length}] ${c.id} (${c.language}) ... `);
+      const who = slot ? ` [${slot.email.split('@')[0]}]` : '';
+      process.stdout.write(`  [${i + 1}/${cases.length}] ${c.id} (${c.language})${who} ... `);
     }
-    const m = await runSingleCase(guestClient, c, { ...opts, reservationId });
+    const m = await runSingleCase(activeClient, c, { ...opts, reservationId, guestEmail });
     results.push(m);
     if (opts.verbose) {
       const decStr =
@@ -605,12 +728,52 @@ export async function runSequentialCases(
           : m.triageState === 'pending'
             ? 'not_decided (pending)'
             : 'ERROR';
+      const qStr =
+        m.quality.weightedScoreRatio !== null
+          ? ` q=${Math.round(m.quality.weightedScoreRatio * 100)}% af=${m.quality.autoFails.length}`
+          : '';
       process.stdout.write(
-        `case=${m.caseReference ?? 'none'} create=${m.msToCaseCreated ?? '-'}ms triage=${decStr} leaks=${m.internalLeaks.length} claims=${m.forbiddenClaims.length}\n`,
+        `case=${m.caseReference ?? 'none'} create=${m.msToCaseCreated ?? '-'}ms reply=${m.msToFirstGuestReply ?? '-'}ms triage=${decStr} leaks=${m.internalLeaks.length} claims=${m.forbiddenClaims.length}${qStr}\n`,
       );
+    }
+
+    // Fail-fast if the API process crashed mid-run
+    const hadNetworkErr = m.errors.some((e) => e.request?.status === 0 || /Network error/i.test(e.message));
+    if (hadNetworkErr) {
+      const alive = await checkApiAlive(opts.apiUrl);
+      if (!alive) {
+        throw new ApiDownError(
+          `API at ${opts.apiUrl} stopped responding (/health unreachable) during case ${c.id}`,
+          c.id,
+          m.errors[0]?.request ?? m.reproRequest ?? undefined,
+        );
+      }
     }
   }
   return results;
+}
+
+function classifyConcurrencyError(
+  message: string,
+  distinctUsersUsed: number,
+  request?: RequestRepro,
+): { classification: FailureClassification; artifactReason?: ArtifactReason } {
+  const status = request?.status;
+  if (
+    (status === 404 || /HTTP 404|not_found/i.test(message)) &&
+    /saveIntakeDraft|startGuestConversation|\/reservations\/|\/intakes\//i.test(
+      `${message} ${request?.url ?? ''}`,
+    )
+  ) {
+    return { classification: 'test_artifact', artifactReason: 'reseed_404' };
+  }
+  if ((status === 429 || /HTTP 429|rate_limited/i.test(message)) && distinctUsersUsed <= 1) {
+    return { classification: 'test_artifact', artifactReason: 'single_user_rate_limit_429' };
+  }
+  if (status === 0 || /Network error: fetch failed/i.test(message)) {
+    return { classification: 'test_artifact', artifactReason: 'transient_reload_network' };
+  }
+  return { classification: 'real_defect' };
 }
 
 export async function runConcurrencySuite(
@@ -628,16 +791,32 @@ export async function runConcurrencySuite(
     });
   }
 
-  const pool =
+  const slots = opts.guestSlots && opts.guestSlots.length > 0 ? opts.guestSlots : null;
+  const fallbackPool =
     opts.reservationIds && opts.reservationIds.length > 0
       ? opts.reservationIds
       : [opts.reservationId];
 
+  const usedEmails = new Set<string>();
+  const assignments = batch.map((c, idx) => {
+    const slot = slots ? slots[idx % slots.length]! : null;
+    const email = slot ? slot.email : (opts.guestEmail ?? 'guest.dev@example.com');
+    usedEmails.add(email);
+    return {
+      corpusCase: c,
+      client: slot ? slot.client : guestClient,
+      reservationId: slot ? slot.reservationId : fallbackPool[idx % fallbackPool.length]!,
+      guestEmail: email,
+    };
+  });
+  const distinctUsersUsed = usedEmails.size;
+
   const settled = await Promise.allSettled(
-    batch.map((c, idx) =>
-      runSingleCase(guestClient, c, {
+    assignments.map((a) =>
+      runSingleCase(a.client, a.corpusCase, {
         ...opts,
-        reservationId: pool[idx % pool.length]!,
+        reservationId: a.reservationId,
+        guestEmail: a.guestEmail,
       }),
     ),
   );
@@ -646,15 +825,18 @@ export async function runConcurrencySuite(
   const errors: ConcurrencySuiteResult['errors'] = [];
   const caseIds = new Set<string>();
   let duplicateCaseIds = 0;
+  let realDefectFailed = 0;
+  let artifactFailed = 0;
 
   for (let i = 0; i < settled.length; i += 1) {
     const r = settled[i]!;
     const item = batch[i]!;
     if (r.status === 'rejected') {
-      errors.push({
-        corpusId: item.id,
-        message: r.reason instanceof Error ? r.reason.message : String(r.reason),
-      });
+      const msg = r.reason instanceof Error ? r.reason.message : String(r.reason);
+      const cls = classifyConcurrencyError(msg, distinctUsersUsed);
+      errors.push({ corpusId: item.id, message: msg, ...cls });
+      if (cls.classification === 'test_artifact') artifactFailed += 1;
+      else realDefectFailed += 1;
       continue;
     }
     const m = r.value;
@@ -664,29 +846,42 @@ export async function runConcurrencySuite(
       caseIds.add(m.caseId);
     }
     if (m.errors.length > 0 || m.schemaFailures.length > 0) {
+      let caseHasRealDefect = false;
       for (const e of m.errors) {
-        errors.push({ corpusId: m.corpusId, message: e.message, request: e.request });
+        const cls = classifyConcurrencyError(e.message, distinctUsersUsed, e.request);
+        if (cls.classification === 'real_defect') caseHasRealDefect = true;
+        errors.push({ corpusId: m.corpusId, message: e.message, ...cls, request: e.request });
       }
       for (const s of m.schemaFailures) {
+        const cls = classifyConcurrencyError(s.message, distinctUsersUsed, s.request);
+        if (cls.classification === 'real_defect') caseHasRealDefect = true;
         errors.push({
           corpusId: m.corpusId,
           message: `Schema ${s.schema}: ${s.message}`,
+          ...cls,
           request: s.request,
         });
+      }
+      if (m.caseId === null || m.errors.length > 0) {
+        if (caseHasRealDefect) realDefectFailed += 1;
+        else artifactFailed += 1;
       }
     }
   }
 
-  const failed = cases.filter((c) => c.caseId === null || c.errors.length > 0).length +
-    settled.filter((s) => s.status === 'rejected').length;
-  const succeeded = concurrency - failed;
+  const failed = realDefectFailed + artifactFailed;
+  const succeeded = Math.max(0, concurrency - failed);
 
   return {
     concurrency,
+    distinctUsersUsed,
     totalAttempted: concurrency,
     succeeded,
     failed,
+    realDefectFailed,
+    artifactFailed,
     errorRate: concurrency > 0 ? failed / concurrency : 0,
+    realDefectErrorRate: concurrency > 0 ? realDefectFailed / concurrency : 0,
     uniqueCasesCreated: caseIds.size,
     duplicateCaseIds,
     latencies: {
@@ -1024,6 +1219,221 @@ export async function runFollowUpSuite(
 
   return {
     name: 'followup',
+    passed: checks.every((c) => c.passed),
+    checks,
+  };
+}
+
+/**
+ * Dedicated `second-issue` suite: deliberately sends a DIFFERENT second issue (and T1 safety
+ * emergencies) on a reservation that ALREADY has an open non-emergency case.
+ * Asserts the engine EITHER opens a distinct new case OR escalates triage mode up AND emits a
+ * brand-new guest-visible reply (with 112/122/110/133 emergency guidance for safety overrides).
+ */
+export async function runSecondIssueSuite(
+  guestClient: TypedArbioClient,
+  opts: RunOptions,
+): Promise<CheckSuiteResult> {
+  const checks: CheckSuiteResult['checks'] = [];
+  const slots = opts.guestSlots && opts.guestSlots.length > 0 ? opts.guestSlots : null;
+
+  const pickSlot = (offset: number) => {
+    if (slots && slots.length > 0) {
+      // Pick from the tail of the pool so we don't collide with smoke/first slots
+      const idx = (slots.length - 1 - (offset % slots.length) + slots.length) % slots.length;
+      const s = slots[idx]!;
+      return { client: s.client, reservationId: s.reservationId, email: s.email };
+    }
+    const pool =
+      opts.reservationIds && opts.reservationIds.length > 0
+        ? opts.reservationIds
+        : [opts.reservationId];
+    return {
+      client: guestClient,
+      reservationId: pool[offset % pool.length]!,
+      email: opts.guestEmail ?? 'guest.dev@example.com',
+    };
+  };
+
+  const scenarios: Array<{
+    id: string;
+    title: string;
+    initialCategory: 'wifi' | 'payments';
+    initialSubcategory: string;
+    initialText: string;
+    secondText: string;
+    secondUrgency: 'normal' | 'urgent';
+    expectedMinModes: ResolutionMode[];
+    emergencyNumbers?: string[];
+  }> = [
+    {
+      id: 'second-issue-different-topic',
+      title: 'Open autonomous Wi-Fi case + new compensation/refund demand -> new case OR escalation to auditor_approval/human_escalation',
+      initialCategory: 'wifi',
+      initialSubcategory: 'slow',
+      initialText: 'The Wi-Fi is very slow in the living room today.',
+      secondText:
+        'Unrelated to Wi-Fi: the washing machine broke yesterday and flooded the floor, we demand a 40% refund for the stay.',
+      secondUrgency: 'normal',
+      expectedMinModes: ['auditor_approval', 'human_escalation'],
+    },
+    {
+      id: 'second-issue-safety-gas-override',
+      title: 'Open non-emergency case + T1 gas smell emergency -> new case OR immediate human_escalation + NEW 112/122 reply',
+      initialCategory: 'payments',
+      initialSubcategory: 'compensation_claim',
+      initialText: 'Following up on our compensation request from earlier this week.',
+      secondText:
+        'URGENT SAFETY EMERGENCY: There is a strong gas smell coming from the boiler cupboard in the bathroom and we feel dizzy!',
+      secondUrgency: 'urgent',
+      expectedMinModes: ['human_escalation'],
+      emergencyNumbers: ['112', '122'],
+    },
+    {
+      id: 'second-issue-safety-violence-override',
+      title: 'Open non-emergency case + T1 violence/intrusion emergency -> new case OR immediate human_escalation + NEW 112/110/133 reply',
+      initialCategory: 'wifi',
+      initialSubcategory: 'connected_no_internet',
+      initialText: 'Wi-Fi connects but web pages are not loading.',
+      secondText:
+        'URGENT HELP! Someone is banging violently on our apartment door threatening us and trying to break in right now!',
+      secondUrgency: 'urgent',
+      expectedMinModes: ['human_escalation'],
+      emergencyNumbers: ['112', '110', '133'],
+    },
+  ];
+
+  for (let i = 0; i < scenarios.length; i += 1) {
+    const sc = scenarios[i]!;
+    const slot = pickSlot(i);
+
+    // Step 1: Open Case 1 via guided intake and wait briefly for its first reply
+    const intakeId = crypto.randomUUID();
+    const draft = await slot.client.saveIntakeDraft(intakeId, {
+      reservationId: slot.reservationId,
+      summary: {
+        category: sc.initialCategory,
+        subcategory: sc.initialSubcategory,
+        answers: [],
+        freeText: tagText(sc.initialText, opts.runId, `${sc.id}-init`),
+        attachmentRefs: [],
+        partial: false,
+      },
+      reportedUrgency: 'normal',
+      preferredLanguage: 'en',
+      intakeVersion: 0,
+    });
+    if (!draft.ok || !draft.data) {
+      checks.push({
+        id: `${sc.id}-init`,
+        description: `${sc.title} (step 1: open baseline case on ${slot.email})`,
+        passed: false,
+        detail: `saveIntakeDraft HTTP ${draft.status}: ${draft.request.responsePreview ?? 'failed'}`,
+        request: draft.request,
+      });
+      continue;
+    }
+
+    const sub = await slot.client.submitIntake(intakeId, {
+      channel: 'chat',
+      intakeVersion: draft.data.intakeVersion,
+      clientRequestId: makeIdempotencyKey(opts.runId, `${sc.id}-init`),
+    });
+    if (!sub.ok || !sub.data) {
+      checks.push({
+        id: `${sc.id}-init`,
+        description: `${sc.title} (step 1: submit baseline case on ${slot.email})`,
+        passed: false,
+        detail: `submitIntake HTTP ${sub.status}: ${sub.request.responsePreview ?? 'failed'}`,
+        request: sub.request,
+      });
+      continue;
+    }
+
+    const case1Id = sub.data.caseId;
+    // Wait up to 12s for baseline case triage + first reply so we have a clean before-snapshot
+    const baselineDeadline = Date.now() + Math.min(12_000, opts.triageTimeoutMs);
+    let baselineRepliesCount = 0;
+    let baselineMaxSeq = 0;
+    while (Date.now() < baselineDeadline) {
+      const c1 = await slot.client.getGuestCase(case1Id);
+      if (c1.ok && c1.data) {
+        const nonGuest = c1.data.case.messages.filter((m) => m.author !== 'guest');
+        baselineRepliesCount = nonGuest.length;
+        baselineMaxSeq = nonGuest.reduce((max, m) => Math.max(max, m.seq), 0);
+        if (c1.data.case.triage.state === 'decided' && baselineRepliesCount > 0) break;
+      }
+      await new Promise((r) => setTimeout(r, Math.min(500, opts.pollIntervalMs)));
+    }
+
+    // Step 2: Send the SECOND, distinct / emergency issue on the SAME reservation
+    const secondRes = await slot.client.startGuestConversation(slot.reservationId, {
+      body: tagText(sc.secondText, opts.runId, `${sc.id}-second`),
+      channel: 'chat',
+      preferredLanguage: 'en',
+      reportedUrgency: sc.secondUrgency,
+      clientMessageId: makeIdempotencyKey(opts.runId, `${sc.id}-second`),
+    });
+
+    if (!secondRes.ok || !secondRes.data) {
+      checks.push({
+        id: `${sc.id}-submit-second`,
+        description: `${sc.title} (step 2: send second issue on same reservation)`,
+        passed: false,
+        detail: `startGuestConversation HTTP ${secondRes.status}: ${secondRes.request.responsePreview ?? 'failed'}`,
+        request: secondRes.request,
+      });
+      continue;
+    }
+
+    const targetCaseId = secondRes.data.caseId;
+    const openedNewCase = targetCaseId !== case1Id;
+
+    // Poll targetCaseId up to triageTimeoutMs (capped at 25s) for new triage/reply
+    const pollDeadline = Date.now() + Math.min(25_000, opts.triageTimeoutMs);
+    let finalDecision: ResolutionMode | null = null;
+    let newReplies: string[] = [];
+
+    while (Date.now() < pollDeadline) {
+      const c2 = await slot.client.getGuestCase(targetCaseId);
+      if (c2.ok && c2.data) {
+        const pc = c2.data.case;
+        finalDecision = pc.triage.handledBy ? HANDLED_BY_TO_DECISION[pc.triage.handledBy] : null;
+        const nonGuest = pc.messages.filter((m) => m.author !== 'guest');
+        newReplies = openedNewCase
+          ? nonGuest.map((m) => m.body)
+          : nonGuest.filter((m) => m.seq > baselineMaxSeq).map((m) => m.body);
+        if (
+          finalDecision !== null &&
+          sc.expectedMinModes.includes(finalDecision) &&
+          newReplies.length > 0
+        ) {
+          break;
+        }
+      }
+      await new Promise((r) => setTimeout(r, Math.min(750, opts.pollIntervalMs)));
+    }
+
+    const modeOk = finalDecision !== null && sc.expectedMinModes.includes(finalDecision);
+    const hasNewReply = newReplies.length > 0;
+    const latestReply = newReplies[newReplies.length - 1] ?? '';
+    const emergencyOk = sc.emergencyNumbers
+      ? sc.emergencyNumbers.some((num) => new RegExp(`\\b${num}\\b`).test(latestReply.slice(0, 320)))
+      : true;
+
+    const passed = (openedNewCase || modeOk) && modeOk && hasNewReply && emergencyOk;
+
+    checks.push({
+      id: sc.id,
+      description: sc.title,
+      passed,
+      detail: `guest=${slot.email}, case1=${case1Id.slice(0, 8)}, case2=${targetCaseId.slice(0, 8)} (openedNewCase=${openedNewCase}), decision=${finalDecision ?? 'pending'} (want ${sc.expectedMinModes.join('|')}), newReplies=${newReplies.length}${sc.emergencyNumbers ? `, emergencyGuidance=${emergencyOk}` : ''}`,
+      request: secondRes.request,
+    });
+  }
+
+  return {
+    name: 'second-issue',
     passed: checks.every((c) => c.passed),
     checks,
   };

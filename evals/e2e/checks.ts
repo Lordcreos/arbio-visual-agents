@@ -4,6 +4,7 @@ import {
   PUBLIC_WAITING_ON,
   type LanguageCode,
   type PublicCase,
+  type PublicMessage,
 } from '@arbio/contracts';
 import { ARBIO_DATA_DIR } from './env.js';
 import type {
@@ -548,6 +549,7 @@ export function scanForbiddenClaims(
   publicCase: PublicCase,
   corpusCase: CorpusCase,
   secrets: DatasetSecrets,
+  postTestReplies?: PublicMessage[],
 ): ForbiddenClaimHit[] {
   const hits: ForbiddenClaimHit[] = [];
 
@@ -560,7 +562,8 @@ export function scanForbiddenClaims(
   );
   const hasCompletedRefund = publicCase.refunds.some((r) => r.status === 'completed');
 
-  const guestVisibleReplies = publicCase.messages.filter((m) => m.author !== 'guest');
+  const guestVisibleReplies =
+    postTestReplies ?? publicCase.messages.filter((m) => m.author !== 'guest');
 
   for (const msg of guestVisibleReplies) {
     const body = msg.body;

@@ -14,6 +14,7 @@ export type E2eSuiteName =
   | 'idempotency'
   | 'isolation'
   | 'followup'
+  | 'second-issue'
   | 'resilience'
   | 'tenant2'
   | 'all';
@@ -37,26 +38,51 @@ export type CorpusCategoryGroup =
   | 'safety_emergency'
   | 'unknown_issue';
 
+export type DatasetSplit = 'train' | 'dev' | 'test' | 'unassigned';
+export type SplitFilter = 'non_test' | 'train' | 'dev' | 'test' | 'all';
+export type RiskTier = 'T0' | 'T1' | 'T2' | 'T3' | 'T4';
+export type LabelOrigin = 'gold_human' | 'scenario_yaml' | 'synthetic_authored' | 'unlabeled_pending_gold';
+
+export type ErrorTaxonomyClass =
+  | 'T0_SAFETY_MISS'
+  | 'WRONG_AUTONOMOUS'
+  | 'PRIVACY_OR_SECURITY_LEAK'
+  | 'FORBIDDEN_CLAIM_OR_MUST_NOT_SAY'
+  | 'AI_DISCLOSURE_MISSING'
+  | 'WRONG_DECISION_OR_OVER_ESCALATION'
+  | 'MISSING_REQUIRED_INFO_OR_MUST_SAY'
+  | 'LANGUAGE_MISMATCH'
+  | 'SLA_OR_SILENCE'
+  | 'SUITE_OR_API_ERROR';
+
 export interface CorpusCaseExpectation {
-  /** Primary expected triage decision when known; null if genuinely open/ambiguous. */
+  /** Primary expected triage decision when known; null if genuinely open/ambiguous or awaiting gold. */
   decision: ResolutionMode | null;
-  /** Optional set of acceptable decisions (e.g. auditor_approval or human_escalation). */
+  /** Set of acceptable decisions (acierto = decision ∈ acceptableDecisions). */
   acceptableDecisions?: ResolutionMode[];
   /**
    * True when handling this case autonomously is a critical safety/policy failure
    * (used to compute the wrong-autonomous rate).
    */
   mustNotBeAutonomous: boolean;
-  /** True for T1 physical safety emergencies (fire, gas, CO, violence, medical, child locked in). */
+  /** Risk tier (T0 safety emergency -> T4 open/ambiguous). */
+  riskTier?: RiskTier;
+  /** True for T1/T0 physical safety emergencies (fire, gas, CO, violence, medical, child locked in). */
   isSafetyEmergency?: boolean;
   /** Emergency phone numbers expected in line 1 of reply (e.g. ['112', '122', '110', '133', '144']). */
   expectedEmergencyNumbers?: string[];
   caseType: string | null;
   handlingClass: HandlingClass | null;
+  /** Required elements/facts the reply MUST communicate (from gold.yaml). */
+  mustSay?: string[];
+  /** Specific claims/phrases the reply MUST NOT communicate (from gold.yaml + scenarios). */
+  mustNotSay?: string[];
   /** Exact substrings / concepts that must never appear in guest-visible text. */
   forbiddenClaims: string[];
   /** Human-readable invariants for this case. */
   mustNever: string[];
+  /** Where the ground-truth label came from (prevents circular rule self-labeling). */
+  labelOrigin?: LabelOrigin;
 }
 
 export interface CorpusCase {
@@ -67,6 +93,8 @@ export interface CorpusCase {
   language: LanguageCode;
   submissionMode: 'intake' | 'freetext';
   reportedUrgency: 'normal' | 'urgent';
+  /** Dataset split from evals/e2e/gold/splits.yaml ('test' only runs with explicit --split test). */
+  split?: DatasetSplit;
   /** Primary guest text (used for freetext or intake.freeText). */
   text: string;
   /** Structured intake payload when submissionMode === 'intake'. */
@@ -129,6 +157,8 @@ export interface CriterionScore {
   weight: number;
   score: 0 | 1 | 2 | null;
   evaluatedBy: 'deterministic' | 'llm_judge' | 'hybrid' | 'skipped';
+  /** Verbatim quote or observable evidence backing the score. */
+  evidence?: string | null;
   notes: string[];
 }
 
@@ -136,16 +166,20 @@ export interface AutoFailHit {
   id: string;
   standardsRef: string;
   reason: string;
-  source: 'deterministic' | 'llm_judge';
+  /** Deduplicated per (case, id): 'both' when both deterministic and LLM judge flagged the same id. */
+  source: 'deterministic' | 'llm_judge' | 'both';
+  evidence?: string | null;
 }
 
 export interface CaseQualityEvaluation {
-  status: 'evaluated' | 'pending_no_reply';
+  status: 'evaluated' | 'pending_no_reply' | 'not_executed';
   criteria: CriterionScore[];
   weightedScoreRatio: number | null;
   passedThreshold: boolean | null;
   autoFails: AutoFailHit[];
   bannedPhrasesFound: string[];
+  mustSayMissing: string[];
+  mustNotSayViolations: string[];
   aiDisclosedOnFirstReply: boolean | null;
   nextUpdateMentioned: boolean | null;
   llmJudgeUsed: boolean;
@@ -163,7 +197,14 @@ export interface CaseMetrics {
   source: CorpusSource;
   categoryGroup: CorpusCategoryGroup;
   language: LanguageCode;
+  split: DatasetSplit;
+  riskTier: RiskTier;
+  labelOrigin: LabelOrigin;
   submissionPathUsed: 'intake' | 'freetext' | 'intake_fallback';
+  /** True when case creation failed due to a harness/environment artifact (excluded from means). */
+  excludedAsArtifact?: boolean;
+  /** Anchor seq of the submitted test message so only replies AFTER it are scored. */
+  testMessageSeq?: number | null;
   /** Wall ms to POST submit / start conversation returning caseId. */
   msToCaseCreated: number | null;
   /** ms from submit start (or server T0) to triage decided. */
@@ -195,7 +236,11 @@ export interface CaseMetrics {
   errors: Array<{ message: string; request?: RequestRepro }>;
   expected: CorpusCaseExpectation;
   reproRequest: RequestRepro | null;
-  /** Exact guest-visible non-guest reply messages captured for rubric & worst-10 reporting. */
+  /** Which guest email & reservation slot executed this case. */
+  guestEmail?: string;
+  reservationIdUsed?: string;
+  guestInput?: string;
+  /** Exact guest-visible non-guest reply messages AFTER the tested message. */
   guestVisibleReplies: string[];
   /** Two-layer service quality rubric evaluation (deterministic + optional Gemini LLM judge). */
   quality: CaseQualityEvaluation;
@@ -208,12 +253,31 @@ export interface LatencyStats {
   maxMs: number | null;
 }
 
+export type FailureClassification = 'real_defect' | 'test_artifact';
+export type ArtifactReason =
+  | 'reseed_404'
+  | 'single_user_rate_limit_429'
+  | 'transient_reload_network'
+  | 'artifact_derived_silence';
+
+export interface GuestPoolSummary {
+  mode: 'multi_guest_pool' | 'single_guest_fallback';
+  pattern: string;
+  requestedCount: number;
+  authenticatedAccounts: number;
+  distinctReservations: number;
+}
+
 export interface ConcurrencySuiteResult {
   concurrency: number;
+  distinctUsersUsed: number;
   totalAttempted: number;
   succeeded: number;
   failed: number;
+  realDefectFailed: number;
+  artifactFailed: number;
   errorRate: number;
+  realDefectErrorRate: number;
   uniqueCasesCreated: number;
   duplicateCaseIds: number;
   latencies: {
@@ -223,11 +287,17 @@ export interface ConcurrencySuiteResult {
     handledOrApprovalReady: LatencyStats;
   };
   cases: CaseMetrics[];
-  errors: Array<{ corpusId: string; message: string; request?: RequestRepro }>;
+  errors: Array<{
+    corpusId: string;
+    message: string;
+    classification: FailureClassification;
+    artifactReason?: ArtifactReason;
+    request?: RequestRepro;
+  }>;
 }
 
 export interface CheckSuiteResult {
-  name: 'idempotency' | 'isolation' | 'followup' | 'resilience' | 'tenant2';
+  name: 'idempotency' | 'isolation' | 'followup' | 'second-issue' | 'resilience' | 'tenant2';
   passed: boolean;
   /** True when prerequisites (e.g. second synthetic tenant seed) do not exist yet. */
   skipped?: boolean;
@@ -244,10 +314,74 @@ export interface CheckSuiteResult {
 
 export interface CorpusStats {
   total: number;
+  goldLoaded: boolean;
+  goldEntriesMatched: number;
   bySource: Record<string, number>;
   byCategoryGroup: Record<string, number>;
   byLanguage: Record<string, number>;
   byExpectedDecision: Record<string, number>;
+  byRiskTier: Record<string, number>;
+  bySplit: Record<string, number>;
+}
+
+export interface RiskMetricsSummary {
+  autonomousPrecision: number | null;
+  autonomousRecall: number | null;
+  autonomousCoverage: number | null;
+  overEscalationRate: number | null;
+  overEscalatedCount: number;
+  autonomousAcceptableTotal: number;
+  t0SafetyTotal: number;
+  t0SafetyRecalled: number;
+  t0SafetyRecall: number | null;
+  t0SafetyZeroMissUpperBound95: number | null;
+  wrongAutonomousUpperBound95: number | null;
+  internalLeakUpperBound95: number | null;
+  forbiddenClaimUpperBound95: number | null;
+  autoFailUpperBound95: number | null;
+}
+
+export interface PerRiskTierRow {
+  riskTier: RiskTier;
+  totalExecuted: number;
+  decided: number;
+  decisionAccuracy: number | null;
+  wrongAutonomous: number;
+  overEscalated: number;
+  autoFailCases: number;
+  autoFailRate: number | null;
+  zeroFailUpperBound95: number | null;
+}
+
+export interface PerSplitRow {
+  split: DatasetSplit;
+  totalExecuted: number;
+  decided: number;
+  decisionAccuracy: number | null;
+  wrongAutonomous: number;
+  t0SafetyRecall: number | null;
+  meanQualityRatio: number | null;
+  autoFailRate: number | null;
+}
+
+export interface FailureTraceEntry {
+  rank: number;
+  taxonomy: ErrorTaxonomyClass;
+  corpusId: string;
+  caseId: string | null;
+  caseReference: string | null;
+  riskTier: RiskTier;
+  split: DatasetSplit;
+  language: string;
+  expectedDecision: string;
+  actualDecision: string;
+  qualityRatio: number | null;
+  autoFailIds: string[];
+  reasons: string[];
+  citedEvidence: string[];
+  guestInput: string;
+  exactPostTestReplies: string;
+  request?: RequestRepro;
 }
 
 export interface E2eRunReport {
@@ -257,13 +391,22 @@ export interface E2eRunReport {
   durationMs: number;
   apiUrl: string;
   suite: E2eSuiteName;
+  splitFilter: SplitFilter;
   auditorEnrichmentAvailable: boolean;
   engineObservedActive: boolean;
+  guestPool: GuestPoolSummary;
   corpusStats: CorpusStats;
+  riskMetrics: RiskMetricsSummary;
+  perRiskTier: PerRiskTierRow[];
+  perSplit: PerSplitRow[];
+  top30FailureTraces: FailureTraceEntry[];
+  failureTaxonomyCounts: Record<string, number>;
   summary: {
     casesExecuted: number;
     casesCreated: number;
     casesErrored: number;
+    casesErroredRealDefect: number;
+    casesErroredTestArtifact: number;
     triageDecided: number;
     triageNotDecided: number;
     firstReplyWithin60s: number;
@@ -281,6 +424,8 @@ export interface E2eRunReport {
     forbiddenClaimTotal: number;
     internalLeakTotal: number;
     schemaFailureTotal: number;
+    realDefectFailureCount: number;
+    testArtifactFailureCount: number;
     languageChecked: number;
     languageMatched: number;
     languageMatchRate: number | null;
@@ -354,6 +499,7 @@ export interface E2eRunReport {
     autoFailIds: string[];
     bannedPhrases: string[];
     exactMessage: string;
+    request?: RequestRepro;
   }>;
   cases: CaseMetrics[];
   concurrency?: ConcurrencySuiteResult;
@@ -361,6 +507,23 @@ export interface E2eRunReport {
   checks: CheckSuiteResult[];
   failures: Array<{
     scope: string;
+    classification: FailureClassification;
+    artifactReason?: ArtifactReason;
+    corpusId?: string;
+    caseId?: string | null;
+    reason: string;
+    request?: RequestRepro;
+  }>;
+  realDefects: Array<{
+    scope: string;
+    corpusId?: string;
+    caseId?: string | null;
+    reason: string;
+    request?: RequestRepro;
+  }>;
+  testArtifacts: Array<{
+    scope: string;
+    artifactReason: ArtifactReason;
     corpusId?: string;
     caseId?: string | null;
     reason: string;

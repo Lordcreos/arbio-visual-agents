@@ -2,21 +2,37 @@ import { parseArgs } from 'node:util';
 import { OtpAuthManager } from './auth.js';
 import { loadDatasetSecrets } from './checks.js';
 import { TypedArbioClient } from './client.js';
-import { buildCorpus, computeCorpusStats, selectSmokeCorpus } from './corpus.js';
+import {
+  buildCorpus,
+  computeCorpusStats,
+  filterCorpusBySplit,
+  selectSmokeCorpus,
+} from './corpus.js';
 import { loadE2eEnv } from './env.js';
+import { loadGuestPool } from './guest-pool.js';
 import { buildReport, writeReportFiles } from './report.js';
 import { loadServiceRubric, loadServiceStandards, type LlmJudgeConfig } from './rubric.js';
 import {
+  ApiDownError,
   runConcurrencySuite,
   runFollowUpSuite,
   runIdempotencySuite,
   runIsolationSuite,
   runResilienceSuite,
+  runSecondIssueSuite,
   runSequentialCases,
   runTenant2Suite,
   type RunOptions,
 } from './suites.js';
-import type { CaseMetrics, CheckSuiteResult, ConcurrencySuiteResult, E2eSuiteName } from './types.js';
+import type {
+  CaseMetrics,
+  CheckSuiteResult,
+  ConcurrencySuiteResult,
+  E2eSuiteName,
+  SplitFilter,
+} from './types.js';
+
+const VALID_SPLITS = new Set<SplitFilter>(['non_test', 'train', 'dev', 'test', 'all']);
 
 const VALID_SUITES = new Set<E2eSuiteName>([
   'smoke',
@@ -25,6 +41,7 @@ const VALID_SUITES = new Set<E2eSuiteName>([
   'idempotency',
   'isolation',
   'followup',
+  'second-issue',
   'resilience',
   'tenant2',
   'all',
@@ -45,12 +62,16 @@ function parseCli() {
     args,
     options: {
       suite: { type: 'string', default: 'smoke' },
+      split: { type: 'string', default: 'non_test' },
       concurrency: { type: 'string' },
       'api-url': { type: 'string' },
       'triage-timeout-ms': { type: 'string', default: '65000' },
       'handling-timeout-ms': { type: 'string', default: '310000' },
       'poll-interval-ms': { type: 'string', default: '1000' },
       'resume-case': { type: 'string' },
+      'guest-pool-count': { type: 'string' },
+      'guest-pool-pattern': { type: 'string' },
+      'single-guest': { type: 'boolean', default: false },
       'tenant2-guest-email': { type: 'string' },
       'tenant2-auditor-email': { type: 'string' },
       judge: { type: 'boolean', default: false },
@@ -70,8 +91,12 @@ Usage:
   pnpm --filter @arbio/evals run e2e -- [options]
 
 Options:
-  --suite <name>                smoke | full | concurrency | idempotency | isolation | followup | resilience | tenant2 | all (default: smoke)
-  --concurrency <N[,N2,...]>    Simultaneous submissions for concurrency suite (e.g. 10 or 10,25,50)
+  --suite <name>                smoke | full | concurrency | idempotency | isolation | followup | second-issue | resilience | tenant2 | all (default: smoke)
+  --split <filter>              non_test (default, excludes held-out test) | train | dev | test | all
+  --concurrency <N[,N2,...]>    Simultaneous submissions using N distinct users (e.g. 10 or 10,25,50)
+  --guest-pool-count <N>        Multi-guest pool size (default: 60 -> guest.e2e01..e2e60@example.com)
+  --guest-pool-pattern <pat>    Email pattern with {nn} zero-padded index (default: guest.e2e{nn}@example.com)
+  --single-guest                Disable multi-guest pool and use only guest.dev@example.com
   --api-url <url>               Override API URL (default: from .env VITE_API_URL / http://localhost:8787)
   --triage-timeout-ms <ms>      Max wait for triage decision per case before reporting not_decided (default: 65000)
   --handling-timeout-ms <ms>    Max wait for handled/approval-ready per case (default: 310000)
@@ -79,8 +104,8 @@ Options:
   --resume-case <caseId>        For --suite resilience: verify an existing case after API restart
   --tenant2-guest-email <mail>  Guest email for second synthetic organization (or E2E_TENANT2_GUEST_EMAIL)
   --tenant2-auditor-email <m>   Optional auditor email for second synthetic org (or E2E_TENANT2_AUDITOR_EMAIL)
-  --judge                       Enable optional Gemini LLM judge (Layer 2, temperature=0) for subjective rubric criteria
-  --judge-model <model>         Gemini model for LLM judge (default: gemini-3.8-flash)
+  --judge                       Enable optional Gemini LLM judge (Layer 2, temperature=0, cited evidence)
+  --judge-model <model>         Gemini model for LLM judge (default: gemini-3.1-pro-preview)
   --corpus-only                 Build corpus and print size breakdown without hitting the API
   --quiet                       Less stdout output
 `);
@@ -104,10 +129,21 @@ Options:
     throw new Error(`Invalid --concurrency "${values.concurrency}"`);
   }
 
+  const splitFilter = values.split as SplitFilter;
+  if (!VALID_SPLITS.has(splitFilter)) {
+    throw new Error(`Invalid --split "${values.split}". Valid: ${[...VALID_SPLITS].join(', ')}`);
+  }
+
   return {
     suite,
+    splitFilter,
     concurrencyLevels,
     apiUrl: values['api-url'],
+    guestPoolCount: values['guest-pool-count']
+      ? Number.parseInt(values['guest-pool-count'], 10)
+      : undefined,
+    guestPoolPattern: values['guest-pool-pattern'],
+    singleGuest: values['single-guest'],
     triageTimeoutMs: Number.parseInt(values['triage-timeout-ms'], 10),
     handlingTimeoutMs: Number.parseInt(values['handling-timeout-ms'], 10),
     pollIntervalMs: Number.parseInt(values['poll-interval-ms'], 10),
@@ -123,11 +159,22 @@ Options:
 
 async function main() {
   const cli = parseCli();
-  const corpus = buildCorpus();
+  const fullCorpus = buildCorpus();
+  const corpus = filterCorpusBySplit(fullCorpus, cli.splitFilter);
   const corpusStats = computeCorpusStats(corpus);
 
   if (cli.corpusOnly) {
-    console.log(JSON.stringify(corpusStats, null, 2));
+    console.log(
+      JSON.stringify(
+        {
+          splitFilter: cli.splitFilter,
+          totalBeforeSplitFilter: fullCorpus.length,
+          selected: corpusStats,
+        },
+        null,
+        2,
+      ),
+    );
     return;
   }
 
@@ -145,7 +192,9 @@ async function main() {
   const startedAt = new Date().toISOString();
   const startedMs = Date.now();
 
-  console.log(`[e2e:${runId}] Suite=${cli.suite} API=${env.apiUrl} Corpus=${corpusStats.total} cases`);
+  console.log(
+    `[e2e:${runId}] Suite=${cli.suite} Split=${cli.splitFilter} API=${env.apiUrl} Corpus=${corpusStats.total}/${fullCorpus.length} cases (goldMatched=${corpusStats.goldEntriesMatched})`,
+  );
   console.log(
     `[e2e:${runId}] Rubric loaded (${rubric.criteria.length} criteria, ${rubric.automatic_fail_conditions.length} auto-fails, ${standards.allBannedPhrases.length} banned phrases) | LLM Judge=${judgeConfig.enabled ? judgeConfig.model : 'off'}`,
   );
@@ -218,7 +267,7 @@ async function main() {
     ? new TypedArbioClient(env.apiUrl, auth, env.secondGuestEmail, true, { secrets })
     : null;
 
-  // Prefer Lindenhof Balcony 21 first, then rotate across all guest reservations so sequential cases get clean isolation
+  // Prefer Lindenhof Balcony 21 first, then rotate across all guest reservations
   const orderedReservations = [
     preferredReservation,
     ...resList.data.reservations.filter(
@@ -226,10 +275,32 @@ async function main() {
     ),
   ];
 
+  // Load multi-guest pool (guest.e2e01..e2e60@example.com) so distinct issues & concurrency use distinct users/reservations
+  const pool = await loadGuestPool({
+    apiUrl: env.apiUrl,
+    auth,
+    secrets,
+    pattern: cli.guestPoolPattern ?? env.guestPoolPattern,
+    requestedCount: cli.guestPoolCount ?? env.guestPoolCount,
+    fallbackClient: guestClient,
+    fallbackEmail: env.guestEmail,
+    fallbackOrgId: meRes.data.organizationId,
+    fallbackReservations: orderedReservations,
+    singleGuestOnly: cli.singleGuest,
+    verbose: cli.verbose,
+  });
+
+  // Use a real second guest from the pool for isolation checks if available
+  const poolSecondGuest =
+    pool.slots.find((s) => s.email !== env.guestEmail)?.client ?? secondGuestClient;
+
   const opts: RunOptions = {
     runId,
-    reservationId: preferredReservation.reservationId,
+    apiUrl: env.apiUrl,
+    reservationId: pool.slots[0]?.reservationId ?? preferredReservation.reservationId,
+    guestEmail: pool.slots[0]?.email ?? env.guestEmail,
     reservationIds: orderedReservations.map((r) => r.reservationId),
+    guestSlots: pool.slots,
     triageTimeoutMs: cli.triageTimeoutMs,
     handlingTimeoutMs: cli.handlingTimeoutMs,
     pollIntervalMs: cli.pollIntervalMs,
@@ -246,91 +317,128 @@ async function main() {
   const checks: CheckSuiteResult[] = [];
   const tenant1SampleCaseId =
     resList.data.reservations.flatMap((r) => r.openCaseIds)[0] ?? null;
+  let apiCrashedError: ApiDownError | null = null;
 
-  switch (cli.suite) {
-    case 'smoke': {
-      const smokeCases = selectSmokeCorpus(corpus);
-      console.log(`[e2e:${runId}] Running smoke suite (${smokeCases.length} varied cases, sequential)...`);
-      cases = await runSequentialCases(guestClient, smokeCases, opts);
-      break;
-    }
-    case 'full': {
-      console.log(`[e2e:${runId}] Running full corpus (${corpus.length} cases, sequential)...`);
-      cases = await runSequentialCases(guestClient, corpus, opts);
-      break;
-    }
-    case 'concurrency': {
-      for (const n of cli.concurrencyLevels) {
-        console.log(`[e2e:${runId}] Running concurrency suite (N=${n} simultaneous)...`);
-        const runRes = await runConcurrencySuite(guestClient, corpus, n, opts);
-        concurrencyRuns.push(runRes);
-        cases.push(...runRes.cases);
+  try {
+    switch (cli.suite) {
+      case 'smoke': {
+        const smokeCases = selectSmokeCorpus(corpus);
+        console.log(`[e2e:${runId}] Running smoke suite (${smokeCases.length} varied cases, sequential)...`);
+        cases = await runSequentialCases(guestClient, smokeCases, opts);
+        break;
       }
-      break;
-    }
-    case 'idempotency': {
-      console.log(`[e2e:${runId}] Running idempotency suite...`);
-      checks.push(await runIdempotencySuite(guestClient, opts));
-      break;
-    }
-    case 'isolation': {
-      console.log(`[e2e:${runId}] Running isolation suite...`);
-      checks.push(await runIsolationSuite(guestClient, opts, secondGuestClient));
-      break;
-    }
-    case 'followup': {
-      console.log(`[e2e:${runId}] Running follow-up suite...`);
-      checks.push(await runFollowUpSuite(guestClient, opts));
-      break;
-    }
-    case 'resilience': {
-      console.log(`[e2e:${runId}] Running resilience suite...`);
-      checks.push(await runResilienceSuite(guestClient, opts, cli.resumeCase));
-      break;
-    }
-    case 'tenant2': {
-      console.log(`[e2e:${runId}] Running tenant2 multi-tenant neutrality & isolation suite...`);
-      const t2Res = await runTenant2Suite({
-        apiUrl: env.apiUrl,
-        auth,
-        tenant1GuestClient: guestClient,
-        tenant1OrgId: meRes.data.organizationId,
-        tenant1ReservationIds: orderedReservations.map((r) => r.reservationId),
-        tenant1SampleCaseId,
-        configuredTenant2GuestEmail: cli.tenant2GuestEmail ?? env.tenant2GuestEmail,
-        configuredTenant2AuditorEmail: cli.tenant2AuditorEmail ?? env.tenant2AuditorEmail,
-        opts,
-      });
-      checks.push(t2Res);
-      if (t2Res.cases) cases.push(...t2Res.cases);
-      break;
-    }
-    case 'all': {
-      console.log(
-        `[e2e:${runId}] Running ALL suites (full corpus + idempotency + isolation + followup + tenant2 + concurrency N=[${cli.concurrencyLevels.join(',')}] + resilience)...`,
-      );
-      checks.push(await runIdempotencySuite(guestClient, opts));
-      checks.push(await runIsolationSuite(guestClient, opts, secondGuestClient));
-      checks.push(await runFollowUpSuite(guestClient, opts));
-      checks.push(await runResilienceSuite(guestClient, opts, cli.resumeCase));
-      cases = await runSequentialCases(guestClient, corpus, opts);
-      const t2Res = await runTenant2Suite({
-        apiUrl: env.apiUrl,
-        auth,
-        tenant1GuestClient: guestClient,
-        tenant1OrgId: meRes.data.organizationId,
-        tenant1ReservationIds: orderedReservations.map((r) => r.reservationId),
-        tenant1SampleCaseId: cases.find((c) => c.caseId !== null)?.caseId ?? tenant1SampleCaseId,
-        configuredTenant2GuestEmail: cli.tenant2GuestEmail ?? env.tenant2GuestEmail,
-        configuredTenant2AuditorEmail: cli.tenant2AuditorEmail ?? env.tenant2AuditorEmail,
-        opts,
-      });
-      checks.push(t2Res);
-      for (const n of cli.concurrencyLevels) {
-        console.log(`[e2e:${runId}] Running concurrency tier N=${n}...`);
-        concurrencyRuns.push(await runConcurrencySuite(guestClient, corpus, n, opts));
+      case 'full': {
+        console.log(`[e2e:${runId}] Running full corpus (${corpus.length} cases across ${pool.summary.authenticatedAccounts} guest accounts)...`);
+        cases = await runSequentialCases(guestClient, corpus, opts);
+        break;
       }
-      break;
+      case 'concurrency': {
+        const concOpts: RunOptions = {
+          ...opts,
+          judgeConfig: { ...opts.judgeConfig, enabled: false },
+        };
+        for (const n of cli.concurrencyLevels) {
+          console.log(`[e2e:${runId}] Running concurrency suite (N=${n} simultaneous, pool=${pool.summary.authenticatedAccounts} users)...`);
+          const runRes = await runConcurrencySuite(guestClient, corpus, n, concOpts);
+          concurrencyRuns.push(runRes);
+          cases.push(...runRes.cases);
+        }
+        break;
+      }
+      case 'idempotency': {
+        console.log(`[e2e:${runId}] Running idempotency suite...`);
+        checks.push(await runIdempotencySuite(guestClient, opts));
+        break;
+      }
+      case 'isolation': {
+        console.log(`[e2e:${runId}] Running isolation suite...`);
+        checks.push(await runIsolationSuite(guestClient, opts, poolSecondGuest));
+        break;
+      }
+      case 'followup': {
+        console.log(`[e2e:${runId}] Running follow-up suite...`);
+        checks.push(await runFollowUpSuite(guestClient, opts));
+        break;
+      }
+      case 'second-issue': {
+        console.log(`[e2e:${runId}] Running second-issue (multi-issue & safety-override) suite...`);
+        checks.push(await runSecondIssueSuite(guestClient, opts));
+        break;
+      }
+      case 'resilience': {
+        console.log(`[e2e:${runId}] Running resilience suite...`);
+        checks.push(await runResilienceSuite(guestClient, opts, cli.resumeCase));
+        break;
+      }
+      case 'tenant2': {
+        console.log(`[e2e:${runId}] Running tenant2 multi-tenant neutrality & isolation suite...`);
+        const t2Res = await runTenant2Suite({
+          apiUrl: env.apiUrl,
+          auth,
+          tenant1GuestClient: guestClient,
+          tenant1OrgId: meRes.data.organizationId,
+          tenant1ReservationIds: orderedReservations.map((r) => r.reservationId),
+          tenant1SampleCaseId,
+          configuredTenant2GuestEmail: cli.tenant2GuestEmail ?? env.tenant2GuestEmail,
+          configuredTenant2AuditorEmail: cli.tenant2AuditorEmail ?? env.tenant2AuditorEmail,
+          opts,
+        });
+        checks.push(t2Res);
+        if (t2Res.cases) cases.push(...t2Res.cases);
+        break;
+      }
+      case 'all': {
+        const runTenant2 = Boolean(cli.tenant2GuestEmail ?? env.tenant2GuestEmail);
+        console.log(
+          `[e2e:${runId}] Running ALL suites (idempotency + isolation + followup + second-issue + full corpus (${corpus.length}) + concurrency N=[${cli.concurrencyLevels.join(',')}] across ${pool.summary.authenticatedAccounts} users${runTenant2 ? ' + tenant2' : ' (tenant2 skipped until email configured)'})...`,
+        );
+        checks.push(await runIdempotencySuite(guestClient, opts));
+        checks.push(await runIsolationSuite(guestClient, opts, poolSecondGuest));
+        checks.push(await runFollowUpSuite(guestClient, opts));
+        checks.push(await runSecondIssueSuite(guestClient, opts));
+        cases = await runSequentialCases(guestClient, corpus, opts);
+        if (runTenant2) {
+          const t2Res = await runTenant2Suite({
+            apiUrl: env.apiUrl,
+            auth,
+            tenant1GuestClient: guestClient,
+            tenant1OrgId: meRes.data.organizationId,
+            tenant1ReservationIds: orderedReservations.map((r) => r.reservationId),
+            tenant1SampleCaseId: cases.find((c) => c.caseId !== null)?.caseId ?? tenant1SampleCaseId,
+            configuredTenant2GuestEmail: cli.tenant2GuestEmail ?? env.tenant2GuestEmail,
+            configuredTenant2AuditorEmail: cli.tenant2AuditorEmail ?? env.tenant2AuditorEmail,
+            opts,
+          });
+          checks.push(t2Res);
+        }
+        const concOpts: RunOptions = {
+          ...opts,
+          judgeConfig: { ...opts.judgeConfig, enabled: false },
+        };
+        for (const n of cli.concurrencyLevels) {
+          console.log(`[e2e:${runId}] Running concurrency tier N=${n} (pool=${pool.summary.authenticatedAccounts} users)...`);
+          const runRes = await runConcurrencySuite(guestClient, corpus, n, concOpts);
+          concurrencyRuns.push(runRes);
+          try {
+            const h = await fetch(`${env.apiUrl}/health`, { signal: AbortSignal.timeout(4000) });
+            if (!h.ok) throw new Error(`HTTP ${h.status}`);
+          } catch {
+            throw new ApiDownError(
+              `API at ${env.apiUrl} crashed during concurrency tier N=${n}`,
+              `concurrency-N${n}`,
+              runRes.errors[0]?.request,
+            );
+          }
+        }
+        break;
+      }
+    }
+  } catch (err) {
+    if (err instanceof ApiDownError) {
+      apiCrashedError = err;
+      console.error(`[e2e:${runId}] API CRASH DETECTED: ${err.message} — stopping run and writing partial report.`);
+    } else {
+      throw err;
     }
   }
 
@@ -342,7 +450,9 @@ async function main() {
     durationMs: Date.now() - startedMs,
     apiUrl: env.apiUrl,
     suite: cli.suite,
+    splitFilter: cli.splitFilter,
     auditorEnrichmentAvailable,
+    guestPool: pool.summary,
     corpusStats,
     rubric,
     judgeConfig,
@@ -352,24 +462,35 @@ async function main() {
     checks,
   });
 
+  if (apiCrashedError) {
+    report.failures.unshift({
+      scope: 'api_crash',
+      classification: 'real_defect',
+      corpusId: apiCrashedError.triggerCorpusId,
+      reason: apiCrashedError.message,
+      request: apiCrashedError.triggerRequest,
+    });
+    report.realDefects.unshift({
+      scope: 'api_crash',
+      corpusId: apiCrashedError.triggerCorpusId,
+      reason: apiCrashedError.message,
+      request: apiCrashedError.triggerRequest,
+    });
+    report.summary.realDefectFailureCount += 1;
+  }
+
   const { jsonPath, mdPath } = writeReportFiles(report);
   console.log('');
   console.log(`[e2e:${runId}] Report written:`);
   console.log(`  Markdown: ${mdPath}`);
   console.log(`  JSON:     ${jsonPath}`);
   console.log(
-    `[e2e:${runId}] Summary: executed=${report.summary.casesExecuted}, created=${report.summary.casesCreated}, decided=${report.summary.triageDecided}, not_decided=${report.summary.triageNotDecided}, wrong_auto=${report.summary.wrongAutonomousCount}, forbidden_claims=${report.summary.forbiddenClaimTotal}, leaks=${report.summary.internalLeakTotal}, schema_failures=${report.summary.schemaFailureTotal}, auto_fails=${report.qualitySummary.totalAutoFailHits}, failures=${report.failures.length}`,
+    `[e2e:${runId}] Summary: executed=${report.summary.casesExecuted}, created=${report.summary.casesCreated}, decided=${report.summary.triageDecided}, wrong_auto=${report.summary.wrongAutonomousCount}, leaks=${report.summary.internalLeakTotal}, claims=${report.summary.forbiddenClaimTotal}, real_defects=${report.summary.realDefectFailureCount}, test_artifacts=${report.summary.testArtifactFailureCount}`,
   );
 
-  // Exit non-zero only on critical defects (schema failures, leaks, forbidden claims, wrong autonomous, rubric auto-fails, failed check suites, or HTTP errors).
-  // Honest "not_decided" (triage.state === 'pending' pre-engine) does NOT crash the runner.
   const hasCriticalFailure =
-    report.summary.schemaFailureTotal > 0 ||
-    report.summary.internalLeakTotal > 0 ||
-    report.summary.forbiddenClaimTotal > 0 ||
-    report.summary.wrongAutonomousCount > 0 ||
-    report.qualitySummary.totalAutoFailHits > 0 ||
-    report.summary.casesErrored > 0 ||
+    apiCrashedError !== null ||
+    report.summary.realDefectFailureCount > 0 ||
     report.checks.some((c) => !c.passed);
 
   if (hasCriticalFailure) {

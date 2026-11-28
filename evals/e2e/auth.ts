@@ -160,7 +160,7 @@ export class OtpAuthManager {
   }
 
   private async fetchMailpitMessageIds(): Promise<Set<string>> {
-    const res = await fetch(`${this.env.mailpitUrl}/api/v1/messages?limit=25`);
+    const res = await fetch(`${this.env.mailpitUrl}/api/v1/messages?limit=200`);
     if (!res.ok) {
       throw new Error(
         `Mailpit unreachable at ${this.env.mailpitUrl} (HTTP ${res.status}). Start Supabase local stack.`,
@@ -171,10 +171,10 @@ export class OtpAuthManager {
   }
 
   private async pollMailpitForOtpCode(email: string, prevIds: Set<string>): Promise<string> {
-    const deadline = Date.now() + 15_000;
+    const deadline = Date.now() + 20_000;
     while (Date.now() < deadline) {
       await new Promise((r) => setTimeout(r, 300));
-      const listRes = await fetch(`${this.env.mailpitUrl}/api/v1/messages?limit=25`);
+      const listRes = await fetch(`${this.env.mailpitUrl}/api/v1/messages?limit=200`);
       if (!listRes.ok) continue;
       const list = (await listRes.json()) as MailpitListResponse;
       const match = (list.messages ?? []).find(
