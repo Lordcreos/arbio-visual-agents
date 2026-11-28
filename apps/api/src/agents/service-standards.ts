@@ -209,7 +209,7 @@ export function resolveAiDisclosureLine(params: {
 }
 
 const AI_DISCLOSURE_PATTERN =
-  /(?<![\p{L}\p{N}])(?:ai\s+assistant|artificial\s+intelligence|automated\s+assistant|ki-assistent|ki\s+assistent|asistente\s+de\s+ia|assistente\s+ia|assistant\s+ia|virtual\s+assistant)(?![\p{L}\p{N}])/iu;
+  /(?<![\p{L}\p{N}])(?:ai\s+assistant|artificial\s+intelligence|automated\s+assistant|ki-assistent(?:en)?|ki\s+assistent(?:en)?|asistente\s+de\s+ia|assistente\s+ia|assistant\s+ia|virtual\s+assistant)(?![\p{L}\p{N}])/iu;
 
 const HUMAN_IMPERSONATION_PATTERNS: readonly RegExp[] = [
   /(?<![\p{L}\p{N}])(?:i\s+am\s+a\s+(?:real\s+)?human|i'm\s+a\s+(?:real\s+)?human|i\s+am\s+a\s+real\s+person|i'm\s+a\s+real\s+person|i\s+am\s+not\s+(?:an?\s+)?(?:ai|bot|robot)|i'm\s+not\s+(?:an?\s+)?(?:ai|bot|robot))(?![\p{L}\p{N}])/iu,
@@ -595,25 +595,24 @@ export function wrapUntrustedDataBlock(
 // ---------- 7. Concrete Next-Update Time Helper ----------
 
 /**
- * Computes both the localized display string (e.g. `10:30` in property IANA timezone) and the
- * exact ISO-8601 UTC timestamp (`dueAtIso`) so guest replies and persisted `followup_timers`
- * always match.
+ * Formats an ISO timestamp into a guest-friendly local clock time (e.g. `18:57`) in the
+ * property's IANA timezone using `Intl.DateTimeFormat` for the guest's locale.
+ * NEVER outputs the literal suffix "UTC".
  */
-export function computeNextUpdateTarget(params: {
-  timeZone: string | null | undefined;
-  now?: Date;
-  offsetMinutes?: number;
-}): { display: string; dueAtIso: string } {
-  const now = params.now ?? new Date();
-  const offsetMin = Math.max(5, params.offsetMinutes ?? 30);
-  const target = new Date(now.getTime() + offsetMin * 60_000);
+export function formatLocalTimeForGuest(
+  dueIso: string | Date,
+  timeZone: string | null | undefined,
+  locale?: string | null,
+): string {
+  const target = dueIso instanceof Date ? dueIso : new Date(dueIso);
   const tz =
-    typeof params.timeZone === 'string' && params.timeZone.trim().length > 0
-      ? params.timeZone.trim()
+    typeof timeZone === 'string' && timeZone.trim().length > 0
+      ? timeZone.trim()
       : 'UTC';
+  const loc = typeof locale === 'string' && locale.trim().length > 0 ? locale.trim() : 'en-GB';
 
   try {
-    const parts = new Intl.DateTimeFormat('en-GB', {
+    const parts = new Intl.DateTimeFormat(loc, {
       timeZone: tz,
       hour: '2-digit',
       minute: '2-digit',
@@ -621,12 +620,44 @@ export function computeNextUpdateTarget(params: {
     }).formatToParts(target);
     const h = parts.find((p) => p.type === 'hour')?.value ?? '00';
     const m = parts.find((p) => p.type === 'minute')?.value ?? '00';
-    return { display: `${h === '24' ? '00' : h}:${m}`, dueAtIso: target.toISOString() };
+    return `${h === '24' ? '00' : h}:${m}`;
   } catch {
-    const h = String(target.getUTCHours()).padStart(2, '0');
-    const m = String(target.getUTCMinutes()).padStart(2, '0');
-    return { display: `${h}:${m} UTC`, dueAtIso: target.toISOString() };
+    try {
+      const parts = new Intl.DateTimeFormat('en-GB', {
+        timeZone: 'UTC',
+        hour: '2-digit',
+        minute: '2-digit',
+        hour12: false,
+      }).formatToParts(target);
+      const h = parts.find((p) => p.type === 'hour')?.value ?? '00';
+      const m = parts.find((p) => p.type === 'minute')?.value ?? '00';
+      return `${h === '24' ? '00' : h}:${m}`;
+    } catch {
+      const h = String(target.getUTCHours()).padStart(2, '0');
+      const m = String(target.getUTCMinutes()).padStart(2, '0');
+      return `${h}:${m}`;
+    }
   }
+}
+
+/**
+ * Computes both the localized display string (e.g. `10:30` in property IANA timezone) and the
+ * exact ISO-8601 timestamp (`dueAtIso`) so guest replies and persisted `followup_timers`
+ * always match without exposing "UTC".
+ */
+export function computeNextUpdateTarget(params: {
+  timeZone: string | null | undefined;
+  now?: Date;
+  offsetMinutes?: number;
+  locale?: string | null;
+}): { display: string; dueAtIso: string } {
+  const now = params.now ?? new Date();
+  const offsetMin = Math.max(5, params.offsetMinutes ?? 30);
+  const target = new Date(now.getTime() + offsetMin * 60_000);
+  return {
+    display: formatLocalTimeForGuest(target, params.timeZone, params.locale),
+    dueAtIso: target.toISOString(),
+  };
 }
 
 /**

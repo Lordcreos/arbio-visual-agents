@@ -97,6 +97,7 @@ function makeTestApp(overrides: {
     getClientIp: () => '198.51.100.10',
     otpTiming: { minResponseMs: 50, jitterMaxMs: 0 },
     otpSleep: overrides.sleep ?? (async () => undefined),
+    ...(overrides.now ? { otpNow: overrides.now } : {}),
     ...(overrides.requestIpLimiter ? { otpRequestIpLimiter: overrides.requestIpLimiter } : {}),
     ...(overrides.requestEmailLimiter ? { otpRequestEmailLimiter: overrides.requestEmailLimiter } : {}),
     ...(overrides.lockoutStore ? { otpLockoutStore: overrides.lockoutStore } : {}),
@@ -225,6 +226,74 @@ describe('OTP auth proxy routes', () => {
     const serializedLogs = JSON.stringify(logs);
     expect(serializedLogs).not.toContain('guest.dev@example.com');
     expect(serializedLogs).not.toContain('nobody.here@example.com');
+  });
+
+  it('returns uniform 200 with retryAfterSeconds on repeat OTP requests within 60s without resending email or enumerating accounts', async () => {
+    let clock = 1_700_000_000_000;
+    const sendSpy = vi.fn<AuthClient['requestEmailOtp']>(async (email) =>
+      email === 'guest.dev@example.com'
+        ? { kind: OTP_REQUEST_OUTCOMES.OK }
+        : { kind: OTP_REQUEST_OUTCOMES.SWALLOWED },
+    );
+    const { app } = makeTestApp({
+      authClient: { requestEmailOtp: sendSpy },
+      now: () => clock,
+    });
+
+    const firstKnown = await app.request('/api/auth/otp/request', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ email: 'guest.dev@example.com' }),
+    });
+    const firstUnknown = await app.request('/api/auth/otp/request', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ email: 'missing@example.com' }),
+    });
+
+    expect(firstKnown.status).toBe(200);
+    expect(firstUnknown.status).toBe(200);
+    const bodyKnown1 = (await firstKnown.json()) as Record<string, unknown>;
+    const bodyUnknown1 = (await firstUnknown.json()) as Record<string, unknown>;
+    expect(OtpRequestResponse.parse(bodyKnown1)).toEqual({ ok: true, messageKey: 'auth.otp.sent_if_registered' });
+    expect(bodyKnown1).toEqual(bodyUnknown1);
+    expect(bodyKnown1['retryAfterSeconds']).toBe(60);
+    expect(firstKnown.headers.get('retry-after')).toBe('60');
+    expect(sendSpy).toHaveBeenCalledTimes(2);
+
+    // 15 seconds later: repeat requests return 200 with identical retryAfterSeconds=45 and do NOT resend
+    clock += 15_000;
+    const repeatKnown = await app.request('/api/auth/otp/request', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ email: 'guest.dev@example.com' }),
+    });
+    const repeatUnknown = await app.request('/api/auth/otp/request', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ email: 'missing@example.com' }),
+    });
+
+    expect(repeatKnown.status).toBe(200);
+    expect(repeatUnknown.status).toBe(200);
+    const bodyKnown2 = (await repeatKnown.json()) as Record<string, unknown>;
+    const bodyUnknown2 = (await repeatUnknown.json()) as Record<string, unknown>;
+    expect(bodyKnown2).toEqual(bodyUnknown2);
+    expect(bodyKnown2['retryAfterSeconds']).toBe(45);
+    expect(repeatKnown.headers.get('retry-after')).toBe('45');
+    // GoTrue was NOT called again during the 60 s cooldown
+    expect(sendSpy).toHaveBeenCalledTimes(2);
+
+    // After 60 s passes, a new request triggers a fresh OTP send
+    clock += 46_000;
+    const afterCooldown = await app.request('/api/auth/otp/request', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ email: 'guest.dev@example.com' }),
+    });
+    expect(afterCooldown.status).toBe(200);
+    expect(((await afterCooldown.json()) as Record<string, unknown>)['retryAfterSeconds']).toBe(60);
+    expect(sendSpy).toHaveBeenCalledTimes(3);
   });
 
   it('rate-limits OTP requests per email hash and per IP', async () => {

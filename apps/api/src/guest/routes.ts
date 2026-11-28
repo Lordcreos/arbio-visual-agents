@@ -13,13 +13,19 @@ import {
   GUEST_VISIBLE_EVENT_TYPES,
   GuestCaseResponse,
   GuestCatalog,
+  GuestRequestHumanRequest,
+  GuestRequestHumanResponse,
   GuestReservationsResponse,
+  GuestResolutionFeedbackRequest,
+  GuestResolutionFeedbackResponse,
   GuestUpdatesResponse,
   PublicMessage,
   SaveIntakeDraftRequest,
   SaveIntakeDraftResponse,
   SendMessageRequest,
   SendMessageResponse,
+  StartGuestConversationRequest,
+  StartGuestConversationResponse,
   SubmitGuestIntakeOutput,
   SubmitIntakeRequest,
   SubmitIntakeResponse,
@@ -30,11 +36,21 @@ import {
 } from '@arbio/contracts';
 import { Hono, type Context } from 'hono';
 import type postgres from 'postgres';
+import {
+  detectGuestLanguage,
+  detectSafetyOrVulnerabilityOverride,
+} from '../agents/service-standards.js';
 import type { AppVariables } from '../app.js';
 import type { DatabaseSql } from '../db.js';
 import { AppError } from '../errors.js';
+import {
+  FALLBACK_HUMAN_QUEUE_REF,
+  resolveDefaultQueueRef,
+} from '../providers/routing-resolver.js';
 import { RateLimiter, rateLimitByUser } from '../rate-limit.js';
 import type { ToolExecutor, ToolPrincipal } from '../tools/types.js';
+import { loadOrgKnowledge } from '../triage/context-loader.js';
+import { composeFirstReply } from '../triage/first-reply.js';
 import { loadGuestCatalog, sanitizeSummary } from './catalog.js';
 import { listOwnedCaseIds, loadOwnedPublicCase, type GuestScope } from './case-view.js';
 import { GuestCasesResponse, GuestUpdatesQuery } from './schemas.js';
@@ -47,6 +63,8 @@ export interface GuestRouteDeps {
   messageLimiter?: RateLimiter;
   /** Per-user limit on intake draft/submit writes (default 60/min). */
   intakeLimiter?: RateLimiter;
+  /** Optional hook invoked after a free-text/reopen case is queued (e.g. worker direct wakeup). */
+  onCaseQueued?: (organizationId: string, caseId: string) => void;
 }
 
 type GuestContext = Context<{ Variables: AppVariables }>;
@@ -570,6 +588,1008 @@ export function createGuestRoutes(deps: GuestRouteDeps): Hono<{ Variables: AppVa
       createdAt: new Date(outcome.row.created_at).toISOString(),
     });
     return c.json(SendMessageResponse.parse({ message, replayed: outcome.replayed }), outcome.replayed ? 200 : 201);
+  });
+
+  // ---------- v2: Free-text conversation start without guided form (API_ROUTES.startGuestConversation) ----------
+  routes.post('/reservations/:reservationId/messages', messageLimit, async (c) => {
+    const scope = scopeOf(c);
+    const reservationId = pathUuid(c, 'reservationId');
+    const body = StartGuestConversationRequest.parse(await c.req.json());
+
+    const outcome = await inTx(sql, async (tx) => {
+      const rsvRows = await tx<
+        {
+          id: string;
+          unit_external_ref: string;
+          building_external_ref: string | null;
+          guest: { preferredLanguage?: unknown } | null;
+        }[]
+      >`
+        select
+          r.id,
+          u.external_ref as unit_external_ref,
+          pn.external_ref as building_external_ref,
+          r.guest
+        from public.reservations r
+        join public.units u on u.id = r.unit_id and u.organization_id = r.organization_id
+        left join public.property_nodes pn
+          on pn.organization_id = u.organization_id and pn.pms_id = u.parent_pms_id
+        where r.id = ${reservationId}::uuid
+          and r.organization_id = ${scope.organizationId}::uuid
+          and r.customer_user_id = ${scope.userId}::uuid
+        limit 1
+      `;
+      const rsv = rsvRows[0];
+      if (!rsv) throw notFound();
+
+      const rsvLang =
+        typeof rsv.guest?.preferredLanguage === 'string' && rsv.guest.preferredLanguage.trim().length >= 2
+          ? rsv.guest.preferredLanguage.trim()
+          : 'en';
+      const detectedLang = (
+        body.preferredLanguage?.trim() ||
+        detectGuestLanguage(body.body, rsvLang)
+      )
+        .toLowerCase()
+        .slice(0, 2);
+      const validLang = /^[a-z]{2}$/.test(detectedLang) ? detectedLang : 'en';
+
+      // One conversation per guest + reservation (AC14/AC23).
+      await tx`
+        insert into public.conversations (organization_id, customer_user_id, reservation_id, started_on, language)
+        values (${scope.organizationId}::uuid, ${scope.userId}::uuid, ${reservationId}::uuid, ${body.channel}, ${validLang})
+        on conflict (reservation_id, customer_user_id) do nothing
+      `;
+      const convRows = await tx<{ id: string }[]>`
+        select id from public.conversations
+        where reservation_id = ${reservationId}::uuid
+          and customer_user_id = ${scope.userId}::uuid
+          and organization_id = ${scope.organizationId}::uuid
+        for update
+      `;
+      const conversationId = convRows[0]?.id;
+      if (!conversationId) throw new AppError({ code: 'internal', messageKey: 'errors.internal' });
+
+      await tx`
+        insert into public.conversation_controls (conversation_id, organization_id)
+        values (${conversationId}::uuid, ${scope.organizationId}::uuid)
+        on conflict (conversation_id) do nothing
+      `;
+
+      type MsgRow = {
+        id: string;
+        case_id: string | null;
+        author_user_id: string | null;
+        body: string;
+        channel: 'chat' | 'voice';
+        seq: string;
+        created_at: Date;
+        signal_id: string | null;
+      };
+      const existingMsg = await tx<MsgRow[]>`
+        select id, case_id, author_user_id, body, channel, seq::text, created_at, signal_id
+        from public.messages
+        where conversation_id = ${conversationId}::uuid
+          and organization_id = ${scope.organizationId}::uuid
+          and client_message_id = ${body.clientMessageId}
+        limit 1
+      `;
+      const prior = existingMsg[0];
+      if (prior) {
+        if (prior.author_user_id !== scope.userId || prior.body !== body.body) {
+          throw new AppError({ code: 'conflict', messageKey: 'errors.conflict', detail: 'clientMessageId reused' });
+        }
+        const linkedCaseRows = prior.case_id
+          ? await tx<{ id: string; reference: string }[]>`
+              select id, reference from public.cases
+              where id = ${prior.case_id}::uuid and organization_id = ${scope.organizationId}::uuid
+              limit 1
+            `
+          : [];
+        const linkedCase = linkedCaseRows[0];
+        if (!linkedCase) throw new AppError({ code: 'internal', messageKey: 'errors.internal' });
+        return {
+          conversationId,
+          caseId: linkedCase.id,
+          caseReference: linkedCase.reference,
+          row: prior,
+          signalId: prior.signal_id ?? undefined,
+          linkedExistingCase: false,
+          retriageQueued: false,
+          replayed: true,
+        };
+      }
+
+      // Persist signal (T0 of every SLA clock, AC32).
+      const dedupeKey = `guest-free:${createHash('sha256').update(`${scope.userId}:${reservationId}:${body.clientMessageId}`).digest('hex').slice(0, 40)}`;
+      const signalPayload = tx.json({
+        channel: body.channel,
+        reportedUrgency: body.reportedUrgency ?? 'normal',
+      });
+      const sigRows = await tx<{ id: string; received_at: Date }[]>`
+        insert into public.signals (
+          organization_id, source, channel, dedupe_key, text, language, payload,
+          reservation_id, unit_external_ref, building_external_ref, conversation_id, status
+        )
+        values (
+          ${scope.organizationId}::uuid, 'guest_message', 'guest_app', ${dedupeKey},
+          ${body.body}, ${validLang}, ${signalPayload},
+          ${reservationId}::uuid, ${rsv.unit_external_ref}, ${rsv.building_external_ref},
+          ${conversationId}::uuid, 'received'
+        )
+        returning id, received_at
+      `;
+      const signal = sigRows[0];
+      if (!signal) throw new AppError({ code: 'internal', messageKey: 'errors.internal' });
+
+      // Reuse an open case on this conversation when present; otherwise open a fresh free-text case.
+      const openCases = await tx<{ id: string; reference: string; version: number }[]>`
+        select id, reference, version
+        from public.cases
+        where conversation_id = ${conversationId}::uuid
+          and organization_id = ${scope.organizationId}::uuid
+          and operational_status <> 'resolved'
+        order by updated_at desc
+        limit 1
+        for update
+      `;
+      let caseRow = openCases[0];
+      const linkedExistingCase = Boolean(caseRow);
+      let retriageQueued = false;
+
+      if (!caseRow) {
+        const insertedCases = await tx<{ id: string; reference: string; version: number }[]>`
+          insert into public.cases (
+            organization_id, conversation_id, reservation_id, category, subcategory,
+            origin, opened_by_signal_id, sla_started_at,
+            first_reply_deadline_at, handling_deadline_at
+          )
+          values (
+            ${scope.organizationId}::uuid, ${conversationId}::uuid, ${reservationId}::uuid,
+            'other', null, 'guest', ${signal.id}::uuid, ${signal.received_at},
+            ${signal.received_at}::timestamptz + interval '60 seconds',
+            ${signal.received_at}::timestamptz + interval '300 seconds'
+          )
+          returning id, reference, version
+        `;
+        caseRow = insertedCases[0];
+        if (!caseRow) throw new AppError({ code: 'internal', messageKey: 'errors.internal' });
+
+        await tx`
+          insert into public.triage_jobs (organization_id, case_id, trigger, sequence, signal_id)
+          values (${scope.organizationId}::uuid, ${caseRow.id}::uuid, 'first_message', 1, ${signal.id}::uuid)
+        `;
+      } else {
+        // Queue re-triage if the follow-up message signals danger/urgency or new operational facts
+        const safety = detectSafetyOrVulnerabilityOverride({ text: body.body });
+        if (safety.triggered || body.reportedUrgency === 'urgent') {
+          const seqRows = await tx<{ next_seq: number }[]>`
+            select coalesce(max(sequence), 0)::int + 1 as next_seq
+            from public.triage_jobs
+            where case_id = ${caseRow.id}::uuid and organization_id = ${scope.organizationId}::uuid
+          `;
+          const nextSeq = Number(seqRows[0]?.next_seq ?? 2);
+          await tx`
+            insert into public.triage_jobs (organization_id, case_id, trigger, sequence, signal_id)
+            values (${scope.organizationId}::uuid, ${caseRow.id}::uuid, 'followup_message', ${nextSeq}, ${signal.id}::uuid)
+          `;
+          retriageQueued = true;
+        }
+      }
+
+      const insertedMsg = await tx<MsgRow[]>`
+        insert into public.messages (
+          organization_id, conversation_id, case_id, author_type, author_user_id,
+          channel, visibility, body, client_message_id, delivery_status, seq, signal_id
+        )
+        values (
+          ${scope.organizationId}::uuid, ${conversationId}::uuid, ${caseRow.id}::uuid, 'guest',
+          ${scope.userId}::uuid, ${body.channel}, 'public', ${body.body}, ${body.clientMessageId},
+          'sent', 0, ${signal.id}::uuid
+        )
+        returning id, case_id, author_user_id, body, channel, seq::text, created_at, signal_id
+      `;
+      const msgRow = insertedMsg[0];
+      if (!msgRow) throw new AppError({ code: 'internal', messageKey: 'errors.internal' });
+
+      await tx`
+        update public.signals
+        set case_id = ${caseRow.id}::uuid,
+            message_id = ${msgRow.id}::uuid,
+            status = ${linkedExistingCase ? 'case_linked' : 'case_opened'}
+        where id = ${signal.id}::uuid
+          and organization_id = ${scope.organizationId}::uuid
+      `;
+
+      const control = await tx<{ mode: string; control_version: number }[]>`
+        select mode, control_version from public.conversation_controls
+        where conversation_id = ${conversationId}::uuid
+          and organization_id = ${scope.organizationId}::uuid
+      `;
+      const ctl = control[0];
+      if (!ctl || ctl.mode === 'agents') {
+        const outboxPayload = tx.json({
+          kind: 'guest_message',
+          conversationId,
+          caseId: caseRow.id,
+          messageId: msgRow.id,
+          signalId: signal.id,
+        });
+        await tx`
+          insert into public.outbox_messages (organization_id, case_id, destination, dedupe_key, payload, control_version)
+          values (
+            ${scope.organizationId}::uuid, ${caseRow.id}::uuid, ${CONCIERGE_OUTBOX_DESTINATION},
+            ${`concierge-turn:${msgRow.id}`}, ${outboxPayload}, ${ctl ? Number(ctl.control_version) : 0}
+          )
+          on conflict (organization_id, dedupe_key) do nothing
+        `;
+      }
+
+      const actor = tx.json({ type: 'user', userId: scope.userId, role: 'guest' });
+      await tx`
+        insert into public.action_events (
+          organization_id, conversation_id, case_id, actor, type, target_ref, status, payload, case_version
+        )
+        values (
+          ${scope.organizationId}::uuid, ${conversationId}::uuid, ${caseRow.id}::uuid, ${actor},
+          'signal.received', ${`signal:${signal.id}`}, 'ok',
+          ${tx.json({
+            signalId: signal.id,
+            source: 'guest_message',
+            detector: null,
+            receivedAt: new Date(signal.received_at).toISOString(),
+            reservationResolved: true,
+          })},
+          ${Number(caseRow.version)}
+        )
+      `;
+      if (!linkedExistingCase) {
+        await tx`
+          insert into public.action_events (
+            organization_id, conversation_id, case_id, actor, type, target_ref, status, public_summary, payload, case_version
+          )
+          values (
+            ${scope.organizationId}::uuid, ${conversationId}::uuid, ${caseRow.id}::uuid, ${actor},
+            'case.created', ${`case:${caseRow.id}`}, 'ok',
+            ${tx.json({ key: 'guest.updates.case_created', params: { reference: caseRow.reference } })},
+            ${tx.json({ signalId: signal.id, category: 'other', subcategory: null, origin: 'guest' })},
+            ${Number(caseRow.version)}
+          )
+        `;
+      } else {
+        await tx`
+          insert into public.action_events (
+            organization_id, conversation_id, case_id, actor, type, target_ref, status, payload, case_version
+          )
+          values (
+            ${scope.organizationId}::uuid, ${conversationId}::uuid, ${caseRow.id}::uuid, ${actor},
+            'case.signal_linked', ${`case:${caseRow.id}`}, 'ok',
+            ${tx.json({
+              signalId: signal.id,
+              source: 'guest_message',
+              effect: retriageQueued ? 'aggravation' : 'new_fact',
+              retriage: retriageQueued,
+            })},
+            ${Number(caseRow.version)}
+          )
+        `;
+      }
+      await tx`
+        insert into public.action_events (
+          organization_id, conversation_id, case_id, actor, type, target_ref, status, payload, case_version
+        )
+        values (
+          ${scope.organizationId}::uuid, ${conversationId}::uuid, ${caseRow.id}::uuid, ${actor},
+          'message.sent', ${`case:${caseRow.id}`}, 'ok',
+          ${tx.json({ messageId: msgRow.id, channel: body.channel, visibility: 'public' })},
+          ${Number(caseRow.version)}
+        )
+      `;
+
+      return {
+        conversationId,
+        caseId: caseRow.id,
+        caseReference: caseRow.reference,
+        row: msgRow,
+        signalId: signal.id,
+        linkedExistingCase,
+        retriageQueued,
+        replayed: false,
+      };
+    });
+
+    if (!outcome.replayed && deps.onCaseQueued) {
+      deps.onCaseQueued(scope.organizationId, outcome.caseId);
+    }
+
+    const message = PublicMessage.parse({
+      id: outcome.row.id,
+      author: 'guest',
+      channel: outcome.row.channel,
+      body: outcome.row.body,
+      seq: Number(outcome.row.seq),
+      createdAt: new Date(outcome.row.created_at).toISOString(),
+    });
+    return c.json(
+      StartGuestConversationResponse.parse({
+        conversationId: outcome.conversationId,
+        caseId: outcome.caseId,
+        caseReference: outcome.caseReference,
+        message,
+        replayed: outcome.replayed,
+        ...(outcome.signalId ? { signalId: outcome.signalId } : {}),
+        linkedExistingCase: outcome.linkedExistingCase,
+        retriageQueued: outcome.retriageQueued,
+      }),
+      outcome.replayed ? 200 : 201,
+    );
+  });
+
+  // ---------- v2.1: Guest requests a human (API_ROUTES.guestRequestHuman, idempotent) ----------
+  routes.post('/cases/:caseId/request-human', intakeLimit, async (c) => {
+    const scope = scopeOf(c);
+    const caseId = pathUuid(c, 'caseId');
+    const body = GuestRequestHumanRequest.parse(await c.req.json());
+
+    const ownedRows = await sql<
+      {
+        id: string;
+        reference: string;
+        conversation_id: string;
+        version: number;
+        control_mode: string;
+        language: string;
+        guest_first_name: string;
+        org_name: string;
+        timezone: string | null;
+        country: string | null;
+      }[]
+    >`
+      select
+        c.id, c.reference, c.conversation_id, c.version, c.control_mode,
+        coalesce(v.language, 'en') as language,
+        coalesce(r.guest ->> 'firstName', split_part(coalesce(r.guest ->> 'fullName', 'Guest'), ' ', 1)) as guest_first_name,
+        o.name as org_name,
+        coalesce(u.timezone, pn.timezone, o.default_timezone) as timezone,
+        coalesce(u.country, pn.country, o.default_country) as country
+      from public.cases c
+      join public.conversations v on v.id = c.conversation_id and v.organization_id = c.organization_id
+      join public.reservations r on r.id = c.reservation_id and r.organization_id = c.organization_id
+      join public.units u on u.id = r.unit_id and u.organization_id = r.organization_id
+      left join public.property_nodes pn on pn.organization_id = u.organization_id and pn.pms_id = u.parent_pms_id
+      join public.organizations o on o.id = c.organization_id
+      where c.id = ${caseId}::uuid
+        and c.organization_id = ${scope.organizationId}::uuid
+        and v.customer_user_id = ${scope.userId}::uuid
+      limit 1
+    `;
+    const owned = ownedRows[0];
+    if (!owned) throw notFound();
+
+    // Resolve organization's default escalation queue & templates from knowledge_documents
+    let defaultQueue = FALLBACK_HUMAN_QUEUE_REF;
+    let firstReplyTemplates = null;
+    let serviceStandards = null;
+    try {
+      const knowledge = await loadOrgKnowledge(sql, scope.organizationId);
+      defaultQueue = resolveDefaultQueueRef(knowledge.routing);
+      firstReplyTemplates = knowledge.firstReplyTemplates;
+      serviceStandards = knowledge.serviceStandards ?? null;
+    } catch {
+      // Fallback to neutral queue ref if routing doc is not loaded in minimal test orgs
+    }
+
+    const runRows = await sql<{ id: string }[]>`
+      insert into public.agent_runs (
+        organization_id, case_id, agent_id, status, model, summary, started_at
+      )
+      values (
+        ${scope.organizationId}::uuid,
+        ${caseId}::uuid,
+        'concierge',
+        'running',
+        'guest-request-human',
+        'Guest requested human colleague takeover',
+        now()
+      )
+      returning id
+    `;
+    const runId = runRows[0]?.id;
+    if (!runId) throw new AppError({ code: 'internal', messageKey: 'errors.internal' });
+
+    const trimmedNote = body.note?.trim() || null;
+    const reason = trimmedNote
+      ? `Guest requested a human specialist: ${trimmedNote}`.slice(0, 500)
+      : 'Guest requested a human specialist via case status view.';
+    const escIdemKey = `guest-req-human:${scope.userId}:${caseId}:${body.idempotencyKey}`;
+
+    let currentVersion = Number(owned.version);
+    const escRes = await deps.toolExecutor.executeTool(
+      {
+        tool: 'escalate_to_human',
+        idempotencyKey: escIdemKey,
+        organizationId: scope.organizationId,
+        caseId,
+        expectedCaseVersion: currentVersion,
+        actor: { type: 'agent', agentId: 'concierge', runId },
+        input: {
+          caseId,
+          reason,
+          queue: defaultQueue,
+        },
+      },
+      { kind: 'server' },
+    );
+
+    if (escRes.status !== 'ok') {
+      await sql`
+        update public.agent_runs set status = 'failed', finished_at = now()
+        where id = ${runId}::uuid and organization_id = ${scope.organizationId}::uuid
+      `;
+      throw toolResultError(escRes);
+    }
+
+    const humanTaskId = (escRes.output as { humanTaskId: string }).humanTaskId;
+    if (escRes.caseVersion !== null) currentVersion = escRes.caseVersion;
+
+    if (!escRes.replayed) {
+      const now = new Date();
+      const composed = composeFirstReply({
+        language: owned.language,
+        decision: 'human_escalation',
+        caseReference: owned.reference,
+        caseType: null,
+        isSafetyEmergency: false,
+        guestFirstName: owned.guest_first_name || 'Guest',
+        organizationName: owned.org_name,
+        templates: firstReplyTemplates,
+        serviceStandards,
+        timezone: owned.timezone,
+        now,
+        country: owned.country,
+      });
+
+      // Emit public guest.human_requested timeline milestone
+      await sql`
+        insert into public.action_events (
+          organization_id, conversation_id, case_id, actor, type, target_ref, status,
+          public_summary, payload, case_version
+        )
+        values (
+          ${scope.organizationId}::uuid, ${owned.conversation_id}::uuid, ${caseId}::uuid,
+          ${sql.json({ type: 'user', userId: scope.userId, role: 'guest' })},
+          'guest.human_requested', ${`case:${caseId}`}, 'ok',
+          ${sql.json({ key: 'guest.updates.human_requested', params: {} })},
+          ${sql.json({ humanTaskId, queue: defaultQueue, noteProvided: Boolean(trimmedNote) })},
+          ${currentVersion}
+        )
+      `;
+
+      // Publish honest acknowledgement BEFORE pausing automated replies
+      if (owned.control_mode === 'agents') {
+        const pubRes = await deps.toolExecutor.executeTool(
+          {
+            tool: 'publish_customer_update',
+            idempotencyKey: `guest-req-human-ack:${scope.userId}:${caseId}:${body.idempotencyKey}`,
+            organizationId: scope.organizationId,
+            caseId,
+            expectedCaseVersion: currentVersion,
+            actor: { type: 'agent', agentId: 'concierge', runId },
+            input: {
+              caseId,
+              conversationId: owned.conversation_id,
+              body: composed.body,
+              language: composed.language,
+              purpose: 'update',
+              factRefs: [
+                { type: 'human_task', id: humanTaskId },
+                { type: 'case', id: caseId },
+              ],
+            },
+          },
+          { kind: 'server' },
+        );
+        if (pubRes.status === 'ok' && pubRes.caseVersion !== null) {
+          currentVersion = pubRes.caseVersion;
+        }
+      }
+
+      // Schedule follow-up timer so handling.nextUpdateBy is set for the human handoff
+      const timerRes = await deps.toolExecutor.executeTool(
+        {
+          tool: 'set_followup_timer',
+          idempotencyKey: `guest-req-human-timer:${scope.userId}:${caseId}:${body.idempotencyKey}`,
+          organizationId: scope.organizationId,
+          caseId,
+          expectedCaseVersion: currentVersion,
+          actor: { type: 'agent', agentId: 'concierge', runId },
+          input: {
+            caseId,
+            kind: 'guest_update',
+            dueAt: composed.nextUpdateDueAt,
+            owner: { type: 'queue', queue: defaultQueue },
+            note: `Human specialist follow-up after guest request (${composed.nextUpdateBy})`,
+          },
+        },
+        { kind: 'server' },
+      );
+      if (timerRes.status === 'ok' && timerRes.caseVersion !== null) {
+        currentVersion = timerRes.caseVersion;
+      }
+
+      // Pause automated agent replies on this conversation & case
+      await inTx(sql, async (tx) => {
+        const updatedCase = await tx<{ version: number }[]>`
+          update public.cases
+          set control_mode = 'human',
+              operational_status = 'waiting_human',
+              version = version + 1
+          where id = ${caseId}::uuid
+            and organization_id = ${scope.organizationId}::uuid
+          returning version
+        `;
+        const nextVer = Number(updatedCase[0]?.version ?? currentVersion);
+
+        // Drop pending automated concierge turns for this case
+        await tx`
+          update public.outbox_messages
+          set status = 'dropped',
+              last_error = 'guest_requested_human'
+          where organization_id = ${scope.organizationId}::uuid
+            and case_id = ${caseId}::uuid
+            and destination = ${CONCIERGE_OUTBOX_DESTINATION}
+            and status = 'pending'
+        `;
+
+        // Set conversation_controls to human mode if an org staff owner is available
+        // (conversation_controls_owner_check requires owner_user_id when mode = 'human')
+        const staffRows = await tx<{ id: string }[]>`
+          select id from public.profiles
+          where org_id = ${scope.organizationId}::uuid
+            and role in ('auditor', 'admin')
+          order by case role when 'auditor' then 0 else 1 end, created_at asc
+          limit 1
+        `;
+        const staffOwnerId = staffRows[0]?.id ?? null;
+        if (staffOwnerId) {
+          const ctlRows = await tx<{ control_version: number }[]>`
+            insert into public.conversation_controls (
+              conversation_id, organization_id, mode, owner_user_id, control_version
+            )
+            values (${owned.conversation_id}::uuid, ${scope.organizationId}::uuid, 'human', ${staffOwnerId}::uuid, 1)
+            on conflict (conversation_id) do update
+            set mode = 'human',
+                owner_user_id = coalesce(public.conversation_controls.owner_user_id, ${staffOwnerId}::uuid),
+                control_version = public.conversation_controls.control_version + 1
+            returning control_version
+          `;
+          const ctlVer = Number(ctlRows[0]?.control_version ?? 1);
+          await tx`
+            insert into public.action_events (
+              organization_id, conversation_id, case_id, actor, type, target_ref, status,
+              public_summary, payload, case_version
+            )
+            values (
+              ${scope.organizationId}::uuid, ${owned.conversation_id}::uuid, ${caseId}::uuid,
+              ${tx.json({ type: 'system', component: 'guest_request_human' })},
+              'conversation.takeover_started', ${`conversation:${owned.conversation_id}`}, 'ok',
+              ${tx.json({ key: 'guest.updates.human_paused_agents', params: {} })},
+              ${tx.json({
+                auditorUserId: staffOwnerId,
+                controlVersion: ctlVer,
+                summary: 'Guest requested human specialist takeover',
+              })},
+              ${nextVer}
+            )
+          `;
+        }
+      });
+    }
+
+    await sql`
+      update public.agent_runs set status = 'succeeded', finished_at = now()
+      where id = ${runId}::uuid and organization_id = ${scope.organizationId}::uuid
+    `;
+
+    const refreshed = await loadOwnedPublicCase(sql, scope, caseId);
+    if (!refreshed) throw notFound();
+
+    return c.json(
+      GuestRequestHumanResponse.parse({
+        case: refreshed.case,
+        humanTaskId,
+        replayed: escRes.replayed,
+        serverTime: refreshed.serverTime,
+      }),
+      200,
+    );
+  });
+
+  // ---------- v2.1: Guest resolution feedback (confirm close vs still_broken reopen, idempotent) ----------
+  routes.post('/cases/:caseId/resolution-feedback', intakeLimit, async (c) => {
+    const scope = scopeOf(c);
+    const caseId = pathUuid(c, 'caseId');
+    const body = GuestResolutionFeedbackRequest.parse(await c.req.json());
+
+    const ownedRows = await sql<
+      {
+        id: string;
+        reference: string;
+        conversation_id: string;
+        version: number;
+        operational_status: string;
+        control_mode: string;
+        language: string;
+      }[]
+    >`
+      select c.id, c.reference, c.conversation_id, c.version, c.operational_status, c.control_mode,
+             coalesce(v.language, 'en') as language
+      from public.cases c
+      join public.conversations v on v.id = c.conversation_id and v.organization_id = c.organization_id
+      where c.id = ${caseId}::uuid
+        and c.organization_id = ${scope.organizationId}::uuid
+        and v.customer_user_id = ${scope.userId}::uuid
+      limit 1
+    `;
+    const owned = ownedRows[0];
+    if (!owned) throw notFound();
+
+    const idemKey = `u:${scope.userId}:res-fb:${createHash('sha256').update(`${caseId}:${body.idempotencyKey}`).digest('hex')}`;
+    const reqHash = createHash('sha256')
+      .update(JSON.stringify({ caseId, outcome: body.outcome, note: body.note ?? null }))
+      .digest('hex');
+
+    // Reserve idempotency key cleanly
+    const existingIdem = await sql<{ request_hash: string; result: unknown }[]>`
+      select request_hash, result
+      from public.idempotency_keys
+      where organization_id = ${scope.organizationId}::uuid
+        and key = ${idemKey}
+      limit 1
+    `;
+    if (existingIdem[0]) {
+      if (existingIdem[0].request_hash !== reqHash) {
+        throw new AppError({
+          code: 'conflict',
+          messageKey: 'errors.conflict',
+          detail: 'idempotencyKey reused with different resolution feedback payload',
+        });
+      }
+      const stored = (existingIdem[0].result ?? {}) as {
+        evidenceId?: string | null;
+        reopened?: boolean;
+      };
+      const refreshed = await loadOwnedPublicCase(sql, scope, caseId);
+      if (!refreshed) throw notFound();
+      return c.json(
+        GuestResolutionFeedbackResponse.parse({
+          case: refreshed.case,
+          outcome: body.outcome,
+          evidenceId: stored.evidenceId ?? null,
+          reopened: Boolean(stored.reopened),
+          replayed: true,
+          serverTime: refreshed.serverTime,
+        }),
+        200,
+      );
+    }
+
+    let evidenceId: string | null = null;
+    let reopened = false;
+
+    if (body.outcome === 'confirmed') {
+      // 1. Record guest_confirmation evidence + check double confirmation (operational/fix evidence)
+      const prep = await inTx(sql, async (tx) => {
+        const summaryText = body.note?.trim() || 'Guest confirmed the issue is resolved.';
+        const evRows = await tx<{ id: string }[]>`
+          insert into public.evidence (
+            organization_id, case_id, kind, source, summary, data, guest_visible
+          )
+          values (
+            ${scope.organizationId}::uuid, ${caseId}::uuid, 'guest_confirmation',
+            ${tx.json({ type: 'guest', userId: scope.userId })},
+            ${summaryText.slice(0, 500)},
+            ${tx.json({ outcome: 'confirmed', note: body.note?.trim() ?? null })},
+            true
+          )
+          returning id
+        `;
+        const guestEvId = evRows[0]?.id;
+        if (!guestEvId) throw new AppError({ code: 'internal', messageKey: 'errors.internal' });
+
+        // Check for operational/human/integration fix evidence (double confirmation: CS-12 / AC08)
+        const fixEvidenceRows = await tx<{ id: string }[]>`
+          select id from public.evidence
+          where case_id = ${caseId}::uuid
+            and organization_id = ${scope.organizationId}::uuid
+            and kind in ('operator_report', 'verification', 'photo')
+          order by recorded_at desc
+          limit 1
+        `;
+        const completedServiceRows = await tx<{ id: string }[]>`
+          select id from public.service_requests
+          where case_id = ${caseId}::uuid
+            and organization_id = ${scope.organizationId}::uuid
+            and status = 'completed'
+          limit 1
+        `;
+        const latestPublicMsgRows = await tx<{ id: string }[]>`
+          select id from public.messages
+          where conversation_id = ${owned.conversation_id}::uuid
+            and organization_id = ${scope.organizationId}::uuid
+            and visibility = 'public'
+          order by seq desc
+          limit 1
+        `;
+        const caseVerRows = await tx<{ version: number }[]>`
+          select version from public.cases
+          where id = ${caseId}::uuid and organization_id = ${scope.organizationId}::uuid
+          for update
+        `;
+        const ver = Number(caseVerRows[0]?.version ?? owned.version);
+
+        const guestActor = tx.json({ type: 'user', userId: scope.userId, role: 'guest' });
+        await tx`
+          insert into public.action_events (
+            organization_id, conversation_id, case_id, actor, type, target_ref, status,
+            public_summary, payload, case_version
+          )
+          values (
+            ${scope.organizationId}::uuid, ${owned.conversation_id}::uuid, ${caseId}::uuid,
+            ${guestActor}, 'evidence.recorded', ${`evidence:${guestEvId}`}, 'ok',
+            null, ${tx.json({ evidenceId: guestEvId, kind: 'guest_confirmation' })}, ${ver}
+          )
+        `;
+        await tx`
+          insert into public.action_events (
+            organization_id, conversation_id, case_id, actor, type, target_ref, status,
+            public_summary, payload, case_version
+          )
+          values (
+            ${scope.organizationId}::uuid, ${owned.conversation_id}::uuid, ${caseId}::uuid,
+            ${guestActor}, 'guest.resolution_feedback', ${`case:${caseId}`}, 'ok',
+            ${tx.json({ key: 'guest.updates.resolution_confirmed', params: {} })},
+            ${tx.json({ outcome: 'confirmed', evidenceId: guestEvId, reopened: false })}, ${ver}
+          )
+        `;
+
+        return {
+          guestEvId,
+          fixEvId: fixEvidenceRows[0]?.id ?? null,
+          hasCompletedService: completedServiceRows.length > 0,
+          latestPublicMsgId: latestPublicMsgRows[0]?.id ?? null,
+          caseVersion: ver,
+        };
+      });
+
+      evidenceId = prep.guestEvId;
+      const doubleConfirmed = Boolean(prep.fixEvId) || prep.hasCompletedService;
+
+      // 2. When double confirmation holds, close via ToolExecutor (`resolve_case`)
+      if (doubleConfirmed && owned.operational_status !== 'resolved') {
+        const runRows = await sql<{ id: string }[]>`
+          insert into public.agent_runs (
+            organization_id, case_id, agent_id, status, model, summary, started_at
+          )
+          values (
+            ${scope.organizationId}::uuid, ${caseId}::uuid, 'concierge', 'running',
+            'guest-resolution-confirmed', 'Closing case after double confirmation', now()
+          )
+          returning id
+        `;
+        const runId = runRows[0]?.id;
+        let currentVersion = prep.caseVersion;
+        let informedMsgId = prep.latestPublicMsgId;
+
+        if (runId) {
+          if (owned.control_mode === 'agents') {
+            const closingBodyByLang: Record<string, string> = {
+              es: `Gracias por confirmar que el caso ${owned.reference} está resuelto. Cerramos el caso ahora; si el problema vuelve a aparecer, puedes reabrirlo en cualquier momento.`,
+              de: `Vielen Dank für Ihre Bestätigung zu Vorgang ${owned.reference}. Wir schließen den Vorgang jetzt; sollte das Problem erneut auftreten, können Sie ihn jederzeit wieder öffnen.`,
+              it: `Grazie per aver confermato che la pratica ${owned.reference} è risolta. Chiudiamo la pratica ora; se il problema dovesse ripresentarsi, può riaprirla in qualsiasi momento.`,
+              fr: `Merci d'avoir confirmé que le dossier ${owned.reference} est résolu. Nous le clôturons maintenant ; si le problème réapparaît, vous pouvez le rouvrir à tout moment.`,
+              en: `Thank you for confirming case ${owned.reference} is resolved. We are closing the case now; if the issue returns, you can reopen it anytime.`,
+            };
+            const langKey = owned.language.toLowerCase().slice(0, 2);
+            const pubRes = await deps.toolExecutor.executeTool(
+              {
+                tool: 'publish_customer_update',
+                idempotencyKey: `guest-confirm-close-msg:${scope.userId}:${caseId}:${body.idempotencyKey}`,
+                organizationId: scope.organizationId,
+                caseId,
+                expectedCaseVersion: currentVersion,
+                actor: { type: 'agent', agentId: 'concierge', runId },
+                input: {
+                  caseId,
+                  conversationId: owned.conversation_id,
+                  body: closingBodyByLang[langKey] ?? closingBodyByLang['en']!,
+                  language: langKey,
+                  purpose: 'closing',
+                  factRefs: [
+                    { type: 'evidence', id: prep.guestEvId },
+                    { type: 'case', id: caseId },
+                  ],
+                },
+              },
+              { kind: 'server' },
+            );
+            if (pubRes.status === 'ok') {
+              informedMsgId = (pubRes.output as { messageId: string }).messageId;
+              if (pubRes.caseVersion !== null) currentVersion = pubRes.caseVersion;
+            }
+          }
+
+          if (informedMsgId) {
+            const evidenceIds = prep.fixEvId ? [prep.fixEvId, prep.guestEvId] : [prep.guestEvId];
+            const resClose = await deps.toolExecutor.executeTool(
+              {
+                tool: 'resolve_case',
+                idempotencyKey: `guest-confirm-resolve:${scope.userId}:${caseId}:${body.idempotencyKey}`,
+                organizationId: scope.organizationId,
+                caseId,
+                expectedCaseVersion: currentVersion,
+                actor: { type: 'agent', agentId: 'concierge', runId },
+                input: {
+                  caseId,
+                  evidenceIds,
+                  guestInformedMessageId: informedMsgId,
+                },
+              },
+              { kind: 'server' },
+            );
+            if (resClose.status === 'ok') {
+              // Cancel any pending follow-up timers once resolved
+              await sql`
+                update public.followup_timers
+                set status = 'cancelled'
+                where case_id = ${caseId}::uuid
+                  and organization_id = ${scope.organizationId}::uuid
+                  and status = 'scheduled'
+              `;
+            }
+          }
+
+          await sql`
+            update public.agent_runs set status = 'succeeded', finished_at = now()
+            where id = ${runId}::uuid and organization_id = ${scope.organizationId}::uuid
+          `;
+        }
+      }
+    } else {
+      // outcome === 'still_broken': reopen the SAME case and queue re-triage (sequence + 1)
+      await inTx(sql, async (tx) => {
+        const updated = await tx<{ version: number }[]>`
+          update public.cases
+          set operational_status = 'reopened',
+              resolved_at = null,
+              handled_at = null,
+              handling_class = null,
+              version = version + 1
+          where id = ${caseId}::uuid
+            and organization_id = ${scope.organizationId}::uuid
+          returning version
+        `;
+        const nextVer = Number(updated[0]?.version ?? Number(owned.version) + 1);
+
+        const seqRows = await tx<{ next_seq: number }[]>`
+          select coalesce(max(sequence), 0)::int + 1 as next_seq
+          from public.triage_jobs
+          where case_id = ${caseId}::uuid and organization_id = ${scope.organizationId}::uuid
+        `;
+        const nextSeq = Number(seqRows[0]?.next_seq ?? 2);
+        await tx`
+          insert into public.triage_jobs (organization_id, case_id, trigger, sequence)
+          values (${scope.organizationId}::uuid, ${caseId}::uuid, 'followup_message', ${nextSeq})
+        `;
+
+        if (body.note && body.note.trim().length > 0) {
+          await tx`
+            insert into public.messages (
+              organization_id, conversation_id, case_id, author_type, author_user_id,
+              channel, visibility, body, delivery_status, seq
+            )
+            values (
+              ${scope.organizationId}::uuid, ${owned.conversation_id}::uuid, ${caseId}::uuid,
+              'guest', ${scope.userId}::uuid, 'chat', 'public', ${body.note.trim()}, 'sent', 0
+            )
+          `;
+        }
+
+        const guestActor = tx.json({ type: 'user', userId: scope.userId, role: 'guest' });
+        await tx`
+          insert into public.action_events (
+            organization_id, conversation_id, case_id, actor, type, target_ref, status,
+            public_summary, payload, case_version
+          )
+          values (
+            ${scope.organizationId}::uuid, ${owned.conversation_id}::uuid, ${caseId}::uuid,
+            ${guestActor}, 'guest.resolution_feedback', ${`case:${caseId}`}, 'ok',
+            ${tx.json({ key: 'guest.updates.resolution_still_broken', params: {} })},
+            ${tx.json({ outcome: 'still_broken', evidenceId: null, reopened: true })},
+            ${nextVer}
+          )
+        `;
+        await tx`
+          insert into public.action_events (
+            organization_id, conversation_id, case_id, actor, type, target_ref, status,
+            public_summary, payload, case_version
+          )
+          values (
+            ${scope.organizationId}::uuid, ${owned.conversation_id}::uuid, ${caseId}::uuid,
+            ${guestActor}, 'case.reopened', ${`case:${caseId}`}, 'ok',
+            ${tx.json({ key: 'guest.updates.case_reopened', params: { reference: owned.reference } })},
+            ${tx.json({ reason: 'guest_reported_still_broken', retriageSequence: nextSeq })},
+            ${nextVer}
+          )
+        `;
+
+        // Ensure a fresh follow-up timer exists so nextUpdateBy is set on the reopened case
+        await tx`
+          insert into public.followup_timers (
+            organization_id, case_id, kind, due_at, owner, note, created_by_agent
+          )
+          select
+            ${scope.organizationId}::uuid, ${caseId}::uuid, 'guest_update',
+            now() + interval '30 minutes',
+            ${tx.json({ type: 'agent', agentId: 'concierge' })},
+            'Follow-up after guest reopened case (still_broken)',
+            'concierge'
+          where not exists (
+            select 1 from public.followup_timers
+            where case_id = ${caseId}::uuid
+              and organization_id = ${scope.organizationId}::uuid
+              and status = 'scheduled'
+          )
+        `;
+
+        // Enqueue agent turn if conversation is under agents control
+        const ctlRows = await tx<{ mode: string; control_version: number }[]>`
+          select mode, control_version from public.conversation_controls
+          where conversation_id = ${owned.conversation_id}::uuid
+            and organization_id = ${scope.organizationId}::uuid
+        `;
+        const ctl = ctlRows[0];
+        if (!ctl || ctl.mode === 'agents') {
+          await tx`
+            insert into public.outbox_messages (organization_id, case_id, destination, dedupe_key, payload, control_version)
+            values (
+              ${scope.organizationId}::uuid, ${caseId}::uuid, ${CONCIERGE_OUTBOX_DESTINATION},
+              ${`guest-reopen:${caseId}:${nextSeq}`},
+              ${tx.json({ kind: 'guest_reopen', conversationId: owned.conversation_id, caseId, retriageSequence: nextSeq })},
+              ${ctl ? Number(ctl.control_version) : 0}
+            )
+            on conflict (organization_id, dedupe_key) do nothing
+          `;
+        }
+      });
+      reopened = true;
+      deps.onCaseQueued?.(scope.organizationId, caseId);
+    }
+
+    // Store idempotency result
+    await sql`
+      insert into public.idempotency_keys (organization_id, key, tool, request_hash, result)
+      values (
+        ${scope.organizationId}::uuid, ${idemKey}, 'resolve_case', ${reqHash},
+        ${sql.json({ evidenceId, reopened })}
+      )
+      on conflict (organization_id, key) do nothing
+    `;
+
+    const refreshed = await loadOwnedPublicCase(sql, scope, caseId);
+    if (!refreshed) throw notFound();
+
+    return c.json(
+      GuestResolutionFeedbackResponse.parse({
+        case: refreshed.case,
+        outcome: body.outcome,
+        evidenceId,
+        reopened,
+        replayed: false,
+        serverTime: refreshed.serverTime,
+      }),
+      200,
+    );
   });
 
   return routes;

@@ -36,9 +36,14 @@ export interface OtpRoutesDeps {
   getClientIp?: ClientIpResolver;
   timing?: OtpTimingOptions;
   sleep?: (ms: number) => Promise<void>;
+  /** Cooldown window between OTP email sends per email hash (default 60 000 ms). */
+  resendCooldownMs?: number;
+  /** Clock provider for deterministic cooldown testing (default Date.now). */
+  now?: () => number;
 }
 
 const FIFTEEN_MINUTES_MS = 15 * 60 * 1000;
+const DEFAULT_RESEND_COOLDOWN_MS = 60 * 1000;
 
 const DEFAULT_TIMING: OtpTimingOptions = {
   // ≥ 2.5 s so GoTrue's send latency (registered vs unknown email) is hidden (security review I3).
@@ -112,6 +117,10 @@ export function createOtpRoutes(deps: OtpRoutesDeps): Hono<{ Variables: OtpRoute
   const getClientIp = deps.getClientIp ?? createClientIpResolver(false);
   const timing = deps.timing ?? DEFAULT_TIMING;
   const sleep = deps.sleep ?? defaultSleep;
+  const resendCooldownMs = deps.resendCooldownMs ?? DEFAULT_RESEND_COOLDOWN_MS;
+  const nowMs = deps.now ?? (() => Date.now());
+  /** Uniform per-emailHash resend cooldown (applies identically whether email is registered or not). */
+  const resendCooldownUntil = new Map<string, number>();
 
   async function equalizeTiming(startedAtMs: number): Promise<void> {
     const jitter = timing.jitterMaxMs > 0 ? randomInt(0, timing.jitterMaxMs + 1) : 0;
@@ -163,26 +172,39 @@ export function createOtpRoutes(deps: OtpRoutesDeps): Hono<{ Variables: OtpRoute
       });
     }
 
-    const outcome = await deps.authClient.requestEmailOtp(parsed.data.email);
-    if (outcome.kind === OTP_REQUEST_OUTCOMES.UPSTREAM_ERROR) {
-      // Error path is timing-equalized too, so it is not a faster oracle (I3).
-      await equalizeTiming(startedAtMs);
-      deps.logger.error('auth.otp.request_upstream_failed', { emailHash }, requestId);
-      throw new AppError({
-        code: 'upstream_failed',
-        messageKey: 'errors.upstream_failed',
-        detail: null,
-      });
+    const now = nowMs();
+    const cooldownUntil = resendCooldownUntil.get(emailHash) ?? 0;
+    const withinCooldown = now < cooldownUntil;
+
+    if (!withinCooldown) {
+      const outcome = await deps.authClient.requestEmailOtp(parsed.data.email);
+      if (outcome.kind === OTP_REQUEST_OUTCOMES.UPSTREAM_ERROR) {
+        // Error path is timing-equalized too, so it is not a faster oracle (I3).
+        await equalizeTiming(startedAtMs);
+        deps.logger.error('auth.otp.request_upstream_failed', { emailHash }, requestId);
+        throw new AppError({
+          code: 'upstream_failed',
+          messageKey: 'errors.upstream_failed',
+          detail: null,
+        });
+      }
+      resendCooldownUntil.set(emailHash, now + resendCooldownMs);
     }
+
+    const retryAfterSeconds = withinCooldown
+      ? Math.max(1, Math.ceil((cooldownUntil - now) / 1000))
+      : Math.max(1, Math.ceil(resendCooldownMs / 1000));
 
     await equalizeTiming(startedAtMs);
 
     // Log without indicating whether the email existed or exposing raw email/code.
-    deps.logger.info('auth.otp.request_handled', { emailHash }, requestId);
+    deps.logger.info('auth.otp.request_handled', { emailHash, cooldownActive: withinCooldown }, requestId);
 
-    const body: OtpRequestResponse = {
+    c.header('Retry-After', String(retryAfterSeconds));
+    const body: OtpRequestResponse & { retryAfterSeconds: number } = {
       ok: true,
       messageKey: 'auth.otp.sent_if_registered',
+      retryAfterSeconds,
     };
     return c.json(body, 200);
   });

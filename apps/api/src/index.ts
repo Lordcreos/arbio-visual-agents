@@ -1,5 +1,7 @@
 import { serve } from '@hono/node-server';
 import { createGeminiModelAdapter } from './agents/model-adapter.js';
+import { createSentinelScheduler } from './agents/sentinel.js';
+import { registerStaysTools } from './agents/stays-branch.js';
 import { createApp } from './app.js';
 import { registerAuditTools } from './audit/tools.js';
 import { createSupabaseAuthClient } from './auth/supabase-auth.js';
@@ -9,6 +11,7 @@ import { createResolutionWorker } from './engine/worker.js';
 import { registerGuestTools } from './guest/submit-intake-tool.js';
 import { createPostgresTransactionRunner, createToolExecutor } from './tools/executor.js';
 import { createToolRegistry } from './tools/registry.js';
+import { registerSignalTools } from './triage/signal-tools.js';
 import { createDatabase } from './db.js';
 import { loadEnv } from './env.js';
 import { createLogger } from './logger.js';
@@ -27,6 +30,8 @@ const toolRegistry = createToolRegistry();
 registerGuestTools(toolRegistry);
 registerResolutionToolHandlers(toolRegistry);
 registerAuditTools(toolRegistry);
+registerSignalTools(toolRegistry);
+registerStaysTools(toolRegistry);
 const toolExecutor = createToolExecutor({
   runner: createPostgresTransactionRunner(db.sql),
   registry: toolRegistry,
@@ -48,14 +53,32 @@ const resolutionWorker = createResolutionWorker({
 });
 resolutionWorker.start();
 
+const triggerCaseProcessing = (organizationId: string, caseId: string) => {
+  void resolutionWorker.processCase(organizationId, caseId).catch((err) => {
+    logger.warn('worker.direct_trigger_deferred', {
+      caseId,
+      error: err instanceof Error ? err.message : String(err),
+    });
+  });
+};
+
+const sentinelScheduler = createSentinelScheduler({
+  sql: db.sql,
+  toolExecutor,
+  logger,
+  onCaseOpened: triggerCaseProcessing,
+});
+sentinelScheduler.start();
+
 const app = createApp({
   webOrigin: env.WEB_ORIGIN,
   authClient,
   loadProfile: db.loadProfile,
   logger,
   trustProxy: env.TRUST_PROXY,
-  guest: { sql: db.sql, toolExecutor },
+  guest: { sql: db.sql, toolExecutor, onCaseQueued: triggerCaseProcessing },
   audit: { sql: db.sql, toolExecutor, logger },
+  signals: { sql: db.sql, toolExecutor, logger, onCaseQueued: triggerCaseProcessing },
 });
 
 const server = serve({ fetch: app.fetch, port: env.API_PORT }, (info) => {
@@ -64,6 +87,7 @@ const server = serve({ fetch: app.fetch, port: env.API_PORT }, (info) => {
 
 async function shutdown(signal: string): Promise<void> {
   logger.info('server.shutdown', { signal });
+  sentinelScheduler.stop();
   await resolutionWorker.stop();
   server.close();
   await db.close();

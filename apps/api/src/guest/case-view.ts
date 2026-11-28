@@ -1,16 +1,19 @@
 /**
- * Loads a guest-owned case and turns it into the PUBLIC projection (AC17).
+ * Loads a guest-owned case and turns it into the PUBLIC projection (AC17, v2.1).
  * Every query carries organization_id AND ownership (conversation.customer_user_id = session user):
  * the service connection bypasses RLS, so these predicates are the access control.
  * Raw rows never leave this module; only `toPublicCase` output does.
  */
 import {
+  ActionEvent,
+  GUEST_VISIBLE_EVENT_TYPES,
   toPublicCase,
   type Case,
   type Compensation,
   type InternalCaseView,
   type Message,
   type PublicCase,
+  type PublicNextUpdateReason,
   type RefundRequest,
   type ServiceRequest,
   type TriageDecision,
@@ -25,7 +28,8 @@ export interface GuestScope {
 }
 
 const iso = (d: Date | string): string => (d instanceof Date ? d : new Date(d)).toISOString();
-const isoOrNull = (d: Date | string | null): string | null => (d === null ? null : iso(d));
+const isoOrNull = (d: Date | string | null | undefined): string | null =>
+  d === null || d === undefined ? null : iso(d);
 
 interface CaseRow {
   id: string;
@@ -50,6 +54,17 @@ interface CaseRow {
   created_at: Date;
   updated_at: Date;
   resolved_at: Date | null;
+  // v2 SLA & origin columns
+  origin?: Case['origin'] | null;
+  opened_by_signal_id?: string | null;
+  sla_started_at?: Date | null;
+  first_reply_deadline_at?: Date | null;
+  first_reply_at?: Date | null;
+  handling_deadline_at?: Date | null;
+  handled_at?: Date | null;
+  handling_class?: Case['handlingClass'] | null;
+  // Joined guest-safe unit name
+  unit_name?: string | null;
 }
 
 function toCase(r: CaseRow): Case {
@@ -76,7 +91,32 @@ function toCase(r: CaseRow): Case {
     createdAt: iso(r.created_at),
     updatedAt: iso(r.updated_at),
     resolvedAt: isoOrNull(r.resolved_at),
+    ...(r.origin ? { origin: r.origin } : {}),
+    ...(r.opened_by_signal_id !== undefined ? { openedBySignalId: r.opened_by_signal_id } : {}),
+    ...(r.sla_started_at ? { slaStartedAt: iso(r.sla_started_at) } : {}),
+    ...(r.first_reply_deadline_at ? { firstReplyDeadlineAt: iso(r.first_reply_deadline_at) } : {}),
+    ...(r.first_reply_at !== undefined ? { firstReplyAt: isoOrNull(r.first_reply_at) } : {}),
+    ...(r.handling_deadline_at ? { handlingDeadlineAt: iso(r.handling_deadline_at) } : {}),
+    ...(r.handled_at !== undefined ? { handledAt: isoOrNull(r.handled_at) } : {}),
+    ...(r.handling_class ? { handlingClass: r.handling_class } : {}),
   };
+}
+
+function mapFollowUpReason(
+  timerKind: string,
+  hasFirstReply: boolean,
+): PublicNextUpdateReason {
+  switch (timerKind) {
+    case 'provider_check':
+      return 'provider_followup';
+    case 'decision_reminder':
+      return 'staff_review';
+    case 'promise':
+      return 'window_check';
+    case 'guest_update':
+    default:
+      return hasFirstReply ? 'handling_update' : 'first_reply';
+  }
 }
 
 /** Owned case ids of the guest, newest first. */
@@ -101,10 +141,14 @@ export async function loadOwnedCaseView(
   caseId: string,
 ): Promise<InternalCaseView | null> {
   const caseRows = await sql<CaseRow[]>`
-    select c.*
+    select c.*, u.name as unit_name
     from public.cases c
     join public.conversations v
       on v.id = c.conversation_id and v.organization_id = c.organization_id
+    join public.reservations r
+      on r.id = c.reservation_id and r.organization_id = c.organization_id
+    join public.units u
+      on u.id = r.unit_id and u.organization_id = r.organization_id
     where c.id = ${caseId}::uuid
       and c.organization_id = ${scope.organizationId}::uuid
       and v.customer_user_id = ${scope.userId}::uuid
@@ -113,133 +157,185 @@ export async function loadOwnedCaseView(
   if (!caseRow) return null;
   const org = scope.organizationId;
 
-  const [triageRows, serviceRows, compRows, refundRows, messageRows] = await Promise.all([
-    sql<
-      {
-        id: string;
-        trigger: TriageDecision['trigger'];
-        decision: TriageDecision['decision'];
-        reason: string;
-        case_type: string | null;
-        matched_rule_ids: string[];
-        confidence: string;
-        decided_by: TriageDecision['decidedBy'];
-        started_at: Date;
-        decided_at: Date;
-        latency_ms: number;
-        deadline_missed: boolean;
-        case_version: number;
-      }[]
-    >`
-      select id, trigger, decision, reason, case_type, matched_rule_ids, confidence::text, decided_by,
-             started_at, decided_at, latency_ms, deadline_missed, case_version
-      from public.triage_decisions
-      where case_id = ${caseId}::uuid and organization_id = ${org}::uuid
-    `,
-    sql<
-      {
-        id: string;
-        task_id: string;
-        kind: ServiceRequest['kind'];
-        status: ServiceRequest['status'];
-        provider_ref: string;
-        description: string;
-        scheduled_for: Date | null;
-        accepted_at: Date | null;
-        simulation: ServiceRequest['simulation'];
-        created_at: Date;
-        updated_at: Date;
-      }[]
-    >`
-      select id, task_id, kind, status, provider_ref, description, scheduled_for, accepted_at,
-             simulation, created_at, updated_at
-      from public.service_requests
-      where case_id = ${caseId}::uuid and organization_id = ${org}::uuid
-      order by created_at
-    `,
-    sql<
-      {
-        id: string;
-        reservation_id: string;
-        holder_user_id: string;
-        kind: Compensation['kind'];
-        value_minor: string;
-        value_currency: string;
-        policy_id: string;
-        policy_version: number;
-        rule_id: string;
-        status: Compensation['status'];
-        uniqueness_key: string;
-        code: string | null;
-        expires_at: Date | null;
-        proposed_by: Compensation['proposedBy'];
-        approval_request_id: string | null;
-        blocked_reason: string | null;
-        simulation: Compensation['simulation'];
-        created_at: Date;
-        updated_at: Date;
-      }[]
-    >`
-      select id, reservation_id, holder_user_id, kind, value_minor::text, value_currency, policy_id,
-             policy_version, rule_id, status, uniqueness_key, code, expires_at, proposed_by,
-             approval_request_id, blocked_reason, simulation, created_at, updated_at
-      from public.compensations
-      where case_id = ${caseId}::uuid
-        and organization_id = ${org}::uuid
-        and holder_user_id = ${scope.userId}::uuid
-      order by created_at
-    `,
-    sql<
-      {
-        id: string;
-        reservation_id: string;
-        payment_record_id: string;
-        amount_minor: string;
-        amount_currency: string;
-        status: RefundRequest['status'];
-        approval_request_id: string | null;
-        provider_refund_ref: string | null;
-        uniqueness_key: string;
-        simulation: RefundRequest['simulation'];
-        created_at: Date;
-        updated_at: Date;
-      }[]
-    >`
-      select id, reservation_id, payment_record_id, amount_minor::text, amount_currency, status,
-             approval_request_id, provider_refund_ref, uniqueness_key, simulation, created_at, updated_at
-      from public.refund_requests
-      where case_id = ${caseId}::uuid
-        and organization_id = ${org}::uuid
-        and reservation_id = ${caseRow.reservation_id}::uuid
-      order by created_at
-    `,
-    // Public messages only, of this conversation, for this case or not yet linked to any case.
-    sql<
-      {
-        id: string;
-        case_id: string | null;
-        author_type: Message['authorType'];
-        agent_id: Message['agentId'];
-        author_user_id: string | null;
-        channel: Message['channel'];
-        body: string;
-        client_message_id: string | null;
-        delivery_status: Message['deliveryStatus'];
-        seq: string;
-        created_at: Date;
-      }[]
-    >`
-      select id, case_id, author_type, agent_id, author_user_id, channel, body, client_message_id,
-             delivery_status, seq::text, created_at
-      from public.messages
-      where conversation_id = ${caseRow.conversation_id}::uuid
-        and organization_id = ${org}::uuid
-        and visibility = 'public'
-        and (case_id = ${caseId}::uuid or case_id is null)
-      order by seq
-      limit 500
-    `,
-  ]);
+  const candidateTimelineEventTypes: string[] = [
+    ...GUEST_VISIBLE_EVENT_TYPES,
+    'followup.due',
+    'case.first_reply_deadline_missed',
+    'case.handling_deadline_missed',
+  ];
+
+  const [triageRows, serviceRows, compRows, refundRows, messageRows, followUpRows, eventRows] =
+    await Promise.all([
+      sql<
+        {
+          id: string;
+          trigger: TriageDecision['trigger'];
+          decision: TriageDecision['decision'];
+          reason: string;
+          case_type: string | null;
+          matched_rule_ids: string[];
+          confidence: string;
+          decided_by: TriageDecision['decidedBy'];
+          started_at: Date;
+          decided_at: Date;
+          latency_ms: number;
+          deadline_missed: boolean;
+          case_version: number;
+        }[]
+      >`
+        select id, trigger, decision, reason, case_type, matched_rule_ids, confidence::text, decided_by,
+               started_at, decided_at, latency_ms, deadline_missed, case_version
+        from public.triage_decisions
+        where case_id = ${caseId}::uuid and organization_id = ${org}::uuid
+        order by sequence desc, decided_at desc
+        limit 1
+      `,
+      sql<
+        {
+          id: string;
+          task_id: string;
+          kind: ServiceRequest['kind'];
+          status: ServiceRequest['status'];
+          provider_ref: string;
+          description: string;
+          scheduled_for: Date | null;
+          accepted_at: Date | null;
+          simulation: ServiceRequest['simulation'];
+          created_at: Date;
+          updated_at: Date;
+        }[]
+      >`
+        select id, task_id, kind, status, provider_ref, description, scheduled_for, accepted_at,
+               simulation, created_at, updated_at
+        from public.service_requests
+        where case_id = ${caseId}::uuid and organization_id = ${org}::uuid
+        order by created_at
+      `,
+      sql<
+        {
+          id: string;
+          reservation_id: string;
+          holder_user_id: string;
+          kind: Compensation['kind'];
+          value_minor: string;
+          value_currency: string;
+          policy_id: string;
+          policy_version: number;
+          rule_id: string;
+          status: Compensation['status'];
+          uniqueness_key: string;
+          code: string | null;
+          expires_at: Date | null;
+          proposed_by: Compensation['proposedBy'];
+          approval_request_id: string | null;
+          blocked_reason: string | null;
+          simulation: Compensation['simulation'];
+          created_at: Date;
+          updated_at: Date;
+        }[]
+      >`
+        select id, reservation_id, holder_user_id, kind, value_minor::text, value_currency, policy_id,
+               policy_version, rule_id, status, uniqueness_key, code, expires_at, proposed_by,
+               approval_request_id, blocked_reason, simulation, created_at, updated_at
+        from public.compensations
+        where case_id = ${caseId}::uuid
+          and organization_id = ${org}::uuid
+          and holder_user_id = ${scope.userId}::uuid
+        order by created_at
+      `,
+      sql<
+        {
+          id: string;
+          reservation_id: string;
+          payment_record_id: string;
+          amount_minor: string;
+          amount_currency: string;
+          status: RefundRequest['status'];
+          approval_request_id: string | null;
+          provider_refund_ref: string | null;
+          uniqueness_key: string;
+          simulation: RefundRequest['simulation'];
+          created_at: Date;
+          updated_at: Date;
+        }[]
+      >`
+        select id, reservation_id, payment_record_id, amount_minor::text, amount_currency, status,
+               approval_request_id, provider_refund_ref, uniqueness_key, simulation, created_at, updated_at
+        from public.refund_requests
+        where case_id = ${caseId}::uuid
+          and organization_id = ${org}::uuid
+          and reservation_id = ${caseRow.reservation_id}::uuid
+        order by created_at
+      `,
+      // Public messages only, of this conversation, for this case or not yet linked to any case.
+      sql<
+        {
+          id: string;
+          case_id: string | null;
+          author_type: Message['authorType'];
+          agent_id: Message['agentId'];
+          author_user_id: string | null;
+          channel: Message['channel'];
+          body: string;
+          client_message_id: string | null;
+          delivery_status: Message['deliveryStatus'];
+          seq: string;
+          created_at: Date;
+        }[]
+      >`
+        select id, case_id, author_type, agent_id, author_user_id, channel, body, client_message_id,
+               delivery_status, seq::text, created_at
+        from public.messages
+        where conversation_id = ${caseRow.conversation_id}::uuid
+          and organization_id = ${org}::uuid
+          and visibility = 'public'
+          and (case_id = ${caseId}::uuid or case_id is null)
+        order by seq
+        limit 500
+      `,
+      // Earliest scheduled follow-up timer drives `handling.nextUpdateBy` & `nextUpdateReason`.
+      sql<{ due_at: Date; kind: string }[]>`
+        select due_at, kind
+        from public.followup_timers
+        where case_id = ${caseId}::uuid
+          and organization_id = ${org}::uuid
+          and status = 'scheduled'
+        order by due_at asc
+        limit 1
+      `,
+      // Candidate public events strictly filtered by toPublicTimeline inside toPublicCase (AC17).
+      sql<
+        {
+          id: string;
+          seq: string;
+          organization_id: string;
+          conversation_id: string | null;
+          case_id: string | null;
+          task_id: string | null;
+          run_id: string | null;
+          parent_run_id: string | null;
+          actor: unknown;
+          type: string;
+          target_ref: string | null;
+          tool: string | null;
+          status: string;
+          public_summary: unknown;
+          payload: unknown;
+          case_version: number | null;
+          created_at: Date;
+        }[]
+      >`
+        select
+          id, seq::text, organization_id, conversation_id, case_id, task_id, run_id, parent_run_id,
+          actor, type, target_ref, tool, status, public_summary, payload, case_version, created_at
+        from public.action_events
+        where case_id = ${caseId}::uuid
+          and organization_id = ${org}::uuid
+          and type = any(${candidateTimelineEventTypes})
+        order by seq asc
+        limit 200
+      `,
+    ]);
 
   const t = triageRows[0];
   const triage: TriageDecision | null = t
@@ -261,6 +357,48 @@ export async function loadOwnedCaseView(
         caseVersion: Number(t.case_version),
       }
     : null;
+
+  const events: ActionEvent[] = [];
+  for (const row of eventRows) {
+    const parsed = ActionEvent.safeParse({
+      id: row.id,
+      seq: Number(row.seq),
+      organizationId: row.organization_id,
+      conversationId: row.conversation_id,
+      caseId: row.case_id,
+      taskId: row.task_id,
+      runId: row.run_id,
+      parentRunId: row.parent_run_id,
+      actor: row.actor,
+      type: row.type,
+      targetRef: row.target_ref,
+      tool: row.tool,
+      status: row.status,
+      publicSummary: row.public_summary,
+      payload: row.payload ?? {},
+      caseVersion: row.case_version === null ? null : Number(row.case_version),
+      createdAt: iso(row.created_at),
+    });
+    if (parsed.success) events.push(parsed.data);
+  }
+
+  const nextTimer = followUpRows[0];
+  const hasFirstReply = Boolean(caseRow.first_reply_at);
+  let nextFollowUpAt: string | null = null;
+  let nextUpdateReason: PublicNextUpdateReason | null = null;
+
+  if (caseRow.operational_status !== 'resolved') {
+    if (nextTimer) {
+      nextFollowUpAt = iso(nextTimer.due_at);
+      nextUpdateReason = mapFollowUpReason(nextTimer.kind, hasFirstReply);
+    } else if (!hasFirstReply && caseRow.first_reply_deadline_at) {
+      nextFollowUpAt = iso(caseRow.first_reply_deadline_at);
+      nextUpdateReason = 'first_reply';
+    }
+  }
+
+  // Public role label ONLY when human takeover is active (never expose personal staff names/PII).
+  const humanOwnerLabel = caseRow.control_mode === 'human' ? 'Support specialist' : null;
 
   return {
     case: toCase(caseRow),
@@ -333,6 +471,11 @@ export async function loadOwnedCaseView(
       seq: Number(m.seq),
       createdAt: iso(m.created_at),
     })),
+    nextFollowUpAt,
+    nextUpdateReason,
+    unitName: caseRow.unit_name ?? null,
+    events,
+    humanOwnerLabel,
   };
 }
 
@@ -340,8 +483,12 @@ export async function loadOwnedPublicCase(
   sql: Queryable,
   scope: GuestScope,
   caseId: string,
-): Promise<{ case: PublicCase; conversationId: string } | null> {
+): Promise<{ case: PublicCase; conversationId: string; serverTime: string } | null> {
   const view = await loadOwnedCaseView(sql, scope, caseId);
   if (!view) return null;
-  return { case: toPublicCase(view), conversationId: view.case.conversationId };
+  return {
+    case: toPublicCase(view),
+    conversationId: view.case.conversationId,
+    serverTime: new Date().toISOString(),
+  };
 }

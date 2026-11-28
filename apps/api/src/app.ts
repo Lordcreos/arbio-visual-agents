@@ -18,6 +18,7 @@ import { createLogger, type Logger } from './logger.js';
 import { createAuditRoutes, type AuditRouteDeps } from './audit/routes.js';
 import { createGuestRoutes, type GuestRouteDeps } from './guest/routes.js';
 import { RateLimiter, type OtpLockoutStore } from './rate-limit.js';
+import { createSignalRoutes, type SignalRouteDeps } from './triage/signal-tools.js';
 
 export interface AppVariables {
   requestId: string;
@@ -37,10 +38,14 @@ export interface CreateAppDeps {
   otpLockoutStore?: OtpLockoutStore;
   otpTiming?: OtpTimingOptions;
   otpSleep?: (ms: number) => Promise<void>;
+  otpResendCooldownMs?: number;
+  otpNow?: () => number;
   /** Guest domain routes (WP-B4). Omitted in auth-only unit tests. */
   guest?: GuestRouteDeps;
   /** Auditor domain routes (WP-B7). Omitted in auth-only unit tests. */
   audit?: AuditRouteDeps;
+  /** Signal ingestion route (`POST /api/signals`, staff/integration). */
+  signals?: SignalRouteDeps;
   /** Per-IP limit on authenticated API routes, applied before token verification (default 300/min). */
   apiIpLimiter?: RateLimiter;
 }
@@ -135,6 +140,8 @@ export function createApp(deps: CreateAppDeps): Hono<{ Variables: AppVariables }
     ...(deps.otpLockoutStore ? { lockoutStore: deps.otpLockoutStore } : {}),
     ...(deps.otpTiming ? { timing: deps.otpTiming } : {}),
     ...(deps.otpSleep ? { sleep: deps.otpSleep } : {}),
+    ...(deps.otpResendCooldownMs !== undefined ? { resendCooldownMs: deps.otpResendCooldownMs } : {}),
+    ...(deps.otpNow ? { now: deps.otpNow } : {}),
   });
   app.route('/api/auth/otp', otpRoutes);
 
@@ -155,6 +162,8 @@ export function createApp(deps: CreateAppDeps): Hono<{ Variables: AppVariables }
   app.use('/api/me', ipLimit);
   app.use('/api/guest/*', ipLimit);
   app.use('/api/audit/*', ipLimit);
+  app.use('/api/signals', ipLimit);
+  app.use('/api/signals/*', ipLimit);
 
   // Authenticated routes
   const authMiddleware = requireAuth({
@@ -179,12 +188,22 @@ export function createApp(deps: CreateAppDeps): Hono<{ Variables: AppVariables }
   // Role-enforced route namespaces (domain handlers added in WP-B4 / WP-B7)
   app.use('/api/guest/*', authMiddleware, requireRole('guest'));
   app.use('/api/audit/*', authMiddleware, requireRole('auditor', 'admin'));
+  app.use('/api/signals', authMiddleware, requireRole('auditor', 'admin'));
+  app.use('/api/signals/*', authMiddleware, requireRole('auditor', 'admin'));
 
   if (deps.guest) {
     app.route('/api/guest', createGuestRoutes(deps.guest));
   }
   if (deps.audit) {
     app.route('/api/audit', createAuditRoutes(deps.audit));
+  }
+  const signalDeps =
+    deps.signals ??
+    (deps.audit
+      ? { sql: deps.audit.sql, toolExecutor: deps.audit.toolExecutor, logger }
+      : undefined);
+  if (signalDeps) {
+    app.route('/api/signals', createSignalRoutes(signalDeps));
   }
 
   // Uniform error & 404 responses (ApiError contract, never leaks stack traces)
