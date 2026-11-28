@@ -404,9 +404,8 @@ export const recordReviewDecisionHandler: ToolHandler<'record_review_decision'> 
 
       if (!paymentRecordIdParam || amountMinorParam === null || amountMinorParam <= 0 || !currencyParam) {
         return {
-          kind: 'conflict',
-          currentCaseVersion,
-          reason: 'Refund approval proposal is missing exact amountMinor, currency, or paymentRecordId',
+          kind: 'invalid',
+          issues: ['Refund approval proposal is missing exact amountMinor, currency, or paymentRecordId'],
         };
       }
 

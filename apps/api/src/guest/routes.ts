@@ -38,7 +38,6 @@ import { Hono, type Context } from 'hono';
 import type postgres from 'postgres';
 import {
   detectGuestLanguage,
-  detectSafetyOrVulnerabilityOverride,
 } from '../agents/service-standards.js';
 import type { AppVariables } from '../app.js';
 import type { DatabaseSql } from '../db.js';
@@ -51,6 +50,10 @@ import { RateLimiter, rateLimitByUser } from '../rate-limit.js';
 import type { ToolExecutor, ToolPrincipal } from '../tools/types.js';
 import { loadOrgKnowledge } from '../triage/context-loader.js';
 import { composeFirstReply } from '../triage/first-reply.js';
+import {
+  classifyIncomingMessageAgainstOpenCases,
+  type OpenCaseSummary,
+} from '../triage/incoming-intent.js';
 import { loadGuestCatalog, sanitizeSummary } from './catalog.js';
 import { listOwnedCaseIds, loadOwnedPublicCase, type GuestScope } from './case-view.js';
 import { GuestCasesResponse, GuestUpdatesQuery } from './schemas.js';
@@ -65,6 +68,8 @@ export interface GuestRouteDeps {
   intakeLimiter?: RateLimiter;
   /** Optional hook invoked after a free-text/reopen case is queued (e.g. worker direct wakeup). */
   onCaseQueued?: (organizationId: string, caseId: string) => void;
+  /** Optional hook invoked after a guest message is enqueued in outbox (instant status-inquiry / follow-up wakeup). */
+  onOutboxQueued?: () => void;
 }
 
 type GuestContext = Context<{ Variables: AppVariables }>;
@@ -474,7 +479,7 @@ export function createGuestRoutes(deps: GuestRouteDeps): Hono<{ Variables: AppVa
     );
   });
 
-  // ---------- Guest message (linked to the open case, idempotent on clientMessageId) ----------
+  // ---------- Guest message (re-evaluated: safety first, status inquiry, same-topic follow-up, or new linked case) ----------
   routes.post('/conversations/:conversationId/messages', messageLimit, async (c) => {
     const scope = scopeOf(c);
     const conversationId = pathUuid(c, 'conversationId');
@@ -482,14 +487,15 @@ export function createGuestRoutes(deps: GuestRouteDeps): Hono<{ Variables: AppVa
     const body = SendMessageRequest.parse(await c.req.json());
 
     const outcome = await inTx(sql, async (tx) => {
-      const conv = await tx<{ id: string }[]>`
-        select id from public.conversations
+      const conv = await tx<{ id: string; reservation_id: string; language: string }[]>`
+        select id, reservation_id, language from public.conversations
         where id = ${conversationId}::uuid
           and organization_id = ${scope.organizationId}::uuid
           and customer_user_id = ${scope.userId}::uuid
         for update
       `;
-      if (conv.length === 0) throw notFound();
+      const convRow = conv[0];
+      if (!convRow) throw notFound();
 
       type MsgRow = {
         id: string;
@@ -511,19 +517,154 @@ export function createGuestRoutes(deps: GuestRouteDeps): Hono<{ Variables: AppVa
         if (prior.author_user_id !== scope.userId || prior.body !== body.body) {
           throw new AppError({ code: 'conflict', messageKey: 'errors.conflict', detail: 'clientMessageId reused' });
         }
-        return { row: prior, replayed: true };
+        return { row: prior, replayed: true, triggerCaseId: null as string | null };
       }
 
-      // Link to the open case of this conversation (most recently updated); none ⇒ unlinked.
-      const openCase = await tx<{ id: string; version: number }[]>`
-        select id, version from public.cases
-        where conversation_id = ${conversationId}::uuid
-          and organization_id = ${scope.organizationId}::uuid
-          and operational_status <> 'resolved'
-        order by updated_at desc
-        limit 1
+      // Load all open cases on this conversation with their initial guest text for intent/topic routing.
+      const openCaseRows = await tx<
+        {
+          id: string;
+          reference: string;
+          version: number;
+          control_mode: 'agents' | 'human';
+          category: OpenCaseSummary['category'];
+          subcategory: string | null;
+          case_type: string | null;
+          triage_mode: OpenCaseSummary['triageMode'];
+          initial_text: string | null;
+        }[]
+      >`
+        select
+          c.id, c.reference, c.version, c.control_mode, c.category, c.subcategory, c.case_type, c.triage_mode,
+          coalesce(
+            (select gi.summary ->> 'freeText' from public.guest_intakes gi
+             where gi.id = c.intake_id and gi.organization_id = c.organization_id limit 1),
+            (select m.body from public.messages m
+             where m.case_id = c.id and m.organization_id = c.organization_id and m.author_type = 'guest'
+             order by m.seq asc limit 1)
+          ) as initial_text
+        from public.cases c
+        where c.conversation_id = ${conversationId}::uuid
+          and c.organization_id = ${scope.organizationId}::uuid
+          and c.operational_status <> 'resolved'
+        order by c.updated_at desc, c.created_at desc
+        for update
       `;
-      const caseRef = openCase[0] ?? null;
+      const openCaseControlById = new Map(openCaseRows.map((r) => [r.id, r.control_mode]));
+      const openCases: OpenCaseSummary[] = openCaseRows.map((r) => ({
+        id: r.id,
+        reference: r.reference,
+        version: Number(r.version),
+        category: r.category,
+        subcategory: r.subcategory,
+        caseType: r.case_type,
+        triageMode: r.triage_mode,
+        initialText: r.initial_text,
+      }));
+
+      const route = classifyIncomingMessageAgainstOpenCases({
+        text: body.body,
+        openCases,
+        isConversationStartEndpoint: false,
+      });
+
+      const detectedLang = detectGuestLanguage(body.body, convRow.language || 'en')
+        .toLowerCase()
+        .slice(0, 2);
+      const validLang = /^[a-z]{2}$/.test(detectedLang) ? detectedLang : 'en';
+
+      let targetCaseId: string | null = null;
+      let targetCaseVersion: number | null = null;
+      let targetCaseRef: string | null = null;
+      let triggerCaseId: string | null = null;
+      let openedNewCase = false;
+
+      if (route.action === 'new_safety_case' || route.action === 'new_case') {
+        const isSafety = route.action === 'new_safety_case';
+        const dedupeKey = `guest-conv:${createHash('sha256').update(`${scope.userId}:${conversationId}:${body.clientMessageId}`).digest('hex').slice(0, 40)}`;
+        const sigRows = await tx<{ id: string; received_at: Date }[]>`
+          insert into public.signals (
+            organization_id, source, channel, dedupe_key, text, language, payload,
+            reservation_id, conversation_id, status
+          )
+          values (
+            ${scope.organizationId}::uuid, 'guest_message', 'guest_app', ${dedupeKey},
+            ${body.body}, ${validLang}, ${tx.json({ channel: body.channel, isSafety })},
+            ${convRow.reservation_id}::uuid, ${conversationId}::uuid, 'received'
+          )
+          returning id, received_at
+        `;
+        const sig = sigRows[0];
+        const insertedCases = await tx<{ id: string; reference: string; version: number }[]>`
+          insert into public.cases (
+            organization_id, conversation_id, reservation_id, category, subcategory,
+            priority, origin, opened_by_signal_id, sla_started_at,
+            first_reply_deadline_at, handling_deadline_at
+          )
+          values (
+            ${scope.organizationId}::uuid, ${conversationId}::uuid, ${convRow.reservation_id}::uuid,
+            ${route.inferredCategory}, ${route.inferredSubcategory},
+            ${isSafety ? 'urgent' : 'medium'}, 'guest', ${sig?.id ?? null}::uuid,
+            ${sig?.received_at ?? new Date()},
+            ${sig?.received_at ?? new Date()}::timestamptz + interval '60 seconds',
+            ${sig?.received_at ?? new Date()}::timestamptz + interval '300 seconds'
+          )
+          returning id, reference, version
+        `;
+        const newCase = insertedCases[0];
+        if (!newCase) throw new AppError({ code: 'internal', messageKey: 'errors.internal' });
+        targetCaseId = newCase.id;
+        targetCaseVersion = Number(newCase.version);
+        targetCaseRef = newCase.reference;
+        triggerCaseId = newCase.id;
+        openedNewCase = true;
+
+        await tx`
+          insert into public.triage_jobs (organization_id, case_id, trigger, sequence, signal_id)
+          values (${scope.organizationId}::uuid, ${newCase.id}::uuid, 'first_message', 1, ${sig?.id ?? null}::uuid)
+        `;
+        if (sig) {
+          await tx`
+            update public.signals
+            set case_id = ${newCase.id}::uuid, status = 'case_opened'
+            where id = ${sig.id}::uuid and organization_id = ${scope.organizationId}::uuid
+          `;
+        }
+        // Link the newly opened case to existing open cases on the same reservation
+        for (const relId of route.relatedCaseIds) {
+          await tx`
+            insert into public.case_links (organization_id, case_id, related_case_id, relation)
+            values (${scope.organizationId}::uuid, ${newCase.id}::uuid, ${relId}::uuid, 'same_reservation')
+            on conflict do nothing
+          `;
+        }
+      } else {
+        targetCaseId = route.targetCase.id;
+        targetCaseVersion = route.targetCase.version;
+        targetCaseRef = route.targetCase.reference;
+
+        // Touch updated_at on the active case so subsequent status checks target it consistently
+        await tx`
+          update public.cases
+          set updated_at = now()
+          where id = ${targetCaseId}::uuid
+            and organization_id = ${scope.organizationId}::uuid
+        `;
+
+        if (route.action === 'followup_same_case' && route.queueRetriage) {
+          const seqRows = await tx<{ next_seq: number }[]>`
+            select coalesce(max(sequence), 0)::int + 1 as next_seq
+            from public.triage_jobs
+            where case_id = ${targetCaseId}::uuid and organization_id = ${scope.organizationId}::uuid
+          `;
+          const nextSeq = Number(seqRows[0]?.next_seq ?? 2);
+          await tx`
+            insert into public.triage_jobs (organization_id, case_id, trigger, sequence)
+            values (${scope.organizationId}::uuid, ${targetCaseId}::uuid, 'followup_message', ${nextSeq})
+          `;
+          triggerCaseId = targetCaseId;
+        }
+      }
 
       const inserted = await tx<MsgRow[]>`
         insert into public.messages (
@@ -531,7 +672,7 @@ export function createGuestRoutes(deps: GuestRouteDeps): Hono<{ Variables: AppVa
           channel, visibility, body, client_message_id, delivery_status, seq
         )
         values (
-          ${scope.organizationId}::uuid, ${conversationId}::uuid, ${caseRef?.id ?? null}::uuid, 'guest',
+          ${scope.organizationId}::uuid, ${conversationId}::uuid, ${targetCaseId}::uuid, 'guest',
           ${scope.userId}::uuid, ${body.channel}, 'public', ${body.body}, ${body.clientMessageId}, 'sent', 0
         )
         returning id, author_user_id, body, channel, seq::text, created_at
@@ -539,45 +680,72 @@ export function createGuestRoutes(deps: GuestRouteDeps): Hono<{ Variables: AppVa
       const row = inserted[0];
       if (!row) throw new AppError({ code: 'internal', messageKey: 'errors.internal' });
 
-      // Queue the Concierge turn unless a human holds the conversation (AC16).
+      // Queue the Concierge turn unless THIS case is under live human takeover (AC16),
+      // EXCEPT safety emergencies & brand-new cases which ALWAYS wake the handler (F-03).
       const control = await tx<{ mode: string; control_version: number }[]>`
         select mode, control_version from public.conversation_controls
         where conversation_id = ${conversationId}::uuid
           and organization_id = ${scope.organizationId}::uuid
       `;
       const ctl = control[0];
-      if (!ctl || ctl.mode === 'agents') {
+      const isSafetyNew = route.action === 'new_safety_case';
+      const targetControlMode = targetCaseId ? (openCaseControlById.get(targetCaseId) ?? 'agents') : 'agents';
+      let outboxQueued = false;
+      if (isSafetyNew || openedNewCase || targetControlMode === 'agents') {
         const payload = tx.json({
           kind: 'guest_message',
           conversationId,
-          caseId: caseRef?.id ?? null,
+          caseId: targetCaseId,
           messageId: row.id,
         });
         await tx`
           insert into public.outbox_messages (organization_id, case_id, destination, dedupe_key, payload, control_version)
           values (
-            ${scope.organizationId}::uuid, ${caseRef?.id ?? null}::uuid, ${CONCIERGE_OUTBOX_DESTINATION},
+            ${scope.organizationId}::uuid, ${targetCaseId}::uuid, ${CONCIERGE_OUTBOX_DESTINATION},
             ${`concierge-turn:${row.id}`}, ${payload}, ${ctl ? Number(ctl.control_version) : 0}
           )
           on conflict (organization_id, dedupe_key) do nothing
         `;
+        outboxQueued = true;
       }
 
       // Event last: keeps the per-organization seq lock short.
       const actor = tx.json({ type: 'user', userId: scope.userId, role: 'guest' });
+      if (openedNewCase && targetCaseId && targetCaseRef) {
+        await tx`
+          insert into public.action_events (
+            organization_id, conversation_id, case_id, actor, type, target_ref, status, public_summary, payload, case_version
+          )
+          values (
+            ${scope.organizationId}::uuid, ${conversationId}::uuid, ${targetCaseId}::uuid, ${actor},
+            'case.created', ${`case:${targetCaseId}`}, 'ok',
+            ${tx.json({ key: 'guest.updates.case_created', params: { reference: targetCaseRef } })},
+            ${tx.json({ category: route.action === 'new_safety_case' || route.action === 'new_case' ? route.inferredCategory : 'other', origin: 'guest' })},
+            ${targetCaseVersion}
+          )
+        `;
+      }
       const eventPayload = tx.json({ messageId: row.id, channel: body.channel, visibility: 'public' });
       await tx`
         insert into public.action_events (
           organization_id, conversation_id, case_id, actor, type, target_ref, status, payload, case_version
         )
         values (
-          ${scope.organizationId}::uuid, ${conversationId}::uuid, ${caseRef?.id ?? null}::uuid, ${actor},
-          'message.sent', ${caseRef ? `case:${caseRef.id}` : `conversation:${conversationId}`}, 'ok',
-          ${eventPayload}, ${caseRef ? Number(caseRef.version) : null}
+          ${scope.organizationId}::uuid, ${conversationId}::uuid, ${targetCaseId}::uuid, ${actor},
+          'message.sent', ${targetCaseId ? `case:${targetCaseId}` : `conversation:${conversationId}`}, 'ok',
+          ${eventPayload}, ${targetCaseVersion}
         )
       `;
-      return { row, replayed: false };
+      return { row, replayed: false, triggerCaseId, outboxQueued };
     });
+
+    if (!outcome.replayed) {
+      if (outcome.triggerCaseId && deps.onCaseQueued) {
+        deps.onCaseQueued(scope.organizationId, outcome.triggerCaseId);
+      } else if (outcome.outboxQueued && deps.onOutboxQueued) {
+        deps.onOutboxQueued();
+      }
+    }
 
     const message = PublicMessage.parse({
       id: outcome.row.id,
@@ -626,12 +794,9 @@ export function createGuestRoutes(deps: GuestRouteDeps): Hono<{ Variables: AppVa
         typeof rsv.guest?.preferredLanguage === 'string' && rsv.guest.preferredLanguage.trim().length >= 2
           ? rsv.guest.preferredLanguage.trim()
           : 'en';
-      const detectedLang = (
-        body.preferredLanguage?.trim() ||
-        detectGuestLanguage(body.body, rsvLang)
-      )
-        .toLowerCase()
-        .slice(0, 2);
+      // Always detect language from the guest's actual message text FIRST; fallback to preferredLanguage / reservation.
+      const fallbackLang = body.preferredLanguage?.trim() || rsvLang;
+      const detectedLang = detectGuestLanguage(body.body, fallbackLang).toLowerCase().slice(0, 2);
       const validLang = /^[a-z]{2}$/.test(detectedLang) ? detectedLang : 'en';
 
       // One conversation per guest + reservation (AC14/AC23).
@@ -722,47 +887,116 @@ export function createGuestRoutes(deps: GuestRouteDeps): Hono<{ Variables: AppVa
       const signal = sigRows[0];
       if (!signal) throw new AppError({ code: 'internal', messageKey: 'errors.internal' });
 
-      // Reuse an open case on this conversation when present; otherwise open a fresh free-text case.
-      const openCases = await tx<{ id: string; reference: string; version: number }[]>`
-        select id, reference, version
-        from public.cases
-        where conversation_id = ${conversationId}::uuid
-          and organization_id = ${scope.organizationId}::uuid
-          and operational_status <> 'resolved'
-        order by updated_at desc
-        limit 1
+      // Re-evaluate incoming message against ALL open cases on this reservation:
+      // safety override ALWAYS first -> new urgent safety case; distinct topic -> new linked case;
+      // status inquiry or contextual same-topic follow-up -> attach to matched case (+ re-triage if needed).
+      const openCaseRows = await tx<
+        {
+          id: string;
+          reference: string;
+          version: number;
+          control_mode: 'agents' | 'human';
+          category: OpenCaseSummary['category'];
+          subcategory: string | null;
+          case_type: string | null;
+          triage_mode: OpenCaseSummary['triageMode'];
+          initial_text: string | null;
+        }[]
+      >`
+        select
+          c.id, c.reference, c.version, c.control_mode, c.category, c.subcategory, c.case_type, c.triage_mode,
+          coalesce(
+            (select gi.summary ->> 'freeText' from public.guest_intakes gi
+             where gi.id = c.intake_id and gi.organization_id = c.organization_id limit 1),
+            (select m.body from public.messages m
+             where m.case_id = c.id and m.organization_id = c.organization_id and m.author_type = 'guest'
+             order by m.seq asc limit 1)
+          ) as initial_text
+        from public.cases c
+        where c.conversation_id = ${conversationId}::uuid
+          and c.organization_id = ${scope.organizationId}::uuid
+          and c.operational_status <> 'resolved'
+        order by c.updated_at desc, c.created_at desc
         for update
       `;
-      let caseRow = openCases[0];
-      const linkedExistingCase = Boolean(caseRow);
-      let retriageQueued = false;
+      const openCaseControlById = new Map(openCaseRows.map((r) => [r.id, r.control_mode]));
+      const openCases: OpenCaseSummary[] = openCaseRows.map((r) => ({
+        id: r.id,
+        reference: r.reference,
+        version: Number(r.version),
+        category: r.category,
+        subcategory: r.subcategory,
+        caseType: r.case_type,
+        triageMode: r.triage_mode,
+        initialText: r.initial_text,
+      }));
 
-      if (!caseRow) {
+      const route = classifyIncomingMessageAgainstOpenCases({
+        text: body.body,
+        reportedUrgency: body.reportedUrgency,
+        openCases,
+        isConversationStartEndpoint: true,
+      });
+
+      let caseRow: { id: string; reference: string; version: number };
+      let linkedExistingCase = false;
+      let retriageQueued = false;
+      let linkEffect: 'status_question' | 'confirmation' | 'new_fact' | 'aggravation' | 'new_issue' = 'new_fact';
+
+      if (route.action === 'new_safety_case' || route.action === 'new_case') {
+        const isSafety = route.action === 'new_safety_case';
+        // Leave category='other', subcategory=null when free-text has no form intake so triage rules & model
+        // evaluate freely without premature category lock-in (except explicit urgency for safety).
         const insertedCases = await tx<{ id: string; reference: string; version: number }[]>`
           insert into public.cases (
             organization_id, conversation_id, reservation_id, category, subcategory,
-            origin, opened_by_signal_id, sla_started_at,
+            priority, origin, opened_by_signal_id, sla_started_at,
             first_reply_deadline_at, handling_deadline_at
           )
           values (
             ${scope.organizationId}::uuid, ${conversationId}::uuid, ${reservationId}::uuid,
-            'other', null, 'guest', ${signal.id}::uuid, ${signal.received_at},
+            'other', null,
+            ${isSafety || body.reportedUrgency === 'urgent' ? 'urgent' : 'medium'},
+            'guest', ${signal.id}::uuid, ${signal.received_at},
             ${signal.received_at}::timestamptz + interval '60 seconds',
             ${signal.received_at}::timestamptz + interval '300 seconds'
           )
           returning id, reference, version
         `;
-        caseRow = insertedCases[0];
-        if (!caseRow) throw new AppError({ code: 'internal', messageKey: 'errors.internal' });
+        const created = insertedCases[0];
+        if (!created) throw new AppError({ code: 'internal', messageKey: 'errors.internal' });
+        caseRow = created;
 
         await tx`
           insert into public.triage_jobs (organization_id, case_id, trigger, sequence, signal_id)
           values (${scope.organizationId}::uuid, ${caseRow.id}::uuid, 'first_message', 1, ${signal.id}::uuid)
         `;
+
+        // Link to any open cases on the same reservation via case_links
+        for (const relId of route.relatedCaseIds) {
+          await tx`
+            insert into public.case_links (organization_id, case_id, related_case_id, relation)
+            values (${scope.organizationId}::uuid, ${caseRow.id}::uuid, ${relId}::uuid, 'same_reservation')
+            on conflict do nothing
+          `;
+        }
       } else {
-        // Queue re-triage if the follow-up message signals danger/urgency or new operational facts
-        const safety = detectSafetyOrVulnerabilityOverride({ text: body.body });
-        if (safety.triggered || body.reportedUrgency === 'urgent') {
+        linkedExistingCase = true;
+        caseRow = {
+          id: route.targetCase.id,
+          reference: route.targetCase.reference,
+          version: route.targetCase.version,
+        };
+        linkEffect = route.action === 'status_inquiry' ? 'status_question' : route.effect;
+
+        await tx`
+          update public.cases
+          set updated_at = now()
+          where id = ${caseRow.id}::uuid
+            and organization_id = ${scope.organizationId}::uuid
+        `;
+
+        if (route.action === 'followup_same_case' && route.queueRetriage) {
           const seqRows = await tx<{ next_seq: number }[]>`
             select coalesce(max(sequence), 0)::int + 1 as next_seq
             from public.triage_jobs
@@ -807,7 +1041,10 @@ export function createGuestRoutes(deps: GuestRouteDeps): Hono<{ Variables: AppVa
           and organization_id = ${scope.organizationId}::uuid
       `;
       const ctl = control[0];
-      if (!ctl || ctl.mode === 'agents') {
+      const isSafetyNew = route.action === 'new_safety_case';
+      const targetControlMode = linkedExistingCase ? (openCaseControlById.get(caseRow.id) ?? 'agents') : 'agents';
+      let outboxQueued = false;
+      if (isSafetyNew || !linkedExistingCase || targetControlMode === 'agents') {
         const outboxPayload = tx.json({
           kind: 'guest_message',
           conversationId,
@@ -823,6 +1060,7 @@ export function createGuestRoutes(deps: GuestRouteDeps): Hono<{ Variables: AppVa
           )
           on conflict (organization_id, dedupe_key) do nothing
         `;
+        outboxQueued = true;
       }
 
       const actor = tx.json({ type: 'user', userId: scope.userId, role: 'guest' });
@@ -867,7 +1105,7 @@ export function createGuestRoutes(deps: GuestRouteDeps): Hono<{ Variables: AppVa
             ${tx.json({
               signalId: signal.id,
               source: 'guest_message',
-              effect: retriageQueued ? 'aggravation' : 'new_fact',
+              effect: linkEffect,
               retriage: retriageQueued,
             })},
             ${Number(caseRow.version)}
@@ -894,12 +1132,17 @@ export function createGuestRoutes(deps: GuestRouteDeps): Hono<{ Variables: AppVa
         signalId: signal.id,
         linkedExistingCase,
         retriageQueued,
+        outboxQueued,
         replayed: false,
       };
     });
 
-    if (!outcome.replayed && deps.onCaseQueued) {
-      deps.onCaseQueued(scope.organizationId, outcome.caseId);
+    if (!outcome.replayed) {
+      if ((!outcome.linkedExistingCase || outcome.retriageQueued) && deps.onCaseQueued) {
+        deps.onCaseQueued(scope.organizationId, outcome.caseId);
+      } else if (outcome.outboxQueued && deps.onOutboxQueued) {
+        deps.onOutboxQueued();
+      }
     }
 
     const message = PublicMessage.parse({

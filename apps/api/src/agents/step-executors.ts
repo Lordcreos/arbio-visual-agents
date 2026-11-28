@@ -54,7 +54,11 @@ import {
   selectTopicalKbEntries,
   type CaseContext,
 } from '../triage/context-loader.js';
-import { renderSafetyInstructions, resolveEmergencyNumberLabel } from '../triage/first-reply.js';
+import {
+  containsInternalKbCaveat,
+  renderSafetyInstructions,
+  resolveEmergencyNumberLabel,
+} from '../triage/first-reply.js';
 import type { ModelAdapter } from './model-adapter.js';
 import { getAgentConfig } from './registry.js';
 import {
@@ -1019,6 +1023,11 @@ export function guardOutgoingGuestMessage(
       : { valid: true, invalidRefs: [] };
   if (!refValidation.valid) {
     reasons.push(`Invalid knowledgeRefs: ${refValidation.invalidRefs.join(', ')}`);
+  }
+
+  // F-06: Block internal KB caveats / operator-only notes from leaking verbatim to guests
+  if (containsInternalKbCaveat(input.text)) {
+    reasons.push('Message contains internal KB caveat or operator-only instruction');
   }
 
   return {

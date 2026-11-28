@@ -13,6 +13,7 @@ import {
   type ServiceStandards,
   type TriageTrigger,
 } from '@arbio/contracts';
+import { detectGuestLanguage } from '../agents/service-standards.js';
 import type { DatabaseSql } from '../db.js';
 import type { Logger } from '../logger.js';
 import {
@@ -20,9 +21,9 @@ import {
   resolveDefaultQueueRef,
 } from '../providers/routing-resolver.js';
 import type { ToolExecutor } from '../tools/types.js';
-import { loadOrgKnowledge } from './context-loader.js';
+import { loadOrgKnowledge, type CatalogSummaryPhraseMap } from './context-loader.js';
 import { persistTriageDecisionAtomic } from './engine.js';
-import { composeFirstReply } from './first-reply.js';
+import { composeFirstReply, resolveHumanTeamLabel } from './first-reply.js';
 
 export interface ExpiredTriageJobRow {
   id: string;
@@ -51,6 +52,7 @@ async function resolveOrgFailsafeConfig(
   defaultQueue: string;
   templates: FirstReplyTemplates | null;
   serviceStandards: ServiceStandards | null;
+  catalogSummaryPhrases: CatalogSummaryPhraseMap | null;
 }> {
   try {
     const knowledge = await loadOrgKnowledge(sql, organizationId);
@@ -58,12 +60,14 @@ async function resolveOrgFailsafeConfig(
       defaultQueue: resolveDefaultQueueRef(knowledge.routing),
       templates: knowledge.firstReplyTemplates,
       serviceStandards: knowledge.serviceStandards ?? null,
+      catalogSummaryPhrases: knowledge.catalogSummaryPhrases ?? null,
     };
   } catch {
     return {
       defaultQueue: FALLBACK_HUMAN_QUEUE_REF,
       templates: null,
       serviceStandards: null,
+      catalogSummaryPhrases: null,
     };
   }
 }
@@ -142,10 +146,8 @@ export async function sweepExpiredTriageJobs(params: {
       latencyMs,
     });
 
-    const { defaultQueue, templates, serviceStandards } = await resolveOrgFailsafeConfig(
-      params.sql,
-      job.organization_id,
-    );
+    const { defaultQueue, templates, serviceStandards, catalogSummaryPhrases } =
+      await resolveOrgFailsafeConfig(params.sql, job.organization_id);
 
     const runRows = await params.sql<{ id: string }[]>`
       insert into public.agent_runs (
@@ -194,37 +196,44 @@ export async function sweepExpiredTriageJobs(params: {
       limit 1
     `;
     if (existingCaseReplies.length === 0) {
-      const priorConvAgent = await params.sql<{ ok: number }[]>`
-        select 1 as ok from public.messages
-        where conversation_id = ${job.conversation_id}::uuid
-          and organization_id = ${job.organization_id}::uuid
-          and author_type = 'agent'
-          and visibility = 'public'
-        limit 1
-      `;
-      const tzRows = await params.sql<{ timezone: string | null; country: string | null }[]>`
-        select pn.timezone, pn.country
+      const tzRows = await params.sql<{ timezone: string | null; country: string | null; guest_text: string | null }[]>`
+        select
+          coalesce(u.timezone, pn.timezone, o.default_timezone) as timezone,
+          coalesce(u.country, pn.country, o.default_country) as country,
+          coalesce(
+            (select gi.summary ->> 'freeText' from public.guest_intakes gi
+             where gi.id = c.intake_id and gi.organization_id = c.organization_id limit 1),
+            (select m.body from public.messages m
+             where m.case_id = c.id and m.organization_id = c.organization_id and m.author_type = 'guest'
+             order by m.seq asc limit 1)
+          ) as guest_text
         from public.cases c
         join public.reservations r on r.id = c.reservation_id and r.organization_id = c.organization_id
         join public.units u on u.id = r.unit_id and u.organization_id = r.organization_id
         left join public.property_nodes pn on pn.organization_id = u.organization_id and pn.pms_id = u.parent_pms_id
+        left join public.organizations o on o.id = c.organization_id
         where c.id = ${job.case_id}::uuid and c.organization_id = ${job.organization_id}::uuid
         limit 1
       `;
+      const guestText = tzRows[0]?.guest_text ?? null;
+      const effectiveLang = detectGuestLanguage(guestText, job.guest_language);
       const composed = composeFirstReply({
-        language: job.guest_language,
+        language: effectiveLang,
         decision: 'human_escalation',
         templateKind: 'failsafe',
         caseReference: job.reference,
         caseType: null,
         isSafetyEmergency: false,
         guestFirstName: job.guest_first_name || 'Guest',
+        guestText,
+        catalogSummaryPhrases,
+        ownerTeamLabel: resolveHumanTeamLabel('human_escalation', effectiveLang, defaultQueue),
         organizationName: job.organization_name,
         templates,
         serviceStandards,
         timezone: tzRows[0]?.timezone ?? null,
         country: tzRows[0]?.country ?? null,
-        alreadyDisclosedInConversation: priorConvAgent.length > 0,
+        alreadyDisclosedInConversation: false,
         now,
       });
 

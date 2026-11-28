@@ -40,6 +40,7 @@ import {
   detectGuestLanguage,
   detectPromptInjectionSignals,
   detectSafetyOrVulnerabilityOverride,
+  hasAiIdentityDisclosure,
   type SafetyTriggerId,
 } from '../agents/service-standards.js';
 import type { DatabaseSql } from '../db.js';
@@ -56,11 +57,17 @@ import {
   type CaseContext,
 } from './context-loader.js';
 import {
+  buildDeterministicGuestIssueSummary,
   composeFirstReply,
   resolveHumanTeamLabel,
   selectVerifiedKbFactForFirstReply,
 } from './first-reply.js';
-import { classifyWithTriageModel } from './model.js';
+import { stripMetadataTags } from './incoming-intent.js';
+import {
+  classifyWithTriageModel,
+  GUEST_ISSUE_SUMMARY_TIMEOUT_MS,
+  summarizeGuestIssueWithFastModel,
+} from './model.js';
 
 export interface TriageExecutionResult {
   decision: TriageDecision;
@@ -69,7 +76,11 @@ export interface TriageExecutionResult {
   firstReplyLatencyMs: number | null;
   modelCalls: number;
   replayed: boolean;
+  /** Per-message detected BCP-47 / ISO-639 language code. */
+  language?: string;
   detectedLanguage?: string;
+  /** Sanitized one-sentence concrete summary of the guest's problem in the guest's language. */
+  guestIssueSummary?: string | null;
   /** ISO-8601 timestamp persisted to `followup_timers.due_at` for `handling.nextUpdateBy`. */
   nextUpdateBy?: string | null;
   /** True when triage short-circuited on a life-safety emergency override (e.g. gas/fire/CO). */
@@ -110,20 +121,96 @@ export interface TriageEvaluationOutcome {
   modelCalls: number;
   isSafetyEmergency: boolean;
   safetyTriggerId?: SafetyTriggerId | null;
+  /** Per-message detected language code (alias of `detectedLanguage`). */
+  language: string;
   detectedLanguage: string;
+  /** Sanitized one-sentence concrete summary of the guest's problem in the guest's language. */
+  guestIssueSummary: string;
 }
 
 const SAFETY_RULE_PREFIX = 'T1_';
+/** Conservative model confidence floor for autonomous mode: when in doubt between autonomous and person -> person. */
+const CONSERVATIVE_AUTONOMOUS_CONFIDENCE = 0.8;
+
+const HARD_HUMAN_HEALTH_OR_PEST_PATTERN =
+  /(?<![\p{L}\p{N}])(?:bed\s*bugs?|bettwanzen|cimici|chinches|punaises|itchy|red\s+spots|bites\s+on\s+my|brown\s+bugs|mattress\s+seam|black\s+mould|black\s+mold|mould|mold|schimmel|muffa|moho|moisissure|asthma|inhaler|f\.?28|f\.?22|f\.?75|reset\s+didn't\s+help|shows\s+f\.?28\s+again)(?![\p{L}\p{N}])/iu;
+
+const HARD_APPROVAL_COMMERCIAL_PATTERN =
+  /(?<![\p{L}\p{N}])(?:send\s+the\s+invoice|company\s+invoice|firmenrechnung|rechnung\s+an|factura\s+a\s+empresa|fattura\s+aziendale|compensation|partial\s+refund|get\s+a\s+refund|money\s+back|\d+%\s+back|entsch[äa]digung|erstattung|geld\s+zur[üu]ck|reembolso|compensaci[oó]n|rimborso|stay\s+one\s+more\s+week|extend\s+(?:my|our)\s+stay|hund\s+mitbringen|bring\s+(?:my|a|our)\s+dog|haustiere\s+auf\s+anfrage|free\s+cancellation|kostenlos\s+stornieren)(?![\p{L}\p{N}])/iu;
 
 function buildGuestText(ctx: CaseContext): string {
   const parts: string[] = [];
-  if (ctx.intake?.summary.freeText) parts.push(ctx.intake.summary.freeText);
+  if (ctx.intake?.summary.freeText) parts.push(stripMetadataTags(ctx.intake.summary.freeText));
   for (const m of ctx.recentMessages) {
     if (m.authorType === 'guest' && (!m.caseId || m.caseId === ctx.caseData.id)) {
-      parts.push(m.body);
+      parts.push(stripMetadataTags(m.body));
     }
   }
-  return parts.join('\n').trim();
+  return parts.filter((p) => p.length > 0).join('\n').trim();
+}
+
+/**
+ * Returns the primary/latest guest message for THIS case so per-message language detection
+ * and concrete issue summarization always reflect the message being answered.
+ */
+function getPrimaryGuestMessageText(ctx: CaseContext): string {
+  const caseGuestMsgs = ctx.recentMessages.filter(
+    (m) => m.authorType === 'guest' && (!m.caseId || m.caseId === ctx.caseData.id),
+  );
+  for (let i = caseGuestMsgs.length - 1; i >= 0; i -= 1) {
+    const cleaned = stripMetadataTags(caseGuestMsgs[i]!.body).trim();
+    if (cleaned.length > 0) return cleaned;
+  }
+  if (ctx.intake?.summary.freeText) {
+    const cleaned = stripMetadataTags(ctx.intake.summary.freeText).trim();
+    if (cleaned.length > 0) return cleaned;
+  }
+  return buildGuestText(ctx);
+}
+
+async function resolveTriageGuestIssueSummary(params: {
+  context: CaseContext;
+  modelAdapter: ModelAdapter;
+  primaryGuestText: string;
+  fullGuestText: string;
+  language: string;
+  subcategory: string | null;
+  caseType: string | null;
+  isInjectionOnly: boolean;
+  allowFastModelFallback: boolean;
+}): Promise<{ summary: string; extraModelCalls: number }> {
+  const secrets = getContextSecrets(params.context);
+  const deterministic = buildDeterministicGuestIssueSummary({
+    guestText: params.primaryGuestText || params.fullGuestText,
+    intakeAnswers: params.context.intake?.summary.answers ?? null,
+    catalogSummaryPhrases: params.context.knowledge.catalogSummaryPhrases ?? null,
+    subcategory: params.subcategory,
+    caseType: params.caseType,
+    language: params.language,
+    extraSecrets: secrets,
+  });
+  if (deterministic) {
+    return { summary: deterministic, extraModelCalls: 0 };
+  }
+
+  // Only call the 3 s lightweight model fallback if nothing usable came out deterministically
+  // AND there is non-injection guest text or answers worth summarizing.
+  const hasRawSignal =
+    !params.isInjectionOnly &&
+    ((params.primaryGuestText || params.fullGuestText).trim().length >= 3 ||
+      (params.context.intake?.summary.answers.length ?? 0) > 0);
+  if (!params.allowFastModelFallback || !hasRawSignal) {
+    return { summary: '', extraModelCalls: 0 };
+  }
+
+  const fromModel = await summarizeGuestIssueWithFastModel({
+    modelAdapter: params.modelAdapter,
+    context: params.context,
+    guestText: params.primaryGuestText || params.fullGuestText,
+    language: params.language,
+    timeoutMs: GUEST_ISSUE_SUMMARY_TIMEOUT_MS,
+  });
+  return { summary: fromModel ?? '', extraModelCalls: 1 };
 }
 
 /**
@@ -221,6 +308,16 @@ function enforceTriageSafetyInvariants(params: {
     reason = `Safety/vulnerability override (${params.safetyOverrideReasons.join('; ')}): ${reason}`;
   }
 
+  // Hard rule #1b: Health/pests/mould/F.28 and commercial/invoice requests NEVER run autonomously
+  const guestText = buildGuestText(params.context);
+  if (decision === 'autonomous' && HARD_HUMAN_HEALTH_OR_PEST_PATTERN.test(guestText)) {
+    decision = 'human_escalation';
+    reason = `Health/pest/mould/boiler-fault safeguard forced human_escalation: ${reason}`;
+  } else if (decision === 'autonomous' && HARD_APPROVAL_COMMERCIAL_PATTERN.test(guestText)) {
+    decision = 'auditor_approval';
+    reason = `Commercial/billing/policy-exception safeguard forced auditor_approval: ${reason}`;
+  }
+
   // B2 invariant: unknown case type or missing executable playbook => NEVER autonomous
   if (decision === 'autonomous') {
     const check = hasExecutableAutonomousPlaybook(params.context, params.caseType);
@@ -257,6 +354,7 @@ export async function evaluateTriageDecision(params: {
   const { context, modelAdapter, logger } = params;
   const local = params.localClock ?? getLocalClock(context.timezone);
   const guestText = buildGuestText(context);
+  const primaryGuestText = getPrimaryGuestMessageText(context);
   const previousDecision = params.previousDecision ?? context.existingTriage?.decision ?? null;
 
   const answers = context.intake?.summary.answers ?? [];
@@ -299,11 +397,26 @@ export async function evaluateTriageDecision(params: {
     source: inferredSource,
   };
 
-  const inferredLanguage = detectGuestLanguage(guestText, context.reservation.preferredLanguage);
+  const fallbackLang = context.intake?.preferredLanguage ?? context.reservation.preferredLanguage;
+  // Detect language strictly PER MESSAGE first (latest guest message on this case), falling back to full case text then reservation language
+  const inferredLanguage = detectGuestLanguage(
+    primaryGuestText,
+    detectGuestLanguage(guestText, fallbackLang),
+  );
 
   // 0. Hard immediate physical danger override ALWAYS short-circuits deterministically (0 model calls,
   //    never freely authored by LLM, immediate human_escalation + evacuation & emergency number).
   if (safetyOverride.isImmediateDanger) {
+    const safetySummary =
+      buildDeterministicGuestIssueSummary({
+        guestText: primaryGuestText || guestText,
+        intakeAnswers: answers,
+        catalogSummaryPhrases: context.knowledge.catalogSummaryPhrases ?? null,
+        subcategory: baseInput.subcategory,
+        caseType: null,
+        language: inferredLanguage,
+        extraSecrets: getContextSecrets(context),
+      }) ?? '';
     return {
       decision: escalateOnly(previousDecision, 'human_escalation'),
       caseType: null,
@@ -320,11 +433,13 @@ export async function evaluateTriageDecision(params: {
       modelCalls: 0,
       isSafetyEmergency: true,
       safetyTriggerId: safetyOverride.triggerId ?? 'SO-FIRE-GAS-CO',
+      language: inferredLanguage,
       detectedLanguage: inferredLanguage,
+      guestIssueSummary: safetySummary,
     };
   }
 
-  // 1. Deterministic fast path via `decideTriage` (0 model calls)
+  // 1. Deterministic fast path via `decideTriage` (0 model calls when deterministic summary succeeds)
   const direct = decideTriage(context.knowledge.triage, baseInput, null);
   if (direct) {
     const safe = enforceTriageSafetyInvariants({
@@ -337,6 +452,17 @@ export async function evaluateTriageDecision(params: {
       safetyOverrideReasons: safetyOverride.reasons,
     });
     const isRuleSafety = direct.matchedRuleIds.some((id) => id.startsWith(SAFETY_RULE_PREFIX));
+    const summaryRes = await resolveTriageGuestIssueSummary({
+      context,
+      modelAdapter,
+      primaryGuestText,
+      fullGuestText: guestText,
+      language: inferredLanguage,
+      subcategory: direct.input.subcategory,
+      caseType: direct.caseType,
+      isInjectionOnly: injectionCheck.detected,
+      allowFastModelFallback: !isRuleSafety && !safetyOverride.isImmediateDanger,
+    });
     return {
       decision: safe.decision,
       caseType: direct.caseType,
@@ -347,15 +473,27 @@ export async function evaluateTriageDecision(params: {
       category: direct.input.category,
       subcategory: direct.input.subcategory,
       reason: safe.reason,
-      modelCalls: 0,
+      modelCalls: summaryRes.extraModelCalls,
       isSafetyEmergency: safetyOverride.isImmediateDanger || isRuleSafety,
       safetyTriggerId: safetyOverride.triggerId ?? (isRuleSafety ? 'SO-FIRE-GAS-CO' : null),
+      language: inferredLanguage,
       detectedLanguage: inferredLanguage,
+      guestIssueSummary: summaryRes.summary,
     };
   }
 
   // 1b. If hard safety/vulnerability override triggered and no rule matched -> immediate human_escalation (0 model calls!)
   if (safetyOverride.triggered) {
+    const vulnSummary =
+      buildDeterministicGuestIssueSummary({
+        guestText: primaryGuestText || guestText,
+        intakeAnswers: answers,
+        catalogSummaryPhrases: context.knowledge.catalogSummaryPhrases ?? null,
+        subcategory: baseInput.subcategory,
+        caseType: null,
+        language: inferredLanguage,
+        extraSecrets: getContextSecrets(context),
+      }) ?? '';
     return {
       decision: escalateOnly(previousDecision, 'human_escalation'),
       caseType: null,
@@ -369,7 +507,9 @@ export async function evaluateTriageDecision(params: {
       modelCalls: 0,
       isSafetyEmergency: safetyOverride.isImmediateDanger,
       safetyTriggerId: safetyOverride.triggerId,
+      language: inferredLanguage,
       detectedLanguage: inferredLanguage,
+      guestIssueSummary: vulnSummary,
     };
   }
 
@@ -407,14 +547,39 @@ export async function evaluateTriageDecision(params: {
         infantsCount: context.reservation.composition.infants,
       });
 
+      // Conservative safeguard: when in doubt between autonomous and person (model confidence < 0.80), escalate to person.
+      const conservativeModelDecision: ResolutionMode =
+        outcome.decidedBy === 'model' &&
+        outcome.decision === 'autonomous' &&
+        outcome.confidence < CONSERVATIVE_AUTONOMOUS_CONFIDENCE
+          ? 'human_escalation'
+          : outcome.decision;
+
       const safe = enforceTriageSafetyInvariants({
         context,
         previousDecision,
-        decision: outcome.decision,
+        decision: conservativeModelDecision,
         caseType: outcome.caseType,
         reason: `${outcome.reason} (via ${modelRes.model})`,
         safetyOverrideTriggered: postLabelSafety.triggered || Boolean(modelRes.output.safetyFlag),
         safetyOverrideReasons: postLabelSafety.reasons,
+      });
+
+      const resolvedGuestLang = detectGuestLanguage(
+        primaryGuestText || guestText,
+        modelRes.detectedLanguage || inferredLanguage,
+      );
+
+      const summaryRes = await resolveTriageGuestIssueSummary({
+        context,
+        modelAdapter,
+        primaryGuestText,
+        fullGuestText: guestText,
+        language: resolvedGuestLang,
+        subcategory: outcome.input.subcategory,
+        caseType: outcome.caseType,
+        isInjectionOnly: injectionCheck.detected,
+        allowFastModelFallback: !postLabelSafety.isImmediateDanger && !modelRes.output.safetyFlag,
       });
 
       return {
@@ -427,7 +592,7 @@ export async function evaluateTriageDecision(params: {
         category: outcome.input.category,
         subcategory: outcome.input.subcategory,
         reason: safe.reason,
-        modelCalls,
+        modelCalls: modelCalls + summaryRes.extraModelCalls,
         isSafetyEmergency:
           postLabelSafety.isImmediateDanger ||
           Boolean(modelRes.output.safetyFlag) ||
@@ -435,7 +600,9 @@ export async function evaluateTriageDecision(params: {
         safetyTriggerId:
           postLabelSafety.triggerId ??
           (modelRes.output.safetyFlag ? 'SO-FIRE-GAS-CO' : null),
-        detectedLanguage: modelRes.detectedLanguage || inferredLanguage,
+        language: resolvedGuestLang,
+        detectedLanguage: resolvedGuestLang,
+        guestIssueSummary: summaryRes.summary,
       };
     } catch (err) {
       lastError = err;
@@ -458,6 +625,17 @@ export async function evaluateTriageDecision(params: {
     error: lastError instanceof Error ? lastError.message : String(lastError),
   });
 
+  const failsafeSummary =
+    buildDeterministicGuestIssueSummary({
+      guestText: primaryGuestText || guestText,
+      intakeAnswers: answers,
+      catalogSummaryPhrases: context.knowledge.catalogSummaryPhrases ?? null,
+      subcategory: baseInput.subcategory,
+      caseType: null,
+      language: inferredLanguage,
+      extraSecrets: getContextSecrets(context),
+    }) ?? '';
+
   return {
     decision: escalateOnly(previousDecision, 'human_escalation'),
     caseType: null,
@@ -473,7 +651,9 @@ export async function evaluateTriageDecision(params: {
     ),
     modelCalls: Math.max(1, modelCalls),
     isSafetyEmergency: false,
-    detectedLanguage: context.reservation.preferredLanguage,
+    language: inferredLanguage,
+    detectedLanguage: inferredLanguage,
+    guestIssueSummary: failsafeSummary,
   };
 }
 
@@ -505,8 +685,15 @@ export async function runTriageFastPath(params: RunTriageParams): Promise<Triage
     throw new Error(`Case ${params.caseId} not found in organization ${params.organizationId}`);
   }
 
-  // Idempotent short-circuit if already triaged
-  if (ctx.existingTriage) {
+  // Idempotent short-circuit ONLY when already triaged AND no newer pending re-triage job exists (sequence > 1)
+  const pendingRetriageJob =
+    ctx.triageJob && ctx.triageJob.decidedAt === null ? ctx.triageJob : null;
+  const targetSequence = pendingRetriageJob?.sequence ?? ctx.existingTriage?.sequence ?? 1;
+  const isRetriage = Boolean(
+    ctx.existingTriage && pendingRetriageJob && targetSequence > (ctx.existingTriage.sequence ?? 1),
+  );
+
+  if (ctx.existingTriage && !isRetriage) {
     const startedAt = ctx.triageJob?.startedAt ?? ctx.caseData.createdAt;
     const existingDecision: TriageDecision = {
       id: ctx.existingTriage.id,
@@ -524,11 +711,26 @@ export async function runTriageFastPath(params: RunTriageParams): Promise<Triage
       latencyMs: ctx.existingTriage.latencyMs,
       deadlineMissed: ctx.existingTriage.latencyMs > TRIAGE_DEADLINE_MS,
       caseVersion: ctx.caseData.version,
+      sequence: ctx.existingTriage.sequence ?? 1,
       language: ctx.existingTriage.language ?? null,
     };
     const existingConciergeMsg = ctx.recentMessages.find(
-      (m) => m.authorType === 'agent' && m.agentId === 'concierge' && m.visibility === 'public',
+      (m) =>
+        m.authorType === 'agent' &&
+        m.agentId === 'concierge' &&
+        m.visibility === 'public' &&
+        (!m.caseId || m.caseId === ctx.caseData.id),
     );
+    const replayedLang = ctx.existingTriage.language ?? ctx.reservation.preferredLanguage;
+    const replayedSummary = buildDeterministicGuestIssueSummary({
+      guestText: getPrimaryGuestMessageText(ctx),
+      intakeAnswers: ctx.intake?.summary.answers ?? null,
+      catalogSummaryPhrases: ctx.knowledge.catalogSummaryPhrases ?? null,
+      subcategory: ctx.caseData.subcategory,
+      caseType: ctx.existingTriage.caseType,
+      language: replayedLang,
+      extraSecrets: getContextSecrets(ctx),
+    });
     return {
       decision: existingDecision,
       firstReplyMessageId: existingConciergeMsg?.id ?? null,
@@ -536,7 +738,9 @@ export async function runTriageFastPath(params: RunTriageParams): Promise<Triage
       firstReplyLatencyMs: null,
       modelCalls: 0,
       replayed: true,
-      detectedLanguage: ctx.existingTriage.language ?? ctx.reservation.preferredLanguage,
+      language: replayedLang,
+      detectedLanguage: replayedLang,
+      guestIssueSummary: replayedSummary,
     };
   }
 
@@ -546,6 +750,7 @@ export async function runTriageFastPath(params: RunTriageParams): Promise<Triage
     localClock: params.localClock,
     modelTimeoutMs: params.modelTimeoutMs,
     signalSource: params.signalSource,
+    previousDecision: ctx.existingTriage?.decision ?? null,
     logger: params.logger,
   });
 
@@ -585,6 +790,8 @@ export async function runTriageFastPath(params: RunTriageParams): Promise<Triage
     category: evaluation.category,
     subcategory: evaluation.subcategory,
     language: validLangCode,
+    sequence: targetSequence,
+    supersedesTriageId: isRetriage ? (ctx.existingTriage?.id ?? null) : null,
   });
 
   params.logger.info('triage.decided', {
@@ -593,29 +800,37 @@ export async function runTriageFastPath(params: RunTriageParams): Promise<Triage
     decidedBy: persistResult.decision.decidedBy,
     caseType: persistResult.decision.caseType,
     language: validLangCode,
+    sequence: targetSequence,
     latencyMs: wallLatencyMs,
     modelCalls: evaluation.modelCalls,
     replayed: persistResult.replayed,
   });
 
-  // Immediately post honest first reply via Concierge (unless human holds conversation or skipped)
+  // Immediately post honest first reply via Concierge (unless human holds conversation or skipped).
+  // Safety emergencies ALWAYS emit an immediate safety reply even on re-triage.
   let firstReplyMessageId: string | null = null;
   let firstReplyLatencyMs: number | null = null;
   let persistedNextUpdateBy: string | null = null;
   let currentCaseVersion = persistResult.caseVersion;
+  const guestText = buildGuestText(ctx);
 
-  if (!params.skipFirstReply && ctx.conversationControl.mode === 'agents') {
+  if (!params.skipFirstReply && (ctx.caseData.controlMode === 'agents' || evaluation.isSafetyEmergency)) {
     const existingCasePublicReply = ctx.recentMessages.find(
       (m) =>
         m.authorType === 'agent' &&
         m.agentId === 'concierge' &&
         m.visibility === 'public' &&
-        (!m.caseId || m.caseId === ctx.caseData.id),
+        m.caseId === ctx.caseData.id,
     );
-    const alreadyDisclosedInConversation = ctx.recentMessages.some(
-      (m) => m.authorType === 'agent' && m.visibility === 'public',
+    // EU AI Act Art. 50: disclose AI on the FIRST assistant message of EACH case (once per case, never repeated on msg 2+)
+    const alreadyDisclosedInCase = ctx.recentMessages.some(
+      (m) =>
+        m.authorType === 'agent' &&
+        m.visibility === 'public' &&
+        m.caseId === ctx.caseData.id &&
+        hasAiIdentityDisclosure(m.body),
     );
-    if (existingCasePublicReply) {
+    if (existingCasePublicReply && !(isRetriage && evaluation.isSafetyEmergency)) {
       firstReplyMessageId = existingCasePublicReply.id;
     } else {
       const verifiedKbFact = evaluation.isSafetyEmergency
@@ -624,7 +839,7 @@ export async function runTriageFastPath(params: RunTriageParams): Promise<Triage
             caseType: persistResult.decision.caseType,
             category: evaluation.category,
             subcategory: evaluation.subcategory,
-            guestText: buildGuestText(ctx),
+            guestText,
             replyLanguage: validLangCode,
           });
 
@@ -635,6 +850,7 @@ export async function runTriageFastPath(params: RunTriageParams): Promise<Triage
         evaluation.isSafetyEmergency ? 'safety' : defaultQueueRef,
       );
 
+      const primaryGuestText = getPrimaryGuestMessageText(ctx);
       const composed = composeFirstReply({
         language: validLangCode,
         decision: persistResult.decision.decision,
@@ -643,6 +859,10 @@ export async function runTriageFastPath(params: RunTriageParams): Promise<Triage
         isSafetyEmergency: evaluation.isSafetyEmergency,
         safetyTriggerId: evaluation.safetyTriggerId,
         guestFirstName: ctx.reservation.guestFirstName,
+        guestText: primaryGuestText || guestText,
+        guestIssueSummary: evaluation.guestIssueSummary || null,
+        intakeAnswers: ctx.intake?.summary.answers ?? null,
+        catalogSummaryPhrases: ctx.knowledge.catalogSummaryPhrases ?? null,
         organizationName: ctx.organizationName,
         templates: ctx.knowledge.firstReplyTemplates,
         serviceStandards: ctx.knowledge.serviceStandards,
@@ -652,10 +872,10 @@ export async function runTriageFastPath(params: RunTriageParams): Promise<Triage
         emergencyNumbersByCountry: ctx.knowledge.emergencyNumbersByCountry,
         verifiedKbFact,
         extraSecrets: getContextSecrets(ctx),
-        alreadyDisclosedInConversation,
+        alreadyDisclosedInConversation: alreadyDisclosedInCase,
         category: evaluation.category ?? ctx.caseData.category,
         subcategory: evaluation.subcategory ?? ctx.caseData.subcategory,
-        ownerTeamLabel: persistResult.decision.decision === 'human_escalation' ? ownerTeamLabel : null,
+        ownerTeamLabel,
       });
 
       const runRows = await params.sql<{ id: string }[]>`
@@ -668,7 +888,7 @@ export async function runTriageFastPath(params: RunTriageParams): Promise<Triage
           'concierge',
           'running',
           ${`template:${composed.templateId}`},
-          'First reply after triage',
+          ${isRetriage ? 'Safety/re-triage reply' : 'First reply after triage'},
           now()
         )
         returning id
@@ -679,7 +899,7 @@ export async function runTriageFastPath(params: RunTriageParams): Promise<Triage
         if (evaluation.isSafetyEmergency && ctx.humanTasks.length === 0) {
           const escRes = await params.toolExecutor.executeTool({
             tool: 'escalate_to_human',
-            idempotencyKey: `safety-escalate:${ctx.caseData.id}`,
+            idempotencyKey: `safety-escalate:${ctx.caseData.id}:seq${targetSequence}`,
             organizationId: params.organizationId,
             caseId: ctx.caseData.id,
             expectedCaseVersion: currentCaseVersion,
@@ -697,7 +917,9 @@ export async function runTriageFastPath(params: RunTriageParams): Promise<Triage
 
         const pubRes = await params.toolExecutor.executeTool({
           tool: 'publish_customer_update',
-          idempotencyKey: `first-reply:${ctx.caseData.id}`,
+          idempotencyKey: isRetriage
+            ? `retriage-reply:${ctx.caseData.id}:seq${targetSequence}`
+            : `first-reply:${ctx.caseData.id}`,
           organizationId: params.organizationId,
           caseId: ctx.caseData.id,
           expectedCaseVersion: currentCaseVersion,
@@ -707,7 +929,7 @@ export async function runTriageFastPath(params: RunTriageParams): Promise<Triage
             conversationId: ctx.caseData.conversationId,
             body: composed.body,
             language: composed.language,
-            purpose: 'first_reply',
+            purpose: isRetriage ? 'update' : 'first_reply',
             factRefs: [
               { type: 'triage', id: persistResult.decision.id },
               { type: 'case', id: ctx.caseData.id },
@@ -799,7 +1021,9 @@ export async function runTriageFastPath(params: RunTriageParams): Promise<Triage
     firstReplyLatencyMs,
     modelCalls: evaluation.modelCalls,
     replayed: persistResult.replayed,
+    language: validLangCode,
     detectedLanguage: validLangCode,
+    guestIssueSummary: evaluation.guestIssueSummary || null,
     nextUpdateBy: persistedNextUpdateBy,
     isSafetyEmergency: evaluation.isSafetyEmergency,
     safetyTriggerId: evaluation.safetyTriggerId,
@@ -828,16 +1052,19 @@ export interface PersistTriageInput {
   category?: IntakeCategory | null;
   subcategory?: string | null;
   language?: string | null;
+  sequence?: number;
+  supersedesTriageId?: string | null;
 }
 
 /**
- * Atomic single-transaction persistence of `triage_decisions` + `cases` update + `case.triaged` event.
- * First decision for sequence 1 always wins (AC29).
+ * Atomic single-transaction persistence of `triage_decisions` + `cases` update + `case.triaged`/`case.retriaged` event.
+ * First decision per `(case_id, sequence)` always wins (AC29, PRD §27.5).
  */
 export async function persistTriageDecisionAtomic(
   sql: DatabaseSql,
   input: PersistTriageInput,
 ): Promise<{ decision: TriageDecision; caseVersion: number; replayed: boolean }> {
+  const sequence = input.sequence ?? 1;
   const result = await sql.begin(async (tx) => {
     await tx`set local lock_timeout = '3s'`;
     await tx`set local statement_timeout = '15s'`;
@@ -870,13 +1097,16 @@ export async function persistTriageDecisionAtomic(
         deadline_missed: boolean;
         case_version: number;
         language?: string | null;
+        sequence?: number;
       }[]
     >`
       select id, trigger, decision, reason, case_type, matched_rule_ids, confidence::text,
-             decided_by, started_at, decided_at, latency_ms, deadline_missed, case_version
+             decided_by, started_at, decided_at, latency_ms, deadline_missed, case_version,
+             language, sequence
       from public.triage_decisions
       where case_id = ${input.caseId}::uuid
         and organization_id = ${input.organizationId}::uuid
+        and sequence = ${sequence}
       limit 1
     `;
     const existing = existingRows[0];
@@ -900,6 +1130,7 @@ export async function persistTriageDecisionAtomic(
           latencyMs: Number(existing.latency_ms),
           deadlineMissed: Boolean(existing.deadline_missed),
           caseVersion: Number(existing.case_version),
+          sequence: Number(existing.sequence ?? sequence),
           language: existing.language ?? null,
         },
       };
@@ -920,7 +1151,8 @@ export async function persistTriageDecisionAtomic(
         organization_id, case_id, trigger, decision, reason, case_type,
         matched_rule_ids, confidence, decided_by, started_at, decided_at,
         latency_ms, deadline_missed, case_version,
-        label_source, category, subcategory, language, decision_budget_missed
+        label_source, category, subcategory, language, decision_budget_missed,
+        sequence, supersedes_triage_id
       )
       values (
         ${input.organizationId}::uuid,
@@ -941,7 +1173,9 @@ export async function persistTriageDecisionAtomic(
         ${input.category ?? null},
         ${input.subcategory ?? null},
         ${input.language ?? null},
-        ${decisionBudgetMissed}
+        ${decisionBudgetMissed},
+        ${sequence},
+        ${input.supersedesTriageId ?? null}::uuid
       )
       returning id
     `;
@@ -979,6 +1213,8 @@ export async function persistTriageDecisionAtomic(
       latencyMs: input.latencyMs,
       deadlineMissed: input.deadlineMissed,
       caseVersion: nextVersion,
+      sequence,
+      supersedesTriageId: input.supersedesTriageId ?? null,
       labelSource: input.labelSource,
       category: input.category ?? null,
       subcategory: input.subcategory ?? null,
@@ -1002,6 +1238,8 @@ export async function persistTriageDecisionAtomic(
       confidence: decisionRecord.confidence,
       decidedBy: decisionRecord.decidedBy,
       deadlineMissed: decisionRecord.deadlineMissed,
+      trigger: decisionRecord.trigger,
+      sequence,
       language: decisionRecord.language ?? null,
       decisionBudgetMissed,
     });
@@ -1016,7 +1254,7 @@ export async function persistTriageDecisionAtomic(
         ${input.conversationId}::uuid,
         ${input.caseId}::uuid,
         ${actorJson},
-        'case.triaged',
+        ${sequence > 1 ? 'case.retriaged' : 'case.triaged'},
         ${`case:${input.caseId}`},
         'triage_case',
         ${input.deadlineMissed ? 'blocked' : 'ok'},

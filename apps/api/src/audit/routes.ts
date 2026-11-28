@@ -10,6 +10,7 @@
  * - Review approvals notify the resolution engine via `onReviewDecided(caseId, decision)` AFTER commit.
  */
 import {
+  ConversationControl,
   ConversationControlOutput,
   DecisionCard,
   EscalateRequest,
@@ -118,12 +119,17 @@ function toolResultError(result: Exclude<ToolResult, { status: 'ok' }>): AppErro
         detail: result.reason,
         currentVersion: result.currentCaseVersion,
       });
-    case 'invalid':
+    case 'invalid': {
+      const detail = result.issues.join('; ').slice(0, 500);
+      // F-01: distinguish incomplete/unprocessable approval proposals (422) from version conflicts (409) and malformed input (400)
+      const isUnprocessableProposal = /proposal is missing|incomplete proposal/i.test(detail);
       return new AppError({
         code: 'invalid',
         messageKey: 'errors.invalid',
-        detail: result.issues.join('; ').slice(0, 500),
+        detail,
+        ...(isUnprocessableProposal ? { status: 422 } : {}),
       });
+    }
     case 'failed':
       return new AppError({
         code: 'internal',
@@ -315,6 +321,39 @@ export function createAuditRoutes(deps: AuditRouteDeps): Hono<{ Variables: AppVa
     if (result.status !== 'ok') throw toolResultError(result);
 
     const output = ConversationControlOutput.parse(result.output);
+    const ctrlRows = await sql<
+      {
+        conversation_id: string;
+        organization_id: string;
+        mode: 'agents' | 'human';
+        owner_user_id: string | null;
+        control_version: number;
+        lease_expires_at: Date | null;
+        handback_summary: string | null;
+        updated_at: Date;
+      }[]
+    >`
+      select conversation_id, organization_id, mode, owner_user_id, control_version,
+             lease_expires_at, handback_summary, updated_at
+      from public.conversation_controls
+      where conversation_id = ${conversationId}::uuid
+        and organization_id = ${scope.organizationId}::uuid
+      limit 1
+    `;
+    const row = ctrlRows[0];
+    if (row) {
+      const fullControl = ConversationControl.parse({
+        conversationId: row.conversation_id,
+        organizationId: row.organization_id,
+        mode: output.mode,
+        ownerUserId: output.ownerUserId,
+        controlVersion: output.controlVersion,
+        leaseExpiresAt: row.lease_expires_at ? new Date(row.lease_expires_at).toISOString() : null,
+        handbackSummary: row.handback_summary,
+        updatedAt: new Date(row.updated_at).toISOString(),
+      });
+      return c.json({ ...fullControl, replayed: result.replayed }, 200);
+    }
     return c.json({ ...output, replayed: result.replayed }, 200);
   });
 
@@ -342,6 +381,39 @@ export function createAuditRoutes(deps: AuditRouteDeps): Hono<{ Variables: AppVa
     if (result.status !== 'ok') throw toolResultError(result);
 
     const output = ConversationControlOutput.parse(result.output);
+    const ctrlRows = await sql<
+      {
+        conversation_id: string;
+        organization_id: string;
+        mode: 'agents' | 'human';
+        owner_user_id: string | null;
+        control_version: number;
+        lease_expires_at: Date | null;
+        handback_summary: string | null;
+        updated_at: Date;
+      }[]
+    >`
+      select conversation_id, organization_id, mode, owner_user_id, control_version,
+             lease_expires_at, handback_summary, updated_at
+      from public.conversation_controls
+      where conversation_id = ${conversationId}::uuid
+        and organization_id = ${scope.organizationId}::uuid
+      limit 1
+    `;
+    const row = ctrlRows[0];
+    if (row) {
+      const fullControl = ConversationControl.parse({
+        conversationId: row.conversation_id,
+        organizationId: row.organization_id,
+        mode: output.mode,
+        ownerUserId: output.ownerUserId,
+        controlVersion: output.controlVersion,
+        leaseExpiresAt: row.lease_expires_at ? new Date(row.lease_expires_at).toISOString() : null,
+        handbackSummary: row.handback_summary,
+        updatedAt: new Date(row.updated_at).toISOString(),
+      });
+      return c.json({ ...fullControl, replayed: result.replayed }, 200);
+    }
     return c.json({ ...output, replayed: result.replayed }, 200);
   });
 

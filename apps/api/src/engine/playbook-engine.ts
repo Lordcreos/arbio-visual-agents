@@ -21,6 +21,8 @@ import {
 import type { BaseCheckpointSaver } from '@langchain/langgraph';
 import type { ModelAdapter } from '../agents/model-adapter.js';
 import {
+  detectGuestLanguage,
+  detectSafetyOrVulnerabilityOverride,
   formatLocalTimeForGuest,
   hasAiIdentityDisclosure,
   resolveAiDisclosureLine,
@@ -32,10 +34,17 @@ import type { Logger } from '../logger.js';
 import type { LocalClock } from '../providers/routing-resolver.js';
 import type { ToolExecutor } from '../tools/types.js';
 import {
+  getContextSecrets,
   loadCaseContextInOneRoundTrip,
   type CaseContext,
 } from '../triage/context-loader.js';
 import { resolveCatalogPlaybook, runTriageFastPath } from '../triage/engine.js';
+import {
+  buildDeterministicGuestIssueSummary,
+  composeFirstReply,
+  resolveHumanTeamLabel,
+} from '../triage/first-reply.js';
+import { isPureStatusInquiryText } from '../triage/incoming-intent.js';
 import {
   runWithAbortTimeout,
   type Semaphore,
@@ -342,8 +351,12 @@ export async function runPlaybookEngine(params: {
 
   const defaultQueueRef = resolveOrgDefaultQueueRef(ctx);
   const detectedLang = resolvedLang;
-  const conversationHasPriorAgentMessage = ctx.recentMessages.some(
-    (m) => m.authorType === 'agent' && m.visibility === 'public',
+  // Per-case AI disclosure: true only if THIS case already has a public agent message
+  const caseHasPriorAgentMessage = ctx.recentMessages.some(
+    (m) =>
+      m.authorType === 'agent' &&
+      m.visibility === 'public' &&
+      (!m.caseId || m.caseId === ctx.caseData.id),
   );
 
   const finalState = (await graph.invoke(
@@ -362,7 +375,7 @@ export async function runPlaybookEngine(params: {
       t0Ms: wallStart,
       firstReplyMessageId: triageRes.firstReplyMessageId,
       firstReplyNextUpdateDueAt: triageRes.nextUpdateBy ?? null,
-      conversationHasPriorAgentMessage,
+      conversationHasPriorAgentMessage: caseHasPriorAgentMessage,
       isSafetyEmergency: Boolean(triageRes.isSafetyEmergency),
       safetyTriggerId: triageRes.safetyTriggerId ?? null,
     },
@@ -467,17 +480,14 @@ export async function resumePlaybookAfterReview(params: {
   };
 }
 
-const STATUS_INQUIRY_PATTERN =
-  /^\s*(?:any\s+(?:news|update|updates)\??|what(?:'s| is)\s+the\s+status\??|still\s+waiting(?:\s+for\s+(?:an?\s+)?update)?\??|gibt\s+es\s+(?:schon\s+)?(?:neuigkeiten|ein\s+update)\??|irgendwelche\s+neuigkeiten\??|¿?alguna\s+novedad\??|¿?hay\s+novedades\??|novit[àa]\??|des\s+nouvelles\??)\s*$/i;
-
 export function isPureStatusInquiry(text: string): boolean {
-  return STATUS_INQUIRY_PATTERN.test(text.trim());
+  return isPureStatusInquiryText(text);
 }
 
 /**
- * Guest experience requirement (5): when a guest asks "any update?" / "¿alguna novedad?"
- * on an open case, replies immediately with the real persisted state + nextUpdateBy
- * without opening a new case or re-triaging.
+ * Guest experience requirement (5) + F-04: when a guest asks "any update?" / "¿alguna novedad?"
+ * on an open case (including cases waiting on a human team or auditor approval), replies
+ * immediately with the real persisted state + local nextUpdateBy without opening a new case.
  */
 export async function handleGuestStatusInquiry(params: {
   sql: DatabaseSql;
@@ -485,10 +495,12 @@ export async function handleGuestStatusInquiry(params: {
   organizationId: string;
   caseId: string;
   messageId: string;
+  /** Incoming guest status inquiry body so the reply matches THIS message's exact language. */
+  messageBody?: string | null;
 }): Promise<{ replied: boolean; replyMessageId: string | null }> {
-  const { sql, toolExecutor, organizationId, caseId, messageId } = params;
+  const { sql, toolExecutor, organizationId, caseId, messageId, messageBody } = params;
   const ctx = await loadCaseContextInOneRoundTrip(sql, organizationId, caseId);
-  if (!ctx || ctx.conversationControl.mode === 'human') {
+  if (!ctx || ctx.caseData.controlMode === 'human') {
     return { replied: false, replyMessageId: null };
   }
 
@@ -504,53 +516,78 @@ export async function handleGuestStatusInquiry(params: {
   const dueIso = timerRows[0]?.due_at
     ? new Date(timerRows[0].due_at).toISOString()
     : new Date(Date.now() + 30 * 60_000).toISOString();
-  const statusLang = (ctx.existingTriage?.language ?? ctx.reservation.preferredLanguage ?? 'en')
+  const fallbackStatusLang = ctx.existingTriage?.language ?? ctx.reservation.preferredLanguage ?? 'en';
+  const statusLang = detectGuestLanguage(messageBody, fallbackStatusLang)
     .slice(0, 2)
     .toLowerCase();
   const nextLabel = formatLocalTimeForGuest(dueIso, ctx.timezone, statusLang);
 
   const pendingService = ctx.serviceRequests.find((s) => s.status === 'requested');
   const pendingReview = ctx.approvalRequests.find((a) => a.status === 'pending');
+  const waitingHuman =
+    ctx.caseData.operationalStatus === 'waiting_human' ||
+    ctx.humanTasks.some((t) => t.status === 'open' || t.status === 'claimed');
+  const ownerTeam = resolveHumanTeamLabel(
+    ctx.caseData.triageMode ?? (waitingHuman ? 'human_escalation' : 'autonomous'),
+    statusLang,
+  );
 
-  const localizedStatus: Record<string, { review: string; service: string; active: string }> = {
+  const localizedStatus: Record<
+    string,
+    { review: string; service: string; waitingHuman: string; active: string }
+  > = {
     en: {
-      review: `Case ${ctx.caseData.reference} is currently with our review team for approval. No amount or change is confirmed yet. We will send your next update by ${nextLabel}.`,
+      review: `Case ${ctx.caseData.reference} is currently with ${ownerTeam} for approval. No amount or change is confirmed yet. We will send your next update by ${nextLabel}.`,
       service: `Case ${ctx.caseData.reference} is active: our service request (${pendingService?.kind ?? 'support'}) has been sent and we are waiting for provider confirmation. Next update by ${nextLabel}.`,
-      active: `Case ${ctx.caseData.reference} is actively being handled by our team. We will send your next update by ${nextLabel}.`,
+      waitingHuman: `Case ${ctx.caseData.reference} is currently with ${ownerTeam} (awaiting a colleague's direct response). All your details are already attached so you do not need to repeat anything; we will send your next update by ${nextLabel}.`,
+      active: `Case ${ctx.caseData.reference} is actively being handled by ${ownerTeam}. We will send your next update by ${nextLabel}.`,
     },
     de: {
-      review: `Vorgang ${ctx.caseData.reference} liegt derzeit zur Prüfung und Freigabe bei unserem Team. Noch ist kein Betrag oder keine Änderung bestätigt. Nächstes Update bis ${nextLabel}.`,
+      review: `Vorgang ${ctx.caseData.reference} liegt derzeit zur Prüfung und Freigabe bei ${ownerTeam}. Noch ist kein Betrag oder keine Änderung bestätigt. Nächstes Update bis ${nextLabel}.`,
       service: `Vorgang ${ctx.caseData.reference} ist aktiv: Unsere Serviceanfrage wurde übermittelt und wir warten auf die Rückmeldung des Dienstleisters. Nächstes Update bis ${nextLabel}.`,
-      active: `Vorgang ${ctx.caseData.reference} wird aktiv von unserem Team bearbeitet. Wir melden uns bis ${nextLabel}.`,
+      waitingHuman: `Vorgang ${ctx.caseData.reference} liegt derzeit direkt bei ${ownerTeam} (Warten auf die persönliche Rückmeldung eines Teammitglieds). Alle Angaben liegen vollständig vor; wir melden uns bis ${nextLabel}.`,
+      active: `Vorgang ${ctx.caseData.reference} wird aktiv von ${ownerTeam} bearbeitet. Wir melden uns bis ${nextLabel}.`,
     },
     es: {
-      review: `El caso ${ctx.caseData.reference} está actualmente con nuestro equipo para su revisión y aprobación. Aún no hay ningún importe ni cambio confirmado. Próxima actualización antes de las ${nextLabel}.`,
+      review: `El caso ${ctx.caseData.reference} está actualmente con ${ownerTeam} para su revisión y aprobación. Aún no hay ningún importe ni cambio confirmado. Próxima actualización antes de las ${nextLabel}.`,
       service: `El caso ${ctx.caseData.reference} sigue activo: nuestra solicitud de servicio ya fue enviada y esperamos confirmación del proveedor. Próxima actualización antes de las ${nextLabel}.`,
-      active: `El caso ${ctx.caseData.reference} está siendo gestionado activamente por nuestro equipo. Próxima actualización antes de las ${nextLabel}.`,
+      waitingHuman: `El caso ${ctx.caseData.reference} está actualmente asignado a ${ownerTeam} (pendiente de respuesta directa de una persona del equipo). Todos los detalles están registrados; te enviaremos la próxima actualización antes de las ${nextLabel}.`,
+      active: `El caso ${ctx.caseData.reference} está siendo gestionado activamente por ${ownerTeam}. Próxima actualización antes de las ${nextLabel}.`,
     },
     it: {
-      review: `La pratica ${ctx.caseData.reference} è attualmente in revisione presso il nostro team per l'approvazione. Nessun importo o modifica è ancora confermato. Prossimo aggiornamento entro le ${nextLabel}.`,
+      review: `La pratica ${ctx.caseData.reference} è attualmente in revisione presso ${ownerTeam} per l'approvazione. Nessun importo o modifica è ancora confermato. Prossimo aggiornamento entro le ${nextLabel}.`,
       service: `La pratica ${ctx.caseData.reference} è attiva: la nostra richiesta di intervento è stata inviata e attendiamo conferma dal fornitore. Prossimo aggiornamento entro le ${nextLabel}.`,
-      active: `La pratica ${ctx.caseData.reference} è gestita attivamente dal nostro team. Prossimo aggiornamento entro le ${nextLabel}.`,
+      waitingHuman: `La pratica ${ctx.caseData.reference} è attualmente in carico a ${ownerTeam} (in attesa di riscontro diretto di un collega). Tutti i dettagli sono già allegati; prossimo aggiornamento entro le ${nextLabel}.`,
+      active: `La pratica ${ctx.caseData.reference} è gestita attivamente da ${ownerTeam}. Prossimo aggiornamento entro le ${nextLabel}.`,
     },
     fr: {
-      review: `Le dossier ${ctx.caseData.reference} est actuellement en cours de validation par notre équipe. Aucun montant ni changement n'est encore confirmé. Prochaine mise à jour d'ici ${nextLabel}.`,
+      review: `Le dossier ${ctx.caseData.reference} est actuellement en cours de validation par ${ownerTeam}. Aucun montant ni changement n'est encore confirmé. Prochaine mise à jour d'ici ${nextLabel}.`,
       service: `Le dossier ${ctx.caseData.reference} est actif : notre demande d'intervention a été transmise et nous attendons la confirmation du prestataire. Prochaine mise à jour d'ici ${nextLabel}.`,
-      active: `Le dossier ${ctx.caseData.reference} est suivi activement par notre équipe. Prochaine mise à jour d'ici ${nextLabel}.`,
+      waitingHuman: `Le dossier ${ctx.caseData.reference} est actuellement pris en charge par ${ownerTeam} (en attente d'une réponse directe d'un collègue). Tous vos éléments sont déjà transmis ; prochaine mise à jour d'ici ${nextLabel}.`,
+      active: `Le dossier ${ctx.caseData.reference} est suivi activement par ${ownerTeam}. Prochaine mise à jour d'ici ${nextLabel}.`,
     },
   };
   const copy = localizedStatus[statusLang] ?? localizedStatus['en']!;
-  const rawStatusText = pendingReview ? copy.review : pendingService ? copy.service : copy.active;
+  const rawStatusText = pendingReview
+    ? copy.review
+    : pendingService
+      ? copy.service
+      : waitingHuman
+        ? copy.waitingHuman
+        : copy.active;
 
-  // AG-B3 (EU AI Act Art. 50): if this is the first public agent reply, disclose the AI assistant.
+  // AG-B3 (EU AI Act Art. 50): if this is the first public agent reply for THIS CASE, disclose the AI assistant.
   const isFirstPublicReply = !ctx.recentMessages.some(
-    (m) => m.authorType === 'agent' && m.visibility === 'public',
+    (m) =>
+      m.authorType === 'agent' &&
+      m.visibility === 'public' &&
+      (!m.caseId || m.caseId === caseId),
   );
   const statusText =
     isFirstPublicReply && !hasAiIdentityDisclosure(rawStatusText)
       ? `${resolveAiDisclosureLine({
           standards: ctx.knowledge.serviceStandards,
-          language: ctx.existingTriage?.language ?? ctx.reservation.preferredLanguage,
+          language: statusLang,
           organizationName: ctx.organizationName,
         })}\n\n${rawStatusText}`
       : rawStatusText;
@@ -573,19 +610,276 @@ export async function handleGuestStatusInquiry(params: {
   const runId = runRows[0]?.id;
   if (!runId) return { replied: false, replyMessageId: null };
 
-  const pubRes = await toolExecutor.executeTool({
-    tool: 'publish_customer_update',
-    idempotencyKey: `status-inquiry-reply:${caseId}:${messageId}`,
+  const caller = createVersionAwareToolCaller({
+    sql,
+    toolExecutor,
     organizationId,
     caseId,
-    expectedCaseVersion: ctx.caseData.version,
+    initialVersion: ctx.caseData.version,
+  });
+
+  const pubRes = await caller.call({
+    tool: 'publish_customer_update',
+    idempotencyKey: `status-inquiry-reply:${caseId}:${messageId}`,
     actor: { type: 'agent', agentId: 'concierge', runId },
     input: {
       caseId,
       conversationId: ctx.caseData.conversationId,
       body: statusText,
-      language: (ctx.existingTriage?.language ?? ctx.reservation.preferredLanguage ?? 'en').slice(0, 2),
-      purpose: 'update',
+      language: statusLang,
+      purpose: isFirstPublicReply ? 'first_reply' : 'update',
+      factRefs: [{ type: 'case', id: caseId }],
+    },
+  });
+
+  await sql`
+    update public.agent_runs
+    set status = ${pubRes.status === 'ok' ? 'succeeded' : 'failed'}, finished_at = now()
+    where id = ${runId}::uuid and organization_id = ${organizationId}::uuid
+  `;
+
+  if (pubRes.status !== 'ok') {
+    const isHumanTakeover = pubRes.status === 'conflict' && /human takeover/i.test(pubRes.reason);
+    if (!isHumanTakeover) {
+      throw new Error(`Status inquiry reply failed (${pubRes.status})`);
+    }
+    return { replied: false, replyMessageId: null };
+  }
+
+  return {
+    replied: true,
+    replyMessageId: (pubRes.output as { messageId: string }).messageId,
+  };
+}
+
+/**
+ * Handles a follow-up guest message on an already-handled case so the guest never meets silence
+ * and `PublicCase.messages` stays up to date:
+ * 1. Safety override ALWAYS checked first (even under human takeover — F-03!).
+ * 2. Pure status inquiry -> fast localized status reply with real local `nextUpdateBy` (F-04).
+ * 3. Substantive follow-up -> honest localized acknowledgement of the new note + case ref +
+ *    assigned team + local `nextUpdateBy` (no repeated AI disclosure if case already disclosed).
+ */
+export async function handleGuestFollowUpMessage(params: {
+  sql: DatabaseSql;
+  toolExecutor: ToolExecutor;
+  organizationId: string;
+  caseId: string;
+  messageId: string;
+  messageBody: string;
+}): Promise<{ replied: boolean; replyMessageId: string | null; escalatedForSafety: boolean }> {
+  const { sql, toolExecutor, organizationId, caseId, messageId, messageBody } = params;
+  const ctx = await loadCaseContextInOneRoundTrip(sql, organizationId, caseId);
+  if (!ctx) {
+    return { replied: false, replyMessageId: null, escalatedForSafety: false };
+  }
+
+  const detectedLang = detectGuestLanguage(
+    messageBody,
+    ctx.existingTriage?.language ?? ctx.reservation.preferredLanguage ?? 'en',
+  )
+    .slice(0, 2)
+    .toLowerCase();
+
+  const alreadyDisclosedInCase = ctx.recentMessages.some(
+    (m) =>
+      m.authorType === 'agent' &&
+      m.visibility === 'public' &&
+      (!m.caseId || m.caseId === caseId),
+  );
+
+  // 1. Immediate life-safety override ALWAYS takes precedence on follow-up messages — even under human takeover (F-03)!
+  const safety = detectSafetyOrVulnerabilityOverride({
+    text: messageBody,
+    childrenCount: ctx.reservation.composition.children,
+    infantsCount: ctx.reservation.composition.infants,
+  });
+  if (safety.isImmediateDanger) {
+    const runRows = await sql<{ id: string }[]>`
+      insert into public.agent_runs (
+        organization_id, case_id, agent_id, status, model, summary, started_at
+      )
+      values (
+        ${organizationId}::uuid,
+        ${caseId}::uuid,
+        'concierge',
+        'running',
+        'followup-safety-override',
+        'Immediate safety override on guest follow-up message',
+        now()
+      )
+      returning id
+    `;
+    const runId = runRows[0]?.id;
+    if (!runId) return { replied: false, replyMessageId: null, escalatedForSafety: false };
+
+    const caller = createVersionAwareToolCaller({
+      sql,
+      toolExecutor,
+      organizationId,
+      caseId,
+      initialVersion: ctx.caseData.version,
+    });
+
+    await caller.call({
+      tool: 'escalate_to_human',
+      idempotencyKey: `followup-safety-esc:${caseId}:${messageId}`,
+      actor: { type: 'agent', agentId: 'concierge', runId },
+      input: {
+        caseId,
+        reason: `Immediate safety override on follow-up message (${safety.triggerId ?? 'SO-FIRE-GAS-CO'}): ${safety.reasons.join('; ')}`.slice(
+          0,
+          500,
+        ),
+        queue: resolveOrgDefaultQueueRef(ctx),
+      },
+    });
+
+    const composed = composeFirstReply({
+      language: detectedLang,
+      decision: 'human_escalation',
+      caseReference: ctx.caseData.reference,
+      caseType: null,
+      isSafetyEmergency: true,
+      safetyTriggerId: safety.triggerId ?? 'SO-FIRE-GAS-CO',
+      guestFirstName: ctx.reservation.guestFirstName,
+      guestText: messageBody,
+      catalogSummaryPhrases: ctx.knowledge.catalogSummaryPhrases ?? null,
+      organizationName: ctx.organizationName,
+      templates: ctx.knowledge.firstReplyTemplates,
+      serviceStandards: ctx.knowledge.serviceStandards,
+      timezone: ctx.timezone,
+      country: ctx.country,
+      emergencyNumbersByCountry: ctx.knowledge.emergencyNumbersByCountry,
+      extraSecrets: getContextSecrets(ctx),
+      alreadyDisclosedInConversation: alreadyDisclosedInCase,
+    });
+
+    const pubRes = await caller.call({
+      tool: 'publish_customer_update',
+      idempotencyKey: `followup-safety-reply:${caseId}:${messageId}`,
+      actor: { type: 'agent', agentId: 'concierge', runId },
+      input: {
+        caseId,
+        conversationId: ctx.caseData.conversationId,
+        body: composed.body,
+        language: detectedLang,
+        purpose: alreadyDisclosedInCase ? 'update' : 'first_reply',
+        factRefs: [{ type: 'case', id: caseId }],
+      },
+    });
+
+    await sql`
+      update public.agent_runs
+      set status = ${pubRes.status === 'ok' ? 'succeeded' : 'failed'}, finished_at = now()
+      where id = ${runId}::uuid and organization_id = ${organizationId}::uuid
+    `;
+
+    return {
+      replied: pubRes.status === 'ok',
+      replyMessageId: pubRes.status === 'ok' ? (pubRes.output as { messageId: string }).messageId : null,
+      escalatedForSafety: true,
+    };
+  }
+
+  // Non-safety follow-ups yield when THIS case is under live human takeover
+  if (ctx.caseData.controlMode === 'human') {
+    return { replied: false, replyMessageId: null, escalatedForSafety: false };
+  }
+
+  // 2. Pure status inquiry
+  if (isPureStatusInquiry(messageBody)) {
+    const res = await handleGuestStatusInquiry({
+      sql,
+      toolExecutor,
+      organizationId,
+      caseId,
+      messageId,
+      messageBody,
+    });
+    return { ...res, escalatedForSafety: false };
+  }
+
+  // 3. Substantive follow-up on an already-handled case -> localized honest acknowledgement
+  const timerRows = await sql<{ due_at: Date }[]>`
+    select due_at
+    from public.followup_timers
+    where case_id = ${caseId}::uuid
+      and organization_id = ${organizationId}::uuid
+      and status = 'scheduled'
+    order by due_at asc
+    limit 1
+  `;
+  const dueIso = timerRows[0]?.due_at
+    ? new Date(timerRows[0].due_at).toISOString()
+    : new Date(Date.now() + 30 * 60_000).toISOString();
+  const nextLabel = formatLocalTimeForGuest(dueIso, ctx.timezone, detectedLang);
+  const concreteIssue = buildDeterministicGuestIssueSummary({
+    guestText: messageBody,
+    intakeAnswers: ctx.intake?.summary.answers ?? null,
+    catalogSummaryPhrases: ctx.knowledge.catalogSummaryPhrases ?? null,
+    subcategory: ctx.caseData.subcategory,
+    caseType: ctx.caseData.caseType,
+    language: detectedLang,
+    extraSecrets: getContextSecrets(ctx),
+  });
+  const refWithTopic = concreteIssue
+    ? `${ctx.caseData.reference} (${concreteIssue})`
+    : ctx.caseData.reference;
+  const team = resolveHumanTeamLabel(ctx.caseData.triageMode ?? 'human_escalation', detectedLang);
+
+  const followUpCopy: Record<string, string> = {
+    en: `Noted on case ${refWithTopic}: we have added your update to the case file for ${team}. No unconfirmed time or amount is promised yet; we will send your next update by ${nextLabel}.`,
+    de: `Zu Vorgang ${refWithTopic} vermerkt: Wir haben Ihre Rückmeldung direkt für ${team} im Vorgang ergänzt. Wir sagen nichts Unbestätigtes zu und melden uns bis ${nextLabel} mit dem nächsten Stand.`,
+    es: `Anotado en el caso ${refWithTopic}: hemos añadido tu actualización al expediente para ${team}. No confirmamos horarios ni importes sin verificación; te enviaremos la próxima actualización antes de las ${nextLabel}.`,
+    it: `Annotato sulla pratica ${refWithTopic}: abbiamo aggiunto il suo aggiornamento per ${team}. Non confermiamo orari o importi senza verifica; il prossimo aggiornamento arriverà entro le ${nextLabel}.`,
+    fr: `Noté sur le dossier ${refWithTopic} : nous avons ajouté votre précision au dossier pour ${team}. Aucun horaire ni montant n'est confirmé sans vérification ; prochaine mise à jour d'ici ${nextLabel}.`,
+  };
+  const rawBody = followUpCopy[detectedLang] ?? followUpCopy['en']!;
+  const body =
+    !alreadyDisclosedInCase && !hasAiIdentityDisclosure(rawBody)
+      ? `${resolveAiDisclosureLine({
+          standards: ctx.knowledge.serviceStandards,
+          language: detectedLang,
+          organizationName: ctx.organizationName,
+        })}\n\n${rawBody}`
+      : rawBody;
+
+  const runRows = await sql<{ id: string }[]>`
+    insert into public.agent_runs (
+      organization_id, case_id, agent_id, status, model, summary, started_at
+    )
+    values (
+      ${organizationId}::uuid,
+      ${caseId}::uuid,
+      'concierge',
+      'running',
+      'followup-message-handler',
+      'Localized follow-up reply on already-handled case',
+      now()
+    )
+    returning id
+  `;
+  const runId = runRows[0]?.id;
+  if (!runId) return { replied: false, replyMessageId: null, escalatedForSafety: false };
+
+  const caller = createVersionAwareToolCaller({
+    sql,
+    toolExecutor,
+    organizationId,
+    caseId,
+    initialVersion: ctx.caseData.version,
+  });
+  const pubRes = await caller.call({
+    tool: 'publish_customer_update',
+    idempotencyKey: `followup-reply:${caseId}:${messageId}`,
+    actor: { type: 'agent', agentId: 'concierge', runId },
+    input: {
+      caseId,
+      conversationId: ctx.caseData.conversationId,
+      body,
+      language: detectedLang,
+      purpose: alreadyDisclosedInCase ? 'update' : 'first_reply',
       factRefs: [{ type: 'case', id: caseId }],
     },
   });
@@ -599,6 +893,7 @@ export async function handleGuestStatusInquiry(params: {
   return {
     replied: pubRes.status === 'ok',
     replyMessageId: pubRes.status === 'ok' ? (pubRes.output as { messageId: string }).messageId : null,
+    escalatedForSafety: false,
   };
 }
 

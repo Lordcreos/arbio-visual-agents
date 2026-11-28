@@ -23,6 +23,10 @@ import {
 } from '@arbio/contracts';
 import { z } from 'zod';
 import type { ToolHandler, ToolRegistry } from '../tools/types.js';
+import {
+  detectGuestLanguage,
+  detectSafetyOrVulnerabilityOverride,
+} from '../agents/service-standards.js';
 import { loadGuestCatalog, sanitizeSummary } from './catalog.js';
 
 export const SUBMIT_INTAKE_TOOL: ToolName = 'submit_guest_intake';
@@ -156,10 +160,16 @@ export const submitGuestIntakeHandler: ToolHandler<'submit_guest_intake'> = asyn
     return { kind: 'denied', reason: 'Resource not found' };
   }
 
+  // Detect language from guest freeText first, falling back to intake preferredLanguage.
+  const effectiveLang = detectGuestLanguage(summary.freeText ?? '', input.preferredLanguage)
+    .toLowerCase()
+    .slice(0, 2);
+  const validLang = /^[a-z]{2}$/.test(effectiveLang) ? effectiveLang : 'en';
+
   // One conversation per guest + reservation: chat and voice share it (AC14/AC23).
   await tx`
     insert into public.conversations (organization_id, customer_user_id, reservation_id, started_on, language)
-    values (${org}::uuid, ${userId}::uuid, ${input.reservationId}::uuid, ${input.channel}, ${input.preferredLanguage})
+    values (${org}::uuid, ${userId}::uuid, ${input.reservationId}::uuid, ${input.channel}, ${validLang})
     on conflict (reservation_id, customer_user_id) do nothing
   `;
   const convRows = await tx<{ id: string }[]>`
@@ -179,24 +189,51 @@ export const submitGuestIntakeHandler: ToolHandler<'submit_guest_intake'> = asyn
     on conflict (conversation_id) do nothing
   `;
 
-  // Reuse an open case of the same category in this conversation; otherwise open a new one.
-  const openRows = await tx<{ id: string; reference: string; version: number }[]>`
-    select id, reference, version from public.cases
+  // Safety/vulnerability check FIRST: never merge a safety/health emergency into an unrelated open case!
+  const intakeSafety = detectSafetyOrVulnerabilityOverride({
+    text: summary.freeText ?? '',
+    answers: summary.answers,
+  });
+
+  // Collect all open cases on this conversation so we can link new cases via case_links
+  // and ONLY reuse an existing open case when BOTH category AND subcategory match AND it's not
+  // an unrelated 'other' or safety/health emergency (prevents S03 mould+asthma colliding with hot_water!).
+  const allOpenRows = await tx<
+    { id: string; reference: string; version: number; category: string; subcategory: string | null }[]
+  >`
+    select id, reference, version, category, subcategory from public.cases
     where conversation_id = ${conversationId}::uuid
       and organization_id = ${org}::uuid
-      and category = ${summary.category}
       and operational_status <> 'resolved'
     order by created_at desc
-    limit 1
     for update
   `;
-  let caseRow = openRows[0];
+
+  let caseRow: { id: string; reference: string; version: number } | undefined;
+  if (!intakeSafety.triggered && summary.category !== 'other') {
+    const exactMatch = allOpenRows.find(
+      (r) =>
+        r.category === summary.category &&
+        (summary.subcategory === null || r.subcategory === summary.subcategory),
+    );
+    if (exactMatch) {
+      caseRow = exactMatch;
+    }
+  }
+
   const created = !caseRow;
   if (!caseRow) {
     const inserted = await tx<{ id: string; reference: string; version: number }[]>`
-      insert into public.cases (organization_id, conversation_id, reservation_id, intake_id, category, subcategory)
-      values (${org}::uuid, ${conversationId}::uuid, ${input.reservationId}::uuid, ${input.intakeId}::uuid,
-              ${summary.category}, ${summary.subcategory})
+      insert into public.cases (
+        organization_id, conversation_id, reservation_id, intake_id, category, subcategory,
+        priority, sla_started_at, first_reply_deadline_at, handling_deadline_at
+      )
+      values (
+        ${org}::uuid, ${conversationId}::uuid, ${input.reservationId}::uuid, ${input.intakeId}::uuid,
+        ${summary.category}, ${summary.subcategory},
+        ${intakeSafety.triggered || input.reportedUrgency === 'urgent' ? 'urgent' : 'medium'},
+        now(), now() + interval '60 seconds', now() + interval '300 seconds'
+      )
       returning id, reference, version
     `;
     caseRow = inserted[0];
@@ -205,8 +242,24 @@ export const submitGuestIntakeHandler: ToolHandler<'submit_guest_intake'> = asyn
     }
     // Triage clock (AC29): deadline_at defaults to started_at + 60 s; the failsafe (WP-B5) scans it.
     await tx`
-      insert into public.triage_jobs (organization_id, case_id, trigger)
-      values (${org}::uuid, ${caseRow.id}::uuid, 'intake_submitted')
+      insert into public.triage_jobs (organization_id, case_id, trigger, sequence)
+      values (${org}::uuid, ${caseRow.id}::uuid, 'intake_submitted', 1)
+    `;
+    // Link new case to any sibling open cases on the same reservation
+    for (const sibling of allOpenRows) {
+      await tx`
+        insert into public.case_links (organization_id, case_id, related_case_id, relation)
+        values (${org}::uuid, ${caseRow.id}::uuid, ${sibling.id}::uuid, 'same_reservation')
+        on conflict do nothing
+      `;
+    }
+  } else {
+    // Touch updated_at so subsequent conversation-level follow-up messages target this active case cleanly!
+    await tx`
+      update public.cases
+      set updated_at = now()
+      where id = ${caseRow.id}::uuid
+        and organization_id = ${org}::uuid
     `;
   }
 

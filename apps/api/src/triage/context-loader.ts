@@ -33,12 +33,16 @@ import {
   type OperationalStatus,
   type Priority,
   type ResolutionMode,
+  type TriageTrigger,
 } from '@arbio/contracts';
 import type postgres from 'postgres';
 
 export type QueryableSql = postgres.Sql | postgres.TransactionSql;
 
 export type EmergencyNumbersByCountry = Readonly<Record<string, EmergencyNumbers | string>>;
+
+/** Tolerant map of subcategory/caseType slug -> { [lang]: localized short issue summary phrase } loaded from knowledge YAML. */
+export type CatalogSummaryPhraseMap = Readonly<Record<string, Readonly<Record<string, string>>>>;
 
 export interface OrgKnowledgeBundle {
   loadedAtMs: number;
@@ -59,6 +63,12 @@ export interface OrgKnowledgeBundle {
   agentDefinitions?: AgentDefinition[];
   /** Optional legacy/org emergency numbers override map keyed by ISO-2 country code. */
   emergencyNumbersByCountry?: EmergencyNumbersByCountry | null;
+  /**
+   * Optional tolerant subcategory/caseType localized issue summary phrases read from
+   * `guest_catalog` (`summaryPhrases` / `issueSummary` / `guestSummary`) and `cases`
+   * (`guestIssueSummary` / `summaryPhrases`) knowledge documents.
+   */
+  catalogSummaryPhrases?: CatalogSummaryPhraseMap;
 }
 
 export interface InheritedPropertyNode {
@@ -192,7 +202,8 @@ export interface CaseContext {
   } | null;
   triageJob: {
     id: string;
-    trigger: 'intake_submitted' | 'first_message';
+    trigger: TriageTrigger;
+    sequence?: number;
     startedAt: string;
     deadlineAt: string;
     decidedAt: string | null;
@@ -411,6 +422,66 @@ function normalizeFirstReplyTemplatesPayload(raw: unknown): unknown {
   return raw;
 }
 
+function extractLocalizedPhraseRecord(raw: unknown): Record<string, string> | null {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+  const out: Record<string, string> = {};
+  for (const [k, v] of Object.entries(raw as Record<string, unknown>)) {
+    if (typeof v === 'string' && v.trim().length >= 3) {
+      out[k.trim().toLowerCase().split(/[-_]/)[0] ?? k.trim().toLowerCase()] = v.trim().slice(0, 160);
+    }
+  }
+  return Object.keys(out).length > 0 ? out : null;
+}
+
+function collectTolerantCatalogSummaryPhrases(
+  target: Record<string, Record<string, string>>,
+  kind: 'guest_catalog' | 'cases',
+  rawBody: unknown,
+): void {
+  if (!rawBody || typeof rawBody !== 'object') return;
+  const obj = rawBody as Record<string, unknown>;
+  const mergeKey = (slug: unknown, entry: Record<string, unknown>) => {
+    if (typeof slug !== 'string' || !slug.trim()) return;
+    const candidate =
+      extractLocalizedPhraseRecord(entry['summaryPhrases']) ??
+      extractLocalizedPhraseRecord(entry['issueSummary']) ??
+      extractLocalizedPhraseRecord(entry['issueSummaryByLang']) ??
+      extractLocalizedPhraseRecord(entry['guestIssueSummary']) ??
+      extractLocalizedPhraseRecord(entry['guestSummary']) ??
+      extractLocalizedPhraseRecord(entry['summaryByLang']);
+    if (!candidate) return;
+    const key = slug.trim().toLowerCase();
+    target[key] = { ...(target[key] ?? {}), ...candidate };
+  };
+
+  if (kind === 'guest_catalog' && Array.isArray(obj['categories'])) {
+    for (const cat of obj['categories']) {
+      if (!cat || typeof cat !== 'object') continue;
+      const subs = (cat as Record<string, unknown>)['subcategories'];
+      if (!Array.isArray(subs)) continue;
+      for (const sub of subs) {
+        if (!sub || typeof sub !== 'object') continue;
+        const subObj = sub as Record<string, unknown>;
+        mergeKey(subObj['id'], subObj);
+        if (typeof subObj['caseType'] === 'string') {
+          mergeKey(subObj['caseType'], subObj);
+        }
+      }
+    }
+  } else if (kind === 'cases' && Array.isArray(obj['cases'])) {
+    for (const c of obj['cases']) {
+      if (!c || typeof c !== 'object') continue;
+      const cObj = c as Record<string, unknown>;
+      mergeKey(cObj['id'], cObj);
+      if (Array.isArray(cObj['subcategories'])) {
+        for (const subId of cObj['subcategories']) {
+          mergeKey(subId, cObj);
+        }
+      }
+    }
+  }
+}
+
 export function parseKnowledgeBundle(rows: readonly RawKnowledgeDocRow[]): OrgKnowledgeBundle {
   // Keep highest version per (kind, doc_id)
   const latest = new Map<string, RawKnowledgeDocRow>();
@@ -433,6 +504,7 @@ export function parseKnowledgeBundle(rows: readonly RawKnowledgeDocRow[]): OrgKn
   const kbEntries: KbEntry[] = [];
   const agentInstructions = new Map<string, string>();
   const rawAgentDefinitions: unknown[] = [];
+  const catalogSummaryPhrases: Record<string, Record<string, string>> = {};
 
   for (const row of latest.values()) {
     switch (row.kind) {
@@ -440,7 +512,11 @@ export function parseKnowledgeBundle(rows: readonly RawKnowledgeDocRow[]): OrgKn
         triage = TriageRules.parse(row.body);
         break;
       case 'cases':
+        collectTolerantCatalogSummaryPhrases(catalogSummaryPhrases, 'cases', row.body);
         cases = CaseCatalog.parse(row.body);
+        break;
+      case 'guest_catalog':
+        collectTolerantCatalogSummaryPhrases(catalogSummaryPhrases, 'guest_catalog', row.body);
         break;
       case 'routing':
         routing = Routing.parse(row.body);
@@ -522,6 +598,7 @@ export function parseKnowledgeBundle(rows: readonly RawKnowledgeDocRow[]): OrgKn
     serviceStandards,
     serviceRubric,
     agentDefinitions,
+    ...(Object.keys(catalogSummaryPhrases).length > 0 ? { catalogSummaryPhrases } : {}),
   };
 }
 
@@ -989,14 +1066,14 @@ export async function loadCaseContextInOneRoundTrip(
         select to_jsonb(tj.*)
         from public.triage_jobs tj
         where tj.case_id = c.id and tj.organization_id = c.organization_id
-        order by tj.started_at desc
+        order by tj.sequence desc, tj.started_at desc
         limit 1
       ),
       'triageDecisionRow', (
         select to_jsonb(td.*)
         from public.triage_decisions td
         where td.case_id = c.id and td.organization_id = c.organization_id
-        order by td.decided_at desc
+        order by td.sequence desc, td.decided_at desc
         limit 1
       ),
       'reservationRow', (select to_jsonb(r.*) from rsv_row r limit 1),
@@ -1022,8 +1099,9 @@ export async function loadCaseContextInOneRoundTrip(
           from public.messages m
           where m.conversation_id = c.conversation_id
             and m.organization_id = c.organization_id
+            and (m.case_id = c.id or m.case_id is null)
           order by m.seq desc
-          limit 20
+          limit 25
         ) m
       ), '[]'::jsonb),
       'serviceRequests', coalesce((
@@ -1253,7 +1331,11 @@ export async function loadCaseContextInOneRoundTrip(
     triageJob: raw.triageJobRow
       ? {
           id: String(raw.triageJobRow['id']),
-          trigger: String(raw.triageJobRow['trigger']) as 'intake_submitted' | 'first_message',
+          trigger: String(raw.triageJobRow['trigger']) as TriageTrigger,
+          sequence:
+            raw.triageJobRow['sequence'] !== undefined && raw.triageJobRow['sequence'] !== null
+              ? Number(raw.triageJobRow['sequence'])
+              : 1,
           startedAt: String(raw.triageJobRow['started_at']),
           deadlineAt: String(raw.triageJobRow['deadline_at']),
           decidedAt: raw.triageJobRow['decided_at'] ? String(raw.triageJobRow['decided_at']) : null,

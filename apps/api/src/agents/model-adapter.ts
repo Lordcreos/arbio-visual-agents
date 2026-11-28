@@ -63,7 +63,9 @@ export interface GeminiAdapterConfig {
 }
 
 export const DEFAULT_THINKING_BUDGETS: Readonly<Record<ModelClass, number>> = {
-  fast: 0,
+  // 0 is rejected by the fast model ("Request contains an invalid argument"), which made every
+  // model-assisted triage fail and fall to the human failsafe. 128 is the lowest accepted value.
+  fast: 128,
   main: 128,
   strong: 512,
 };

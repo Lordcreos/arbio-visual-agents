@@ -51,6 +51,7 @@ import {
   type LangGraphCheckpointerHandle,
 } from './graph.js';
 import {
+  handleGuestFollowUpMessage,
   handleGuestStatusInquiry,
   isPureStatusInquiry,
   resumePlaybookAfterReview,
@@ -545,21 +546,35 @@ export function createResolutionWorker(deps: CreateResolutionWorkerDeps): Resolu
               caseVersion: row.payload['caseVersion'] !== undefined ? Number(row.payload['caseVersion']) : null,
             });
           } else if (row.payload['kind'] === 'guest_message' && typeof row.payload['messageId'] === 'string') {
-            // Check if guest message is a pure status inquiry on an already-handled case
-            const msgRows = await deps.sql<{ body: string }[]>`
-              select body from public.messages
-              where id = ${row.payload['messageId']}::uuid
-                and organization_id = ${row.organization_id}::uuid
+            const msgRows = await deps.sql<{ body: string; handled_at: Date | null }[]>`
+              select m.body, c.handled_at
+              from public.messages m
+              join public.cases c on c.id = ${row.case_id}::uuid and c.organization_id = m.organization_id
+              where m.id = ${row.payload['messageId']}::uuid
+                and m.organization_id = ${row.organization_id}::uuid
               limit 1
             `;
             const body = msgRows[0]?.body ?? '';
-            if (isPureStatusInquiry(body)) {
+            const alreadyHandled = Boolean(msgRows[0]?.handled_at);
+            if (alreadyHandled) {
+              // Follow-up message on an already-handled case: checks safety override first,
+              // then status inquiry, then posts an honest localized follow-up reply into PublicCase.
+              await handleGuestFollowUpMessage({
+                sql: deps.sql,
+                toolExecutor: deps.toolExecutor,
+                organizationId: row.organization_id,
+                caseId: row.case_id,
+                messageId: row.payload['messageId'],
+                messageBody: body,
+              });
+            } else if (isPureStatusInquiry(body)) {
               await handleGuestStatusInquiry({
                 sql: deps.sql,
                 toolExecutor: deps.toolExecutor,
                 organizationId: row.organization_id,
                 caseId: row.case_id,
                 messageId: row.payload['messageId'],
+                messageBody: body,
               });
             } else if (!inFlightCases.has(row.case_id)) {
               await processCase(row.organization_id, row.case_id);

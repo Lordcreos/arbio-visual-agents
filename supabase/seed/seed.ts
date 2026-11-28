@@ -25,6 +25,7 @@
  *   DATABASE_URL=postgresql://postgres:postgres@127.0.0.1:56322/postgres node seed.ts
  * Requires Node >= 24 (runs TypeScript natively) and `pnpm --filter @arbio/contracts build`.
  */
+import { createHash } from 'node:crypto';
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -407,6 +408,89 @@ function mustGet(map: ReadonlyMap<string, string>, key: string, what: string): s
   return value;
 }
 
+/**
+ * Generates a stable RFC-4122 v5-formatted UUID from `(organizationId, table, externalRef)`.
+ * Guarantees that resetting and reseeding the local database ALWAYS reproduces the exact same
+ * property, unit, reservation, staff, and service_job UUIDs so in-flight tests never break with 404.
+ */
+function deterministicUuid(organizationId: string, table: string, externalRef: string): string {
+  const hex = createHash('sha256')
+    .update(`arbio-seed-v1:${organizationId}:${table}:${externalRef}`)
+    .digest('hex');
+  const timeHi = `5${hex.slice(13, 16)}`;
+  const clockHiByte = (Number.parseInt(hex.slice(16, 18), 16) & 0x3f) | 0x80;
+  const clockHi = clockHiByte.toString(16).padStart(2, '0');
+  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${timeHi}-${clockHi}${hex.slice(18, 20)}-${hex.slice(20, 32)}`;
+}
+
+const E2E_GUEST_POOL_SIZE = 60;
+
+function e2eGuestId(index1Based: number): string {
+  return `00000000-0000-4000-b000-${String(100 + index1Based).padStart(12, '0')}`;
+}
+
+function e2eGuestEmail(index1Based: number): string {
+  return `guest.e2e${String(index1Based).padStart(2, '0')}@example.com`;
+}
+
+/**
+ * Deterministically selects `count` distinct reservations (excluding those reserved for `guest.dev`),
+ * stratified round-robin across `(city, property, language)` buckets to maximize coverage of
+ * properties, cities, and guest languages for real load testing.
+ */
+function selectDiverseE2eReservations(
+  fixtures: ArbioFixtures,
+  excludedRefs: ReadonlySet<string>,
+  count: number,
+): ArbioFixtures['reservations'] {
+  const nodeByPms = new Map(fixtures.properties.map((n) => [n.pmsId, n]));
+  const unitByRef = new Map(fixtures.units.map((u) => [u.externalRef, u]));
+
+  const resolveCityAndProp = (unitRef: string): { city: string; prop: string } => {
+    const unit = unitByRef.get(unitRef);
+    let cur = unit?.parentPmsId ? nodeByPms.get(unit.parentPmsId) : undefined;
+    let prop = unit?.parentPmsId ?? unitRef;
+    let city = 'unknown';
+    while (cur) {
+      if (cur.layer === 'property') prop = cur.externalRef;
+      if (cur.city && city === 'unknown') city = cur.city;
+      cur = cur.parentPmsId ? nodeByPms.get(cur.parentPmsId) : undefined;
+    }
+    return { city, prop };
+  };
+
+  const candidates = fixtures.reservations
+    .filter((r) => !excludedRefs.has(r.externalRef))
+    .sort((a, b) => a.externalRef.localeCompare(b.externalRef));
+
+  const buckets = new Map<string, ArbioFixtures['reservations']>();
+  for (const r of candidates) {
+    const { city, prop } = resolveCityAndProp(r.unitExternalRef);
+    const lang = (r.guest.preferredLanguage || 'en').toLowerCase().slice(0, 2);
+    const bucketKey = `${city}|${prop}|${lang}`;
+    const list = buckets.get(bucketKey) ?? [];
+    list.push(r);
+    buckets.set(bucketKey, list);
+  }
+
+  const bucketKeys = [...buckets.keys()].sort();
+  const picked: ArbioFixtures['reservations'] = [];
+  let progressed = true;
+  while (picked.length < count && progressed) {
+    progressed = false;
+    for (const key of bucketKeys) {
+      if (picked.length >= count) break;
+      const list = buckets.get(key);
+      const next = list?.shift();
+      if (next) {
+        picked.push(next);
+        progressed = true;
+      }
+    }
+  }
+  return picked;
+}
+
 // ---------- Seed ----------
 
 type Row = Record<string, unknown>;
@@ -451,8 +535,9 @@ async function main(): Promise<void> {
     if (first === undefined) return;
     const columns = Object.keys(first);
     // Column names are constants of this file, never input.
+    // Never overwrite primary key `id` on conflict so existing FKs remain intact across reseeds.
     const assignments = columns
-      .filter((column) => !conflict.includes(column))
+      .filter((column) => column !== 'id' && !conflict.includes(column))
       .map((column) => `"${column}" = excluded."${column}"`)
       .join(', ');
     // Chunked so a large fixture never exceeds the bind-parameter limit.
@@ -489,12 +574,13 @@ async function main(): Promise<void> {
        where id = ${organizationId}
     `;
 
-    // Property hierarchy (city → property → building) with resolved IANA timezone & country.
+    // Property hierarchy (city → property → building) with deterministic UUIDs & resolved IANA timezone/country.
     await upsert(
       'property_nodes',
       orderedProperties.map((node) => {
         const geo = propertyGeo.get(node.pmsId);
         return {
+          id: deterministicUuid(organizationId, 'property_nodes', node.externalRef),
           organization_id: organizationId,
           external_ref: node.externalRef,
           layer: node.layer,
@@ -518,6 +604,7 @@ async function main(): Promise<void> {
         const unitTz = unit.timezone ?? parentGeo?.timezone ?? orgDefaultTimezone;
         const unitCountry = unit.country ?? parentGeo?.country ?? orgDefaultCountry;
         return {
+          id: deterministicUuid(organizationId, 'units', unit.externalRef),
           organization_id: organizationId,
           external_ref: unit.externalRef,
           pms_id: unit.pmsId,
@@ -547,9 +634,11 @@ async function main(): Promise<void> {
     const unitIds = new Map(unitRows.map((row) => [row.external_ref, row.id]));
 
     // customer_user_id is not part of the upsert: re-seeding never unlinks an account.
+    // Deterministic `id` ensures a db reset + reseed preserves identical reservation UUIDs.
     await upsert(
       'reservations',
       fixtures.reservations.map((reservation) => ({
+        id: deterministicUuid(organizationId, 'reservations', reservation.externalRef),
         organization_id: organizationId,
         external_ref: reservation.externalRef,
         unit_id: mustGet(unitIds, reservation.unitExternalRef, 'Unit'),
@@ -585,6 +674,7 @@ async function main(): Promise<void> {
         (person) => person.externalRef,
         (person) => person.parentExternalRef,
       ).map((person) => ({
+        id: deterministicUuid(organizationId, 'staff_members', person.externalRef),
         organization_id: organizationId,
         external_ref: person.externalRef,
         type: person.type,
@@ -603,6 +693,7 @@ async function main(): Promise<void> {
     await upsert(
       'service_jobs',
       fixtures.jobs.map((job) => ({
+        id: deterministicUuid(organizationId, 'service_jobs', job.externalRef),
         organization_id: organizationId,
         external_ref: job.externalRef,
         unit_id: mustGet(unitIds, job.unitExternalRef, 'Unit'),
@@ -664,6 +755,78 @@ async function main(): Promise<void> {
          and customer_user_id is distinct from ${guest.id}
     `;
 
+    // Local/dev only: seed 60 distinct E2E load-testing guest accounts (`guest.e2e01`..`guest.e2e60`),
+    // each linked to ONE distinct real dataset reservation spanning properties, cities, and languages.
+    const e2eReservations = selectDiverseE2eReservations(
+      fixtures,
+      new Set(config.guestReservationRefs),
+      E2E_GUEST_POOL_SIZE,
+    );
+    let e2eLinkedCount = 0;
+    for (let i = 0; i < e2eReservations.length; i += 1) {
+      const rsv = e2eReservations[i]!;
+      const idx = i + 1;
+      const userId = e2eGuestId(idx);
+      const email = e2eGuestEmail(idx);
+      const displayName = `E2E Guest ${String(idx).padStart(2, '0')}`;
+      const rawLocale = (rsv.guest.preferredLanguage || 'en').toLowerCase().slice(0, 2);
+      // public.profiles.locale CHECK constraint allows ('en', 'es', 'de'); guest.preferredLanguage keeps full dataset language.
+      const locale = rawLocale === 'de' || rawLocale === 'es' ? rawLocale : 'en';
+
+      await sql`
+        insert into auth.users (
+          instance_id, id, aud, role, email, encrypted_password,
+          email_confirmed_at, raw_app_meta_data, raw_user_meta_data,
+          created_at, updated_at,
+          confirmation_token, recovery_token, email_change_token_new, email_change,
+          email_change_token_current, phone_change, phone_change_token, reauthentication_token
+        )
+        values (
+          '00000000-0000-0000-0000-000000000000',
+          ${userId}::uuid,
+          'authenticated',
+          'authenticated',
+          ${email},
+          '',
+          now(),
+          '{"provider":"email","providers":["email"]}'::jsonb,
+          ${json({ display_name: displayName })},
+          now(),
+          now(),
+          '', '', '', '',
+          '', '', '', ''
+        )
+        on conflict do nothing
+      `;
+      await sql`
+        insert into auth.identities (
+          provider_id, user_id, identity_data, provider,
+          last_sign_in_at, created_at, updated_at
+        )
+        values (
+          ${userId},
+          ${userId}::uuid,
+          ${json({ sub: userId, email, email_verified: true })},
+          'email',
+          now(), now(), now()
+        )
+        on conflict (provider_id, provider) do nothing
+      `;
+      await sql`
+        insert into public.profiles (id, org_id, role, display_name, locale)
+        values (${userId}::uuid, ${organizationId}::uuid, 'guest', ${displayName}, ${locale})
+        on conflict (id) do update set locale = excluded.locale
+      `;
+      await sql`
+        update public.reservations
+           set customer_user_id = ${userId}::uuid
+         where organization_id = ${organizationId}::uuid
+           and external_ref = ${rsv.externalRef}
+           and customer_user_id is distinct from ${userId}::uuid
+      `;
+      e2eLinkedCount += 1;
+    }
+
     await sql`commit`;
 
     // Report.
@@ -701,6 +864,7 @@ async function main(): Promise<void> {
     for (const row of linked) {
       console.log(`  ${row.external_ref}  ${row.lifecycle_state.padEnd(12)} ${row.listing_name}`);
     }
+    console.log(`E2E guest pool: ${e2eLinkedCount} accounts (guest.e2e01..guest.e2e${String(e2eLinkedCount).padStart(2, '0')}@example.com) linked to distinct reservations.`);
   } catch (error) {
     await sql`rollback`.catch(() => undefined);
     throw error;

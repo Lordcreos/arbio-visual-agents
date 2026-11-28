@@ -62,6 +62,14 @@ const triggerCaseProcessing = (organizationId: string, caseId: string) => {
   });
 };
 
+const triggerOutboxPoll = () => {
+  void resolutionWorker.pollOnce().catch((err) => {
+    logger.warn('worker.outbox_wakeup_deferred', {
+      error: err instanceof Error ? err.message : String(err),
+    });
+  });
+};
+
 const sentinelScheduler = createSentinelScheduler({
   sql: db.sql,
   toolExecutor,
@@ -76,7 +84,12 @@ const app = createApp({
   loadProfile: db.loadProfile,
   logger,
   trustProxy: env.TRUST_PROXY,
-  guest: { sql: db.sql, toolExecutor, onCaseQueued: triggerCaseProcessing },
+  guest: {
+    sql: db.sql,
+    toolExecutor,
+    onCaseQueued: triggerCaseProcessing,
+    onOutboxQueued: triggerOutboxPoll,
+  },
   audit: { sql: db.sql, toolExecutor, logger },
   signals: { sql: db.sql, toolExecutor, logger, onCaseQueued: triggerCaseProcessing },
 });

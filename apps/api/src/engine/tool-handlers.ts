@@ -23,7 +23,10 @@ import {
   HANDLING_DEADLINE_MS,
   type PaymentRecord,
 } from '@arbio/contracts';
-import { detectSafetyOrVulnerabilityOverride } from '../agents/service-standards.js';
+import {
+  detectGuestLanguage,
+  detectSafetyOrVulnerabilityOverride,
+} from '../agents/service-standards.js';
 import { guardOutgoingGuestMessage } from '../agents/step-executors.js';
 import { evaluateCompensationPolicy } from '../providers/compensation-calc.js';
 import { SIMULATED_MAINTENANCE_MARKER } from '../providers/maintenance.sim.js';
@@ -41,7 +44,10 @@ import {
   loadOrgKnowledge,
   redactSensitiveText,
 } from '../triage/context-loader.js';
-import { composeFirstReply } from '../triage/first-reply.js';
+import {
+  composeFirstReply,
+  resolveHumanTeamLabel,
+} from '../triage/first-reply.js';
 
 /**
  * Multilingual claim-honesty patterns (en / de / es / it / fr) — I2.
@@ -747,6 +753,27 @@ export const requestReviewHandler: ToolHandler<'request_review'> = async (ctx) =
     return { kind: 'denied', reason: 'Only agents call request_review' };
   }
 
+  // F-01: Refund approval proposals MUST carry exact binding fields upfront so the auditor can approve them cleanly.
+  if (ctx.input.action === 'request_refund') {
+    const paymentRecordId = ctx.input.params['paymentRecordId'];
+    const amountMinor = ctx.input.params['amountMinor'];
+    const currency = ctx.input.params['currency'];
+    if (
+      typeof paymentRecordId !== 'string' ||
+      !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(paymentRecordId) ||
+      typeof amountMinor !== 'number' ||
+      !Number.isInteger(amountMinor) ||
+      amountMinor <= 0 ||
+      typeof currency !== 'string' ||
+      currency.trim().length === 0
+    ) {
+      return {
+        kind: 'invalid',
+        issues: ['Refund approval proposal is missing exact amountMinor, currency, or paymentRecordId'],
+      };
+    }
+  }
+
   const proposalHash = createHash('sha256').update(canonicalJson(ctx.input.params)).digest('hex');
 
   const priorRows = await ctx.tx<{ max_ver: number | null }[]>`
@@ -851,7 +878,7 @@ export const requestReviewHandler: ToolHandler<'request_review'> = async (ctx) =
     },
   });
 
-  return { kind: 'ok', output: { approvalRequestId, proposalVersion } };
+  return { kind: 'ok', output: { approvalRequestId, proposalVersion, proposalHash } };
 };
 
 export const issueCouponHandler: ToolHandler<'issue_coupon'> = async (ctx) => {
@@ -1434,21 +1461,84 @@ export const publishCustomerUpdateHandler: ToolHandler<'publish_customer_update'
     return { kind: 'denied', reason: 'Only Concierge may publish messages to the guest' };
   }
 
-  // 1. Takeover guard (AC16)
-  const ctrlRows = await ctx.tx<{ mode: string; control_version: number }[]>`
-    select mode, control_version
-    from public.conversation_controls
-    where conversation_id = ${ctx.input.conversationId}::uuid
-      and organization_id = ${ctx.organizationId}::uuid
+  // 1. Per-case takeover guard (AC16) + F-03 unconditional life-safety override:
+  //    - Life-safety emergency guidance (112 / evacuation / immediate danger) MUST ALWAYS publish
+  //      regardless of human takeover so a guest reporting gas/fire/CO/violence is NEVER left in silence.
+  //    - Non-safety agent publications check THIS case's `control_mode` (so taking over one case does
+  //      not lock out a brand-new unrelated case opened later on the same conversation).
+  const caseControlRows = await ctx.tx<
+    { control_mode: string; priority: string; triage_reason: string | null }[]
+  >`
+    select
+      c.control_mode,
+      c.priority,
+      (select td.reason from public.triage_decisions td
+       where td.case_id = c.id and td.organization_id = c.organization_id
+       order by td.decided_at desc limit 1) as triage_reason
+    from public.cases c
+    where c.id = ${ctx.input.caseId}::uuid
+      and c.organization_id = ${ctx.organizationId}::uuid
     limit 1
   `;
-  const ctrl = ctrlRows[0];
-  if (ctrl && ctrl.mode === 'human') {
-    return {
-      kind: 'conflict',
-      currentCaseVersion: ctx.lockedCase?.version ?? null,
-      reason: 'Conversation is currently under human takeover; agent publication dropped.',
-    };
+  const caseCtrl = caseControlRows[0];
+
+  const isSafetyGuidanceBody =
+    detectSafetyOrVulnerabilityOverride({ text: ctx.input.body }).isImmediateDanger ||
+    /\b(?:112|911|999)\b[\s\S]{0,160}\b(?:evacuate|leave\s+the\s+(?:building|apartment)|verlassen\s+sie|sal\s+de|salga\s+de|esca\s+dal|quittez|emergency|notfall|emergencia|emergenza|urgence)\b/iu.test(
+      ctx.input.body,
+    ) ||
+    /\b(?:evacuate|leave\s+the\s+(?:building|apartment)|verlassen\s+sie|sal\s+de|salga\s+de|esca\s+dal|quittez)\b[\s\S]{0,160}\b(?:112|911|999|emergency|notfall|emergencia|emergenza|urgence)\b/iu.test(
+      ctx.input.body,
+    );
+
+  let isSafetyEmergencyCase =
+    isSafetyGuidanceBody || /\bsafety\s+override\b/i.test(caseCtrl?.triage_reason ?? '');
+  if (!isSafetyEmergencyCase && caseCtrl?.priority === 'urgent') {
+    const guestMsgs = await ctx.tx<{ body: string }[]>`
+      select body from public.messages
+      where case_id = ${ctx.input.caseId}::uuid
+        and organization_id = ${ctx.organizationId}::uuid
+        and author_type = 'guest'
+      order by seq desc
+      limit 3
+    `;
+    if (
+      guestMsgs.some(
+        (m) =>
+          detectSafetyOrVulnerabilityOverride({ text: m.body }).isImmediateDanger ||
+          detectSafetyHazardText(m.body),
+      )
+    ) {
+      isSafetyEmergencyCase = true;
+    }
+  }
+
+  if (!isSafetyEmergencyCase) {
+    if (caseCtrl) {
+      if (caseCtrl.control_mode === 'human') {
+        return {
+          kind: 'conflict',
+          currentCaseVersion: ctx.lockedCase?.version ?? null,
+          reason: 'Case is currently under human takeover; agent publication dropped.',
+        };
+      }
+    } else {
+      const ctrlRows = await ctx.tx<{ mode: string; control_version: number }[]>`
+        select mode, control_version
+        from public.conversation_controls
+        where conversation_id = ${ctx.input.conversationId}::uuid
+          and organization_id = ${ctx.organizationId}::uuid
+        limit 1
+      `;
+      const ctrl = ctrlRows[0];
+      if (ctrl && ctrl.mode === 'human') {
+        return {
+          kind: 'conflict',
+          currentCaseVersion: ctx.lockedCase?.version ?? null,
+          reason: 'Conversation is currently under human takeover; agent publication dropped.',
+        };
+      }
+    }
   }
 
   // 2. Validate knowledgeRefs against stale/conflicting KB entries (AC35, I2)
@@ -1568,7 +1658,7 @@ export const publishCustomerUpdateHandler: ToolHandler<'publish_customer_update'
       `,
       ctx.tx<{ ok: number }[]>`
         select 1 as ok from public.messages
-        where conversation_id = ${ctx.input.conversationId}::uuid
+        where case_id = ${ctx.input.caseId}::uuid
           and organization_id = ${ctx.organizationId}::uuid
           and author_type = 'agent'
           and visibility = 'public'
@@ -1580,13 +1670,13 @@ export const publishCustomerUpdateHandler: ToolHandler<'publish_customer_update'
   const hasConfirmedRefund = completedRefRows.length > 0;
   const hasIssuedCoupon = issuedCompRows.length > 0;
   const approvedAmountMinor = approvedCompRows[0] ? Number(approvedCompRows[0].value_minor) : null;
-  const isFirstAgentInConversation = priorConvAgentRows.length === 0;
+  const isFirstAgentInCase = priorConvAgentRows.length === 0;
 
   const unifiedGuard = guardOutgoingGuestMessage({
     text: safeBody,
     language: ctx.input.language,
-    // Enforce EU AI Act Art. 50 AI disclosure ONCE per conversation (on the first public agent message)
-    isFirstReply: ctx.input.purpose === 'first_reply' && isFirstAgentInConversation,
+    // Enforce EU AI Act Art. 50 AI disclosure ONCE per case (on the first public agent message of this case)
+    isFirstReply: ctx.input.purpose === 'first_reply' && isFirstAgentInCase,
     serviceStandards: orgKnowledge?.serviceStandards ?? null,
     kbEntries: orgKnowledge?.kbEntries ?? [],
     knowledgeRefs: ctx.input.knowledgeRefs,
@@ -1945,20 +2035,22 @@ export const sendTemplateReplyHandler: ToolHandler<'send_template_reply'> = asyn
     order by seq desc
     limit 10
   `;
+  const latestGuestText = guestRows[0]?.body ?? '';
   const guestText = guestRows.map((r) => r.body).join('\n');
+  const effectiveTemplateLang = detectGuestLanguage(latestGuestText || guestText, ctx.input.language);
   const safety = detectSafetyOrVulnerabilityOverride({ text: guestText });
   const isSafetyEmergency = safety.isImmediateDanger || detectSafetyHazardText(guestText);
 
   const priorTplAgentRows = await ctx.tx<{ ok: number }[]>`
     select 1 as ok
     from public.messages
-    where conversation_id = ${ctx.input.conversationId}::uuid
+    where case_id = ${ctx.input.caseId}::uuid
       and organization_id = ${ctx.organizationId}::uuid
       and author_type = 'agent'
       and visibility = 'public'
     limit 1
   `;
-  const alreadyDisclosedInConversation = priorTplAgentRows.length > 0;
+  const alreadyDisclosedInCase = priorTplAgentRows.length > 0;
 
   const tzRows = await ctx.tx<{ timezone: string | null; country: string | null }[]>`
     select pn.timezone, pn.country
@@ -1971,10 +2063,11 @@ export const sendTemplateReplyHandler: ToolHandler<'send_template_reply'> = asyn
     limit 1
   `;
 
-  // AG-B3: localized, data-driven template with AI assistant disclosure ONCE per conversation.
+  // AG-B3: localized, data-driven template with AI assistant disclosure ONCE per case and concrete guest issue summary.
+  const effectiveDecision = row.triage_mode ?? 'human_escalation';
   const composed = composeFirstReply({
-    language: ctx.input.language,
-    decision: row.triage_mode ?? 'human_escalation',
+    language: effectiveTemplateLang,
+    decision: effectiveDecision,
     templateKind:
       ctx.input.kind === 'failsafe' || ctx.input.kind === 'handling_missed'
         ? ctx.input.kind
@@ -1984,22 +2077,25 @@ export const sendTemplateReplyHandler: ToolHandler<'send_template_reply'> = asyn
     isSafetyEmergency,
     safetyTriggerId: isSafetyEmergency ? (safety.triggerId ?? 'SO-FIRE-GAS-CO') : null,
     guestFirstName: row.guest_first_name || 'Guest',
+    guestText: latestGuestText || guestText,
+    catalogSummaryPhrases: tplOrgKnowledge?.catalogSummaryPhrases ?? null,
+    ownerTeamLabel: resolveHumanTeamLabel(effectiveDecision, effectiveTemplateLang),
     templates: tplOrgKnowledge?.firstReplyTemplates ?? null,
     serviceStandards: tplOrgKnowledge?.serviceStandards ?? null,
     timezone: tzRows[0]?.timezone ?? null,
     country: tzRows[0]?.country ?? null,
     emergencyNumbersByCountry: tplOrgKnowledge?.emergencyNumbersByCountry ?? null,
-    alreadyDisclosedInConversation,
+    alreadyDisclosedInConversation: alreadyDisclosedInCase,
   });
   const rendered = redactSensitiveText(composed.body);
 
   const tplGuard = guardOutgoingGuestMessage({
     text: rendered,
-    language: ctx.input.language,
+    language: effectiveTemplateLang,
     isFirstReply:
       (ctx.input.kind === 'first_reply' || ctx.input.kind === 'failsafe') &&
       !row.first_reply_at &&
-      !alreadyDisclosedInConversation,
+      !alreadyDisclosedInCase,
     serviceStandards: tplOrgKnowledge?.serviceStandards ?? null,
     kbEntries: tplOrgKnowledge?.kbEntries ?? [],
     hasAcceptedService: false,

@@ -65,6 +65,7 @@ import {
   type CompensationAssessment,
 } from '../providers/compensation-calc.js';
 import { dispatchToSimulatedProvider } from '../providers/maintenance.sim.js';
+import { SIMULATED_PAYMENT_MARKER } from '../providers/payments.sim.js';
 import {
   getLocalClock,
   resolveRouting,
@@ -81,7 +82,13 @@ import {
   selectTopicalKbEntries,
   type CaseContext,
 } from '../triage/context-loader.js';
-import { renderSafetyInstructions, resolveEmergencyNumberLabel } from '../triage/first-reply.js';
+import {
+  buildDeterministicGuestIssueSummary,
+  renderSafetyInstructions,
+  resolveEmergencyNumberLabel,
+  resolveHumanTeamLabel,
+  sanitizeKbTextForGuest,
+} from '../triage/first-reply.js';
 import {
   runWithAbortTimeout,
   sharedModelSemaphore,
@@ -489,64 +496,76 @@ function buildLocalizedActionSummaries(params: {
   return { opsSummary, compSummary };
 }
 
+function extractSpecificIssueBrief(context: CaseContext, language: string): string {
+  const secrets = getContextSecrets(context);
+  const caseGuestMsgs = context.recentMessages.filter(
+    (m) => m.authorType === 'guest' && (!m.caseId || m.caseId === context.caseData.id),
+  );
+  const latestGuestBody = caseGuestMsgs[caseGuestMsgs.length - 1]?.body ?? '';
+  const summary = buildDeterministicGuestIssueSummary({
+    guestText: latestGuestBody || context.intake?.summary.freeText || '',
+    intakeAnswers: context.intake?.summary.answers ?? null,
+    catalogSummaryPhrases: context.knowledge.catalogSummaryPhrases ?? null,
+    subcategory: context.caseData.subcategory,
+    caseType: context.caseData.caseType,
+    language,
+    extraSecrets: secrets,
+  });
+  return summary ?? '';
+}
+
 function buildLocalizedConsolidatedFallback(params: {
   language: string;
   caseReference: string;
+  specificIssue?: string | null;
+  ownerTeamLabel?: string | null;
   opsSummary: string;
   compSummary: string;
   handlingClass: HandlingClass;
   nextUpdateLabel: string;
 }): string {
   const lang = params.language.toLowerCase().slice(0, 2);
+  const issueSuffix = params.specificIssue ? ` (${params.specificIssue})` : '';
   const nextLine: Readonly<Record<string, string>> = {
-    en: `Next update before ${params.nextUpdateLabel}.`,
+    en: `Next update by ${params.nextUpdateLabel}.`,
     de: `Nächstes Update spätestens bis ${params.nextUpdateLabel}.`,
     es: `Próxima actualización antes de las ${params.nextUpdateLabel}.`,
     it: `Prossimo aggiornamento entro le ${params.nextUpdateLabel}.`,
-    fr: `Prochaine mise à jour avant ${params.nextUpdateLabel}.`,
+    fr: `Prochaine mise à jour d'ici ${params.nextUpdateLabel}.`,
   };
   const header: Readonly<Record<string, string>> = {
-    en: `Update on case ${params.caseReference}:`,
-    de: `Update zu Vorgang ${params.caseReference}:`,
-    es: `Actualización sobre el caso ${params.caseReference}:`,
-    it: `Aggiornamento sulla pratica ${params.caseReference}:`,
-    fr: `Mise à jour du dossier ${params.caseReference} :`,
+    en: `Update on case ${params.caseReference}${issueSuffix}:`,
+    de: `Update zu Vorgang ${params.caseReference}${issueSuffix}:`,
+    es: `Actualización sobre el caso ${params.caseReference}${issueSuffix}:`,
+    it: `Aggiornamento sulla pratica ${params.caseReference}${issueSuffix}:`,
+    fr: `Mise à jour du dossier ${params.caseReference}${issueSuffix} :`,
   };
+  const team = params.ownerTeamLabel || resolveHumanTeamLabel('human_escalation', lang);
   const classSummary: Readonly<Record<string, Readonly<Record<HandlingClass, string>>>> = {
     en: {
       A_closed: 'All steps on our side are complete. Please let us know if everything is working as expected.',
-      B_handled_fix_pending:
-        'Everything on our side has been logged and requested. We are monitoring the external provider response and will update you proactively.',
-      C_needs_person:
-        'A member of our team is reviewing your case with all verified details ready and will follow up directly.',
+      B_handled_fix_pending: `Everything on our side has been logged and requested with ${team}. We are actively monitoring confirmation and will update you proactively.`,
+      C_needs_person: `Your case is now assigned to ${team} with all verified details ready so you do not need to repeat anything.`,
     },
     de: {
       A_closed: 'Alle Schritte auf unserer Seite sind abgeschlossen. Bitte geben Sie uns kurz Bescheid, ob alles wie erwartet funktioniert.',
-      B_handled_fix_pending:
-        'Alle Schritte auf unserer Seite wurden erfasst und angefragt. Wir verfolgen die Rückmeldung des Dienstleisters aktiv weiter.',
-      C_needs_person:
-        'Eine Kollegin oder ein Kollege prüft Ihren Vorgang mit allen geprüften Angaben und meldet sich direkt bei Ihnen.',
+      B_handled_fix_pending: `Alle Schritte auf unserer Seite wurden bei ${team} erfasst und angefragt. Wir verfolgen die Rückmeldung aktiv weiter.`,
+      C_needs_person: `Ihr Vorgang ist jetzt mit allen geprüften Angaben bei ${team} in Bearbeitung, sodass Sie nichts wiederholen müssen.`,
     },
     es: {
       A_closed: 'Todos los pasos de nuestra parte están completados. Por favor confírmanos si todo funciona correctamente.',
-      B_handled_fix_pending:
-        'Todo lo que depende de nosotros está registrado y solicitado. Seguimos pendientes de la respuesta externa y te mantendremos informado.',
-      C_needs_person:
-        'Una persona de nuestro equipo está revisando tu caso con todos los datos verificados y te responderá directamente.',
+      B_handled_fix_pending: `Todo lo que depende de nosotros está registrado y solicitado a ${team}. Seguimos pendientes de confirmación y te mantendremos informado.`,
+      C_needs_person: `Tu caso está asignado ahora a ${team} con todos los datos verificados para que no tengas que repetir nada.`,
     },
     it: {
       A_closed: 'Tutti i passaggi da parte nostra sono completati. Facci sapere se tutto funziona come previsto.',
-      B_handled_fix_pending:
-        'Tutto ciò che dipende da noi è stato registrato e richiesto. Monitoriamo la risposta esterna e ti aggiorneremo proattivamente.',
-      C_needs_person:
-        'Un membro del nostro team sta esaminando la tua pratica con tutti i dettagli verificati e ti risponderà direttamente.',
+      B_handled_fix_pending: `Tutto ciò che dipende da noi è stato registrato e richiesto a ${team}. Monitoriamo la conferma e la aggiorneremo proattivamente.`,
+      C_needs_person: `La sua pratica è ora assegnata a ${team} con tutti i dettagli verificati, così non dovrà ripetere nulla.`,
     },
     fr: {
       A_closed: 'Toutes les étapes de notre côté sont terminées. Merci de nous confirmer que tout fonctionne comme prévu.',
-      B_handled_fix_pending:
-        'Toutes les demandes ont été enregistrées de notre côté. Nous suivons la réponse du prestataire externe et vous tiendrons informé.',
-      C_needs_person:
-        'Un membre de notre équipe examine votre dossier avec tous les éléments vérifiés et reviendra vers vous directement.',
+      B_handled_fix_pending: `Toutes les demandes ont été enregistrées auprès de ${team}. Nous suivons la confirmation et vous tiendrons informé.`,
+      C_needs_person: `Votre dossier est maintenant pris en charge par ${team} avec tous les éléments vérifiés afin que vous n'ayez rien à répéter.`,
     },
   };
 
@@ -1431,12 +1450,14 @@ export function buildCaseResolutionGraph(
     });
 
     const staleKbUsed = detectStaleKbLeak(state.opsOutput, context);
+    // F-05: Only run compensation-rule checks when compensation was actually proposed (`state.compensationId !== null`).
+    // A pure inquiry (e.g. parking_request info question) where no compensation applies is NOT a Verifier failure.
     const check = runDeterministicVerifierChecks({
       triageExists: true,
       triageLatencyMs: context.existingTriage?.latencyMs ?? 0,
       paymentState: context.reservation.paymentState,
       channelName: context.reservation.channelName,
-      assessment: state.compOutput?.assessment ?? null,
+      assessment: state.compensationId ? (state.compOutput?.assessment ?? null) : null,
       dispatchedProviders:
         state.serviceRequestIds.length > 0 && state.opsOutput
           ? [state.opsOutput.routing.primaryProviderRef]
@@ -1504,7 +1525,97 @@ export function buildCaseResolutionGraph(
         summary: 'Submitting proposal for auditor approval',
       });
 
-      const action = assessment.mechanism === 'refund' ? 'request_refund' : 'issue_coupon';
+      let action: 'request_refund' | 'issue_coupon' =
+        assessment.mechanism === 'refund' ? 'request_refund' : 'issue_coupon';
+      let paymentRecordId: string | null = null;
+
+      // F-01: Refund approval proposals MUST carry a real `paymentRecordId` on this reservation
+      // covering `amountMinor` and `currency`, so `POST /api/audit/reviews/:id/decision` succeeds cleanly.
+      if (action === 'request_refund') {
+        const payRows = await sql<{ id: string; amount_minor: string; amount_currency: string }[]>`
+          select id, amount_minor::text, amount_currency
+          from public.payment_records
+          where reservation_id = ${context.reservation.id}::uuid
+            and organization_id = ${state.organizationId}::uuid
+            and kind = 'capture'
+            and status = 'succeeded'
+            and amount_currency = ${assessment.currency}
+            and amount_minor >= ${assessment.amountMinor}
+          order by amount_minor desc, occurred_at asc
+          limit 1
+        `;
+        paymentRecordId = payRows[0]?.id ?? null;
+
+        const isPaidReservation =
+          context.reservation.paymentState === 'paid' ||
+          context.reservation.paymentState === 'partially_refunded';
+        if (!paymentRecordId && isPaidReservation && context.reservation.totalPriceMinor > 0) {
+          const captureMinor = Math.max(context.reservation.totalPriceMinor, assessment.amountMinor);
+          const providerRef = `sim_cap_${context.reservation.id.replace(/-/g, '').slice(0, 16)}`;
+          const existingByRef = await sql<{ id: string }[]>`
+            select id from public.payment_records
+            where reservation_id = ${context.reservation.id}::uuid
+              and organization_id = ${state.organizationId}::uuid
+              and provider_ref = ${providerRef}
+            limit 1
+          `;
+          if (existingByRef[0]) {
+            paymentRecordId = existingByRef[0].id;
+          } else {
+            const simPayJson = sql.json(SIMULATED_PAYMENT_MARKER as unknown as postgres.JSONValue);
+            const insertedPay = await sql<{ id: string }[]>`
+              insert into public.payment_records (
+                organization_id, reservation_id, kind, amount_minor, amount_currency,
+                provider_ref, instrument_masked, status, occurred_at, simulation
+              )
+              values (
+                ${state.organizationId}::uuid,
+                ${context.reservation.id}::uuid,
+                'capture',
+                ${captureMinor},
+                ${assessment.currency},
+                ${providerRef},
+                '**** 4242',
+                'succeeded',
+                now(),
+                ${simPayJson}
+              )
+              returning id
+            `;
+            paymentRecordId = insertedPay[0]?.id ?? null;
+          }
+        }
+
+        // If no captured payment record exists (unpaid reservation), never submit an un-approvable refund proposal
+        if (!paymentRecordId) {
+          action = 'issue_coupon';
+        }
+      }
+
+      const reviewParams: Record<string, unknown> =
+        action === 'request_refund'
+          ? {
+              caseId: state.caseId,
+              paymentRecordId: paymentRecordId!,
+              compensationId: state.compensationId,
+              ruleId: assessment.rule?.id ?? 'manual',
+              amountMinor: assessment.amountMinor,
+              currency: assessment.currency,
+              channelName: context.reservation.channelName,
+              effectiveApprover: assessment.effectiveApprover,
+              percentOfAccommodation: assessment.percentOfAccommodation,
+            }
+          : {
+              caseId: state.caseId,
+              compensationId: state.compensationId,
+              ruleId: assessment.rule?.id ?? 'manual',
+              amountMinor: assessment.amountMinor,
+              currency: assessment.currency,
+              channelName: context.reservation.channelName,
+              effectiveApprover: assessment.effectiveApprover,
+              percentOfAccommodation: assessment.percentOfAccommodation,
+            };
+
       const revRes = await toolCaller.call({
         tool: 'request_review',
         idempotencyKey: `lg-review:${state.caseId}:${state.compensationId}`,
@@ -1513,16 +1624,8 @@ export function buildCaseResolutionGraph(
           caseId: state.caseId,
           action,
           targetId: state.compensationId,
-          params: {
-            compensationId: state.compensationId,
-            ruleId: assessment.rule?.id ?? 'manual',
-            amountMinor: assessment.amountMinor,
-            currency: assessment.currency,
-            channelName: context.reservation.channelName,
-            effectiveApprover: assessment.effectiveApprover,
-            percentOfAccommodation: assessment.percentOfAccommodation,
-          },
-          summary: `${assessment.rule?.id ?? 'Commercial'}: ${(assessment.amountMinor / 100).toFixed(2)} ${assessment.currency} (${assessment.mechanism}) — ${assessment.blockedReason ?? 'auditor approval required'}`.slice(
+          params: reviewParams,
+          summary: `${assessment.rule?.id ?? 'Commercial'}: ${(assessment.amountMinor / 100).toFixed(2)} ${assessment.currency} (${action === 'request_refund' ? 'refund' : 'coupon'}) — ${assessment.blockedReason ?? 'auditor approval required'}`.slice(
             0,
             500,
           ),
@@ -1610,7 +1713,11 @@ export function buildCaseResolutionGraph(
     let consolidatedMessageId = state.consolidatedMessageId;
     let modelCallsAdded = 0;
 
-    if (!consolidatedMessageId && state.coordinatorRunId && context.conversationControl.mode === 'agents') {
+    if (
+      !consolidatedMessageId &&
+      state.coordinatorRunId &&
+      (isSafetyHazardCase || state.isSafetyEmergency || context.caseData.controlMode === 'agents')
+    ) {
       const nextLabel = formatUpdateWindow(nextUpdateBy, state.language, context.timezone);
       const localized = buildLocalizedActionSummaries({
         language: state.language,
@@ -1751,7 +1858,7 @@ export function buildCaseResolutionGraph(
     });
 
     let postApprovalMessageId: string | null = null;
-    if (context.conversationControl.mode === 'agents') {
+    if (isSafetyHazardCase || state.isSafetyEmergency || context.caseData.controlMode === 'agents') {
       const lang2 = state.language.slice(0, 2).toLowerCase();
       const postCopy: Record<string, { approve: string; reject: string; changes: string }> = {
         en: {
@@ -1869,12 +1976,44 @@ export function buildCaseResolutionGraph(
     const anyBranchFailed = state.branchDiagnostics.some(
       (d) => d.status === 'failed' || d.status === 'timed_out',
     );
+    const effectiveSafety = isSafetyHazardCase || state.isSafetyEmergency;
+    const effectiveSafetyTriggerId = safetyTriggerId ?? state.safetyTriggerId;
+
+    // F-05: For simple info/inquiry playbooks (e.g. info_request, parking_request pure inquiry) where
+    // no service was dispatched and no compensation applies:
+    //   - If a verified, guest-safe KB fact answers the question -> publish it directly (A_closed).
+    //   - If NO verified KB fact exists on file -> honestly state it's unconfirmed and hand off to a human (C_needs_person).
+    const isUnansweredInquiry =
+      !effectiveSafety &&
+      state.serviceRequestIds.length === 0 &&
+      !state.compensationId &&
+      !couponCode &&
+      !state.approvalRequestId &&
+      (playbook?.dispatchPolicy === 'none' ||
+        playbook?.id === 'info_request' ||
+        playbook?.id === 'parking_request');
+
+    let verifiedInfoAnswer: { entryId: string; text: string } | null = null;
+    if (isUnansweredInquiry && state.opsOutput && state.opsOutput.trustedKbIds.length > 0) {
+      const trustedSet = new Set(state.opsOutput.trustedKbIds);
+      for (const entry of context.relevantKbEntries) {
+        if (!trustedSet.has(entry.id)) continue;
+        const safeText = sanitizeKbTextForGuest(redactSensitiveText(entry.body, getContextSecrets(context)));
+        if (safeText.length > 0) {
+          verifiedInfoAnswer = { entryId: entry.id, text: safeText.slice(0, 500) };
+          break;
+        }
+      }
+    }
+    const missingVerifiedInfoForInquiry = isUnansweredInquiry && !verifiedInfoAnswer;
+
     const needsPerson =
-      isSafetyHazardCase ||
+      effectiveSafety ||
       state.triageDecision === 'human_escalation' ||
       state.needsHumanHandoff ||
       anyBranchFailed ||
-      !state.hasAutonomousPlaybook;
+      !state.hasAutonomousPlaybook ||
+      missingVerifiedInfoForInquiry;
 
     if (needsPerson && !humanTaskId && state.coordinatorRunId) {
       const queue = state.opsOutput?.routing.ownerQueueRef ?? state.defaultQueueRef;
@@ -1884,6 +2023,9 @@ export function buildCaseResolutionGraph(
       const conflictNote = state.staysOutput?.conflicts.length
         ? ` KB conflicts: ${state.staysOutput.conflicts.join('; ')}.`
         : '';
+      const missingInfoNote = missingVerifiedInfoForInquiry
+        ? ' No verified KB/property record confirmed on file for this guest inquiry; human verification required.'
+        : '';
 
       const escRes = await toolCaller.call({
         tool: 'escalate_to_human',
@@ -1891,7 +2033,7 @@ export function buildCaseResolutionGraph(
         actor: { type: 'agent', agentId: 'concierge', runId: state.coordinatorRunId },
         input: {
           caseId: state.caseId,
-          reason: `${state.triageReason}${availNote}${conflictNote}`.slice(0, 500),
+          reason: `${state.triageReason}${missingInfoNote}${availNote}${conflictNote}`.slice(0, 500),
           queue,
           decisionCard: {
             decision: `Review escalated case ${state.caseReference} (${state.caseType ?? context.caseData.category}) and confirm operational action.`.slice(
@@ -1945,7 +2087,13 @@ export function buildCaseResolutionGraph(
       });
     }
     // If playbook expects physical/external fix (handlingClass === B_handled_fix_pending), never misclassify as A_closed
-    if (!needsPerson && pending.length === 0 && playbook?.handlingClass === 'B_handled_fix_pending') {
+    // (EXCEPT pure answered info inquiries with verified KB facts and nothing pending, which close cleanly as A_closed — F-05)
+    if (
+      !needsPerson &&
+      pending.length === 0 &&
+      !verifiedInfoAnswer &&
+      playbook?.handlingClass === 'B_handled_fix_pending'
+    ) {
       pending.push({
         what: 'Awaiting external resolution confirmation',
         kind: 'other',
@@ -1981,18 +2129,17 @@ export function buildCaseResolutionGraph(
     }
 
     const nextLabel = formatUpdateWindow(nextUpdateBy, state.language, context.timezone);
-    const effectiveSafety = isSafetyHazardCase || state.isSafetyEmergency;
-    const effectiveSafetyTriggerId = safetyTriggerId ?? state.safetyTriggerId;
 
     // Rule #1 (No duplicate acknowledgements): only send a 2nd guest message if concrete NEW
-    // actions occurred after the first reply (service dispatched, coupon issued, approval submitted).
-    // For safety overrides and pure human/no-playbook escalations whose first reply already gave
-    // the full honest status + team + nextUpdateBy, NEVER publish a redundant 2nd message!
+    // actions occurred after the first reply (service dispatched, coupon issued, approval submitted,
+    // verified KB answer for an inquiry, or honest unconfirmed-info handoff).
     const hasMaterialNewInfo =
       !effectiveSafety &&
       (state.serviceRequestIds.length > 0 ||
         Boolean(couponCode) ||
-        Boolean(state.approvalRequestId));
+        Boolean(state.approvalRequestId) ||
+        Boolean(verifiedInfoAnswer) ||
+        missingVerifiedInfoForInquiry);
 
     const localized = buildLocalizedActionSummaries({
       language: state.language,
@@ -2003,6 +2150,20 @@ export function buildCaseResolutionGraph(
       couponCurrency: couponCode && state.compOutput?.assessment ? state.compOutput.assessment.currency : null,
       hasApprovalProposal: Boolean(state.approvalRequestId),
     });
+
+    if (verifiedInfoAnswer && !localized.opsSummary) {
+      localized.opsSummary = verifiedInfoAnswer.text;
+    } else if (missingVerifiedInfoForInquiry && !localized.opsSummary) {
+      const lang2 = state.language.toLowerCase().slice(0, 2);
+      const missingInfoCopy: Record<string, string> = {
+        en: 'We checked our verified property records and do not have confirmed details on file for this question yet, so we have handed it directly to a human colleague to verify and confirm.',
+        de: 'Wir haben unsere geprüften Unterlagen zur Wohnung geprüft und hierzu noch keine bestätigten Angaben hinterlegt. Ein Teammitglied prüft dies jetzt persönlich für Sie.',
+        es: 'Hemos revisado los datos verificados del alojamiento y todavía no tenemos información confirmada registrada para esta consulta, así que la hemos pasado directamente a una persona de nuestro equipo para confirmártelo.',
+        it: 'Abbiamo verificato le informazioni confermate dell’appartamento e non abbiamo ancora dettagli confermati registrati per questa domanda; un collega del nostro team verificherà direttamente per lei.',
+        fr: 'Nous avons vérifié les informations confirmées du logement et ne disposons pas encore de détails confirmés à ce sujet ; un collègue de notre équipe vérifie directement pour vous répondre.',
+      };
+      localized.opsSummary = missingInfoCopy[lang2] ?? missingInfoCopy['en']!;
+    }
 
     let consolidatedMessageId = state.consolidatedMessageId;
     let modelCallsAdded = 0;
@@ -2033,7 +2194,7 @@ export function buildCaseResolutionGraph(
     } else if (
       !consolidatedMessageId &&
       state.coordinatorRunId &&
-      context.conversationControl.mode === 'agents'
+      (effectiveSafety || context.caseData.controlMode === 'agents')
     ) {
       const msgGen = await buildConsolidatedMessage({
         context,
@@ -2044,7 +2205,7 @@ export function buildCaseResolutionGraph(
         compSummary: localized.compSummary,
         handlingClass,
         nextUpdateLabel: nextLabel,
-        useModel: deps.useModelForConsolidatedUpdate ?? true,
+        useModel: (deps.useModelForConsolidatedUpdate ?? true) && !missingVerifiedInfoForInquiry,
         safetyTriggerId: effectiveSafetyTriggerId,
         isFirstPublicReply: !state.conversationHasPriorAgentMessage && !state.firstReplyMessageId,
       });
@@ -2074,6 +2235,7 @@ export function buildCaseResolutionGraph(
           language: state.language.slice(0, 2),
           purpose: handlingClass === 'A_closed' ? 'closing' : 'handled',
           factRefs,
+          ...(verifiedInfoAnswer ? { knowledgeRefs: [verifiedInfoAnswer.entryId] } : {}),
         },
       });
       if (pubRes.status === 'ok') {
@@ -2212,9 +2374,20 @@ export async function buildConsolidatedMessage(params: {
 }): Promise<{ body: string; modelCalls: number }> {
   const { context } = params;
   const isSafety = Boolean(params.safetyTriggerId);
+  // EU AI Act Art. 50: disclose AI on the FIRST public agent message of EACH case (once per case)
   const isFirstPublicReply =
     params.isFirstPublicReply ??
-    !context.recentMessages.some((m) => m.authorType === 'agent' && m.visibility === 'public');
+    !context.recentMessages.some(
+      (m) =>
+        m.authorType === 'agent' &&
+        m.visibility === 'public' &&
+        (!m.caseId || m.caseId === context.caseData.id),
+    );
+  const specificIssue = extractSpecificIssueBrief(context, params.language);
+  const ownerTeamLabel = resolveHumanTeamLabel(
+    context.caseData.triageMode ?? 'human_escalation',
+    params.language,
+  );
 
   const disclosureLine = resolveAiDisclosureLine({
     standards: context.knowledge.serviceStandards,
@@ -2249,6 +2422,8 @@ export async function buildConsolidatedMessage(params: {
   const fallback = buildLocalizedConsolidatedFallback({
     language: params.language,
     caseReference: context.caseData.reference,
+    specificIssue: isSafety ? null : specificIssue,
+    ownerTeamLabel,
     // Safety: never echo operational/KB summaries next to life-safety instructions.
     opsSummary: isSafety ? '' : params.opsSummary,
     compSummary: isSafety ? '' : params.compSummary,
@@ -2278,7 +2453,8 @@ export async function buildConsolidatedMessage(params: {
                 ]),
             'HARD RULES:',
             `- Write ENTIRELY in language "${params.language}" — zero words in any other language.`,
-            `- Always include the exact case reference "${context.caseData.reference}" so multi-case conversations stay unambiguous.`,
+            `- Always include the exact case reference "${context.caseData.reference}" and explicitly name the concrete issue (${specificIssue}) so multi-case conversations stay unmistakable.`,
+            `- Clearly state what concrete step is happening RIGHT NOW and who is handling it (${ownerTeamLabel}).`,
             '- You are an AI assistant: NEVER claim or imply to be human.',
             '- Only talk about the topic the guest reported; NEVER mention unrelated equipment (locks, boilers, routers) that is not in confirmedOperationalState.',
             '- NEVER promise a technician arrival time or that a provider confirmed (always say "requested").',
@@ -2291,6 +2467,8 @@ export async function buildConsolidatedMessage(params: {
             guestFirstName: context.reservation.guestFirstName,
             language: params.language,
             caseReference: context.caseData.reference,
+            specificIssueReported: specificIssue,
+            assignedTeamOrOwner: ownerTeamLabel,
             handlingClass: params.handlingClass,
             confirmedOperationalState: params.opsSummary,
             confirmedCommercialState: params.compSummary,

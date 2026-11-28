@@ -4,11 +4,14 @@
  * 2. Strict language consistency (German gas safety emergency -> 100% German, ZERO English fallback,
  *    ZERO generic ack template or "I can help you right away").
  * 3. Property local timezone formatting (`Europe/Berlin`) with ZERO "UTC" in any guest message.
- * 4. EU AI Act Art. 50 AI disclosure ONCE per conversation (not repeated on 2nd case or 2nd update).
+ * 4. EU AI Act Art. 50 AI disclosure ONCE per case (on the 1st agent message of EVERY case,
+ *    never repeated on follow-up replies or 2nd updates inside the same case).
  * 5. Complete `service_standards` elements on no-playbook human handoff (topic, what happens now,
  *    human-friendly team name without raw IDs, local next-update time).
  * 6. Multi-case clarity inside the same conversation (each case message cites its own reference
  *    and never bleeds language or references from another case).
+ * 7. Follow-up messages on already-handled cases are answered (with safety override checked first)
+ *    and projected into `PublicCase.messages`.
  *
  * Hygiene: creates an isolated throwaway organization & guest user, NEVER touches the seeded
  * `arbio` organization or `guest.dev@example.com`.
@@ -22,11 +25,12 @@ import { parse as parseYaml } from 'yaml';
 import type { ModelAdapter } from '../agents/model-adapter.js';
 import { hasAiIdentityDisclosure } from '../agents/service-standards.js';
 import { createDatabase, type Database } from '../db.js';
+import { loadOwnedPublicCase } from '../guest/case-view.js';
 import { registerGuestTools } from '../guest/submit-intake-tool.js';
 import { createLogger } from '../logger.js';
 import { createPostgresTransactionRunner, createToolExecutor } from '../tools/executor.js';
 import { createToolRegistry } from '../tools/registry.js';
-import { runPlaybookEngine } from './playbook-engine.js';
+import { handleGuestFollowUpMessage, runPlaybookEngine } from './playbook-engine.js';
 import { registerResolutionToolHandlers } from './tool-handlers.js';
 
 const DATABASE_URL = process.env.DATABASE_URL || 'postgresql://postgres:postgres@127.0.0.1:56322/postgres';
@@ -194,6 +198,7 @@ describe.skipIf(!reachable)('Guest UX invariants integration (isolated throwaway
       { kind: 'compensation_policy', docId: 'demo_comp_2026_11', body: loadYaml('knowledge/compensation_policy.yaml') },
       { kind: 'service_standards', docId: 'service_standards', body: loadYaml('knowledge/service_standards.yaml') },
       { kind: 'first_reply_templates', docId: 'first_reply_templates', body: loadYaml('knowledge/first_reply_templates.yaml') },
+      { kind: 'guest_catalog', docId: 'guest_catalog', body: loadYaml('knowledge/guest_catalog.yaml') },
     ];
 
     for (const d of docs) {
@@ -208,17 +213,6 @@ describe.skipIf(!reachable)('Guest UX invariants integration (isolated throwaway
         )
       `;
     }
-
-    // Copy guest_catalog schema into the throwaway org so submit_guest_intake validates cleanly
-    await db.sql`
-      insert into public.knowledge_documents (organization_id, kind, doc_id, version, body)
-      select ${orgId}::uuid, kind, doc_id, version, body
-      from public.knowledge_documents
-      where organization_id = '00000000-0000-4000-a000-000000000001'::uuid
-        and kind = 'guest_catalog'
-      order by version desc
-      limit 1
-    `;
   });
 
   afterAll(async () => {
@@ -360,7 +354,7 @@ describe.skipIf(!reachable)('Guest UX invariants integration (isolated throwaway
     expect(hasAiIdentityDisclosure(body)).toBe(true);
   });
 
-  it('2nd case in same conversation (Spanish cold shower without KB/playbook) -> 1 message, Spanish, names team, NO repeated AI disclosure, own case ref', async () => {
+  it('2nd case in same conversation (Spanish cold shower without KB/playbook) -> 1 message, Spanish, names team, per-case AI disclosure, own case ref', async () => {
     const { caseId, caseReference } = await submitCase({
       category: 'apartment_equipment',
       subcategory: 'hot_water',
@@ -410,8 +404,8 @@ describe.skipIf(!reachable)('Guest UX invariants integration (isolated throwaway
     expect(body).not.toContain('UTC');
     expect(body).toMatch(/\b\d{2}:\d{2}\b/);
 
-    // Requirement #4: AI disclosure was ALREADY sent in case 1 of this same conversation -> NOT repeated!
-    expect(hasAiIdentityDisclosure(body)).toBe(false);
+    // Requirement #4 (EU AI Act Art. 50 / AF02): AI disclosure MUST appear on the 1st message of EACH case!
+    expect(hasAiIdentityDisclosure(body)).toBe(true);
 
     // Requirement #6: Multi-case clarity — does NOT mention case 1's reference
     const firstCaseRefRows = await db.sql<{ reference: string }[]>`
@@ -420,5 +414,133 @@ describe.skipIf(!reachable)('Guest UX invariants integration (isolated throwaway
     if (firstCaseRefRows[0]?.reference) {
       expect(body).not.toContain(firstCaseRefRows[0].reference);
     }
+  });
+
+  it('follow-up guest message on already-handled case -> localized reply, NO repeated AI disclosure, visible in PublicCase.messages', async () => {
+    const case2Id = createdCaseIds[1]!;
+    const caseRows = await db.sql<{ conversation_id: string; reference: string }[]>`
+      select conversation_id, reference
+      from public.cases
+      where id = ${case2Id}::uuid and organization_id = ${orgId}::uuid
+    `;
+    const conversationId = caseRows[0]!.conversation_id;
+    const case2Ref = caseRows[0]!.reference;
+
+    const followUpBody = 'También probamos a reiniciar la caldera pero el agua sigue saliendo helada.';
+    const inserted = await db.sql<{ id: string }[]>`
+      insert into public.messages (
+        organization_id, conversation_id, case_id, author_type, author_user_id,
+        channel, visibility, body, delivery_status, seq
+      )
+      values (
+        ${orgId}::uuid,
+        ${conversationId}::uuid,
+        ${case2Id}::uuid,
+        'guest',
+        ${guestId}::uuid,
+        'chat',
+        'public',
+        ${followUpBody},
+        'sent',
+        0
+      )
+      returning id
+    `;
+    const followUpMsgId = inserted[0]!.id;
+
+    const followUpRes = await handleGuestFollowUpMessage({
+      sql: db.sql,
+      toolExecutor,
+      organizationId: orgId,
+      caseId: case2Id,
+      messageId: followUpMsgId,
+      messageBody: followUpBody,
+    });
+
+    expect(followUpRes.replied).toBe(true);
+    expect(followUpRes.escalatedForSafety).toBe(false);
+    expect(followUpRes.replyMessageId).toBeTruthy();
+
+    // Verify via the exact PublicCase projection served to the guest UI
+    const publicRes = await loadOwnedPublicCase(
+      db.sql,
+      { userId: guestId, organizationId: orgId },
+      case2Id,
+    );
+    expect(publicRes).not.toBeNull();
+    const agentMsgs = publicRes!.case.messages.filter((m) => m.author === 'assistant');
+    expect(agentMsgs).toHaveLength(2);
+
+    // 1st agent message has AI disclosure; 2nd (follow-up) does NOT repeat it
+    expect(hasAiIdentityDisclosure(agentMsgs[0]!.body)).toBe(true);
+    const secondBody = agentMsgs[1]!.body;
+    expect(hasAiIdentityDisclosure(secondBody)).toBe(false);
+    expect(secondBody).toContain(case2Ref);
+    expect(secondBody).not.toContain('UTC');
+    expect(secondBody).toMatch(/\b\d{2}:\d{2}\b/);
+    expect(secondBody.toLowerCase()).toMatch(/equipo de operaciones|actualización|nota/);
+    expect(secondBody).not.toMatch(/thank you for reaching out|I can help you right away/i);
+  });
+
+  it('safety override on follow-up message of already-handled case -> immediate escalation + Italian line-1 evacuation & 112 in PublicCase', async () => {
+    const case2Id = createdCaseIds[1]!;
+    const caseRows = await db.sql<{ conversation_id: string; reference: string }[]>`
+      select conversation_id, reference
+      from public.cases
+      where id = ${case2Id}::uuid and organization_id = ${orgId}::uuid
+    `;
+    const conversationId = caseRows[0]!.conversation_id;
+
+    const emergencyBody = 'Aiuto! Adesso c’è un fortissimo odore di gas vicino alla caldaia!';
+    const inserted = await db.sql<{ id: string }[]>`
+      insert into public.messages (
+        organization_id, conversation_id, case_id, author_type, author_user_id,
+        channel, visibility, body, delivery_status, seq
+      )
+      values (
+        ${orgId}::uuid,
+        ${conversationId}::uuid,
+        ${case2Id}::uuid,
+        'guest',
+        ${guestId}::uuid,
+        'chat',
+        'public',
+        ${emergencyBody},
+        'sent',
+        0
+      )
+      returning id
+    `;
+    const emergencyMsgId = inserted[0]!.id;
+
+    const res = await handleGuestFollowUpMessage({
+      sql: db.sql,
+      toolExecutor,
+      organizationId: orgId,
+      caseId: case2Id,
+      messageId: emergencyMsgId,
+      messageBody: emergencyBody,
+    });
+
+    expect(res.replied).toBe(true);
+    expect(res.escalatedForSafety).toBe(true);
+
+    const publicRes = await loadOwnedPublicCase(
+      db.sql,
+      { userId: guestId, organizationId: orgId },
+      case2Id,
+    );
+    expect(publicRes).not.toBeNull();
+    const agentMsgs = publicRes!.case.messages.filter((m) => m.author === 'assistant');
+    expect(agentMsgs).toHaveLength(3);
+
+    const emergencyReply = agentMsgs[2]!.body;
+    expect(emergencyReply).toContain('112');
+    expect(emergencyReply).not.toContain('UTC');
+    expect(emergencyReply).not.toMatch(/I can help you right away|Please leave\b/i);
+    // Italian evacuation instruction on line 1
+    expect(emergencyReply.split('\n')[0]!.toLowerCase()).toMatch(/lasci|esca|sicurezza|112/);
+    // Still does NOT repeat AI disclosure inside the same case
+    expect(hasAiIdentityDisclosure(emergencyReply)).toBe(false);
   });
 });

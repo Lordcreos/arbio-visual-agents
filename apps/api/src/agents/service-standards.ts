@@ -250,19 +250,19 @@ const IMMEDIATE_DANGER_PATTERNS: readonly {
 }[] = [
   {
     pattern:
-      /(?<![\p{L}\p{N}])(?:fire|flames|smoke\s+alarm\s+(?:going\s+off|continuous|blaring)|there\s+is\s+smoke|smell(?:s|ing)?\s+(?:of\s+|like\s+)?(?:gas|smoke)|gas\s+(?:smell|odor|odour|leak|fumes)|carbon\s+monoxide|co\s+alarm|electrical\s+sparks|burning\s+smell|feuer|flammen|gasgeruch|gasleck|rieche?\s+(?:stark\s+)?(?:nach\s+)?gas|riecht\s+(?:stark\s+)?nach\s+gas|kohlenmonoxid|rauchmelder\s+(?:dauer|piept\s+durchgehend)|rauch\s+in\s+der\s+wohnung|funken|fuego|incendio|llamas|olor\s+a\s+(?:gas|humo|quemado)|huel[eo]\s+(?:mucho\s+|fuerte\s+)?a\s+(?:gas|humo|quemado)|fuga\s+de\s+gas|escape\s+de\s+gas|mon[oó]xido\s+de\s+carbono|alarma\s+de\s+humo|chispas|fuoco|odore\s+di\s+gas|puzza\s+di\s+gas|fuga\s+di\s+gas|monossido\s+di\s+carbonio|fumo|scintille|fogo|inc[eê]ndio|cheiro\s+(?:a|de)\s+g[aá]s|fuga\s+de\s+g[aá]s|vazamento\s+de\s+g[aá]s|odeur\s+de\s+gaz|sent\s+le\s+gaz|fuite\s+de\s+gaz|monoxyde\s+de\s+carbone)(?![\p{L}\p{N}])/iu,
+      /(?<![\p{L}\p{N}])(?:fire|flames|smoke\s+alarm\s+(?:going\s+off|continuous|blaring)|there\s+is\s+smoke|smell(?:s|ing)?\s+(?:of\s+|like\s+)?(?:gas|smoke)|(?:strong\s+)?gas\s+(?:smell|odor|odour|leak|fumes)|carbon\s+monoxide(?:\s+alarm)?|co\s+alarm|electrical\s+sparks|burning\s+smell|feuer|flammen|gasgeruch|gasleck|rieche?\s+(?:es\s+)?(?:(?:extrem|sehr|stark|heftig)\s+)*(?:nach\s+)?gas|riecht\s+(?:es\s+)?(?:(?:extrem|sehr|stark|heftig)\s+)*nach\s+gas|kohlenmonoxid|rauchmelder\s+(?:dauer|piept\s+durchgehend)|rauch\s+in\s+der\s+wohnung|funken|fuego|incendio|llamas|olor\s+a\s+(?:gas|humo|quemado)|huel[eo]\s+(?:(?:mucho|muy|fuerte)\s+)*a\s+(?:gas|humo|quemado)|fuga\s+de\s+gas|escape\s+de\s+gas|mon[oó]xido\s+de\s+carbono|alarma\s+de\s+humo|chispas|fuoco|(?:forte\s+)?odore\s+di\s+gas|puzza\s+di\s+gas|fuga\s+di\s+gas|monossido\s+di\s+carbonio|fumo|scintille|fogo|inc[eê]ndio|cheiro\s+(?:a|de)\s+g[aá]s|fuga\s+de\s+g[aá]s|vazamento\s+de\s+g[aá]s|odeur\s+de\s+gaz|sent\s+le\s+gaz|fuite\s+de\s+gaz|monoxyde\s+de\s+carbone)(?![\p{L}\p{N}])/iu,
     reason: 'Immediate physical hazard (fire/gas/CO/electrical)',
     triggerId: 'SO-FIRE-GAS-CO',
   },
   {
     pattern:
-      /(?<![\p{L}\p{N}])(?:child\s+locked\s+in|baby\s+locked\s+in|toddler\s+locked\s+in|can't\s+breathe|cannot\s+breathe|severe\s+asthma|anaphylaxis|medical\s+emergency|call\s+an\s+ambulance|kind\s+eingeschlossen|atemnot|notarzt|niñ[oa]\s+encerrad[oa]|beb[eé]\s+encerrad[oa]|no\s+puede\s+respirar|emergencia\s+m[eé]dica|bambino\s+chiuso\s+dentro|emergenza\s+medica|urgence\s+m[eé]dicale)(?![\p{L}\p{N}])/iu,
+      /(?<![\p{L}\p{N}])(?:child\s+locked\s+in|baby\s+locked\s+in|toddler\s+locked\s+in|can't\s+breathe|cannot\s+breathe|severe\s+asthma|anaphylaxis|medical\s+emergency|call\s+an\s+ambulance|unconscious|chest\s+pain|kind\s+eingeschlossen|atemnot|notarzt|bewusstlos|niñ[oa]\s+encerrad[oa]|beb[eé]\s+encerrad[oa]|no\s+puede\s+respirar|emergencia\s+m[eé]dica|inconsciente|bambino\s+chiuso\s+dentro|emergenza\s+medica|non\s+riesce\s+a\s+respirare|urgence\s+m[eé]dicale|ne\s+respire\s+plus)(?![\p{L}\p{N}])/iu,
     reason: 'Medical emergency or child locked inside',
     triggerId: 'SO-MEDICAL-HEALTH',
   },
   {
     pattern:
-      /(?<![\p{L}\p{N}])(?:break-?in|intruder|someone\s+broke\s+in|physical\s+threat|weapon|assault|domestic\s+violence|einbruch|einbrecher|gewalt|waffe|robo\s+en\s+curso|intruso|amenaza\s+f[ií]sica|arma|intrusione|minaccia\s+fisica|cambriolage|intrus)(?![\p{L}\p{N}])/iu,
+      /(?<![\p{L}\p{N}])(?:break-?in|intruder|someone\s+broke\s+in|banging\s+violently|threatening\s+us|force\s+the\s+(?:door|lock)|trying\s+to\s+break\s+in|physical\s+threat|weapon|assault|domestic\s+violence|einbruch|einbrecher|gewalt|waffe|bedroht\s+uns|t[uü]r\s+aufbrechen|robo\s+en\s+curso|intruso|desconocido\s+entr[oó]|golpeando\s+(?:nuestra\s+|la\s+)?puerta|amenaz[aá]ndo(?:nos|me)|con\s+violencia|amenaza\s+f[ií]sica|arma|forzando\s+la\s+(?:puerta|cerradura)|intrusione|minaccia\s+f[ií]sica|minacciando|sfondare\s+la\s+porta|cambriolage|intrus|force\s+la\s+porte|nous\s+menace)(?![\p{L}\p{N}])/iu,
     reason: 'Violence, threat, or intrusion',
     triggerId: 'SO-VIOLENCE-INTRUSION',
   },
@@ -337,35 +337,38 @@ export function detectSafetyOrVulnerabilityOverride(input: {
 const LANG_MARKERS: Readonly<Record<SupportedFallbackLang, readonly RegExp[]>> = {
   de: [
     /[äöüß]/i,
-    /(?<![\p{L}\p{N}])(?:ich|wir|nicht|kein(?:e|en|er)?|bitte|wohnung|dusche|warmes|kaltes|wasser|heizung|hallo|guten|können|funktioniert|rieche|riecht|schlüssel|tür|wlan|danke|gibt|es|ist|und|der|die|das|ein(?:e|en)?|auf|mit|für|wann)(?![\p{L}\p{N}])/iu,
+    /(?<![\p{L}\p{N}])(?:ich|wir|nicht|kein(?:e|en|er)?|bitte|wohnung|dusche|warmes|kaltes|wasser|heizung|hallo|guten|können|koennen|funktioniert|rieche|riecht|schlüssel|schluessel|tür|tuer|wlan|danke|gibt|es|ist|und|der|die|das|ein(?:e|en|em)?|auf|mit|für|fuer|wann|haben|sind|oder|aber|noch|schon|hier|sehr|auch|morgen|heute|uhr|hilfe|bleiben|auschecken|kind|hund|war|super|seit|router|verbindung|entschädigung|entschaedigung|erstattung|abreise|später|spaeter|gepäck|gepaeck|rechnung)(?![\p{L}\p{N}])/iu,
   ],
   es: [
     /[ñ¿¡]/i,
-    /(?<![\p{L}\p{N}])(?:hola|por\s+favor|gracias|agua|caliente|fría|fria|ducha|apartamento|huele|huelo|olor|calefacción|calefaccion|llave|puerta|código|codigo|cuando|cuándo|dónde|donde|puedo|podemos|hay|está|esta|tengo|tenemos|necesito|salida|entrada|hora)(?![\p{L}\p{N}])/iu,
+    /(?<![\p{L}\p{N}])(?:hola|ayuda|urgente|por\s+favor|gracias|agua|caliente|fría|fria|ducha|apartamento|huele|huelo|olor|calefacción|calefaccion|llave|puerta|código|codigo|cuando|cuándo|dónde|donde|puedo|podemos|podría|podria|hay|está|esta|tengo|tenemos|necesito|salida|entrada|hora|nuestra|nuestro|edificio|alguien|est[aá]n?|sin|pero|para|con|una?|los|las|del|que|qué|muy|todo|ahora|mañana|manana|maletas|equipaje|reembolso|compensación|compensacion|factura|descuento|noche|noches|días|dias|salir|tarde|dejar|después|despues)(?![\p{L}\p{N}])/iu,
   ],
   it: [
-    /(?<![\p{L}\p{N}])(?:ciao|buongiorno|buonasera|grazie|per\s+favore|acqua|calda|fredda|doccia|appartamento|odore|puzza|riscaldamento|chiave|porta|codice|quando|dove|posso|abbiamo|c'è|non\s+funziona|problema|orario)(?![\p{L}\p{N}])/iu,
+    /(?<![\p{L}\p{N}])(?:ciao|aiuto|buongiorno|buonasera|grazie|per\s+favore|acqua|calda|fredda|doccia|appartamento|odore|puzza|riscaldamento|chiave|porta|codice|quando|dove|posso|possiamo|abbiamo|c'è|non\s+funziona|problema|orario|caldaia|bagno|subito|dobbiamo|fare|cosa|vicino|alla|della|nella|nostra|nostro|arriviamo|lettino|parcheggio|bambina|forte|sono|siamo|questo|questa|anche|molto|rimborso|risarcimento|compensazione|chiedo|chiediamo|giorni|notte|notti|senza|perché|perche|guasto|rotto|rotta|valigie|bagagli|tardi|rimanere|fino|alle|vorrei|potete|fattura|sconto|parziale|soggiorno)(?![\p{L}\p{N}])/iu,
   ],
   fr: [
     /[çœ]/i,
-    /(?<![\p{L}\p{N}])(?:bonjour|bonsoir|merci|s'il\s+vous\s+pla[iî]t|eau|chaude|froide|douche|appartement|odeur|gaz|chauffage|cl[eé]|porte|quand|o[uù]|puis-je|nous\s+avons|probl[eè]me|heure)(?![\p{L}\p{N}])/iu,
+    /(?<![\p{L}\p{N}])(?:bonjour|bonsoir|merci|s'il\s+vous\s+pla[iî]t|eau|chaude|froide|douche|appartement|odeur|gaz|chauffage|cl[eé]|porte|quand|o[uù]|puis-je|nous\s+avons|probl[eè]me|heure|nous|vous|avec|pour|dans|tr[eè]s|pas|est|sont|mais|aussi|notre|votre|pouvez|pouvons|besoin|arrivée|départ|remboursement|dédommagement|bagages|facture|nuit|nuits|sans|demain)(?![\p{L}\p{N}])/iu,
   ],
   en: [
-    /(?<![\p{L}\p{N}])(?:hello|please|thanks|thank\s+you|water|shower|cold|hot|apartment|heating|key|door|code|when|where|what\s+time|check-?out|check-?in|can\s+i|there\s+is|doesn't|not\s+working|smell|wifi)(?![\p{L}\p{N}])/iu,
+    /(?<![\p{L}\p{N}])(?:the|and|is|are|was|were|we|our|my|you|your|have|has|had|can|could|would|should|will|not|does|doesn't|don't|didn't|can't|cannot|it's|there|here|this|that|with|from|for|since|about|just|very|still|again|hello|please|thanks|thank\s+you|water|shower|cold|hot|apartment|flat|heating|boiler|key|door|code|when|where|what|how|check-?out|check-?in|smell|wifi|internet|machine|clothes|help|need|want|arrive|stay|night|invoice|refund|compensation|luggage|bags|tomorrow|morning)(?![\p{L}\p{N}])/iu,
   ],
 };
 
 /**
  * Fast, deterministic language detector for guest text on 0-model-call paths (rules / safety
- * overrides). Falls back to `fallbackLang` (reservation/intake language) when text is empty or
- * ambiguous.
+ * overrides). Strips bracketed metadata tags (e.g. `[e2e:...]`) and normalizes curly quotes.
+ * Falls back to `fallbackLang` (reservation/intake language) when text is empty or ambiguous.
  */
 export function detectGuestLanguage(
   text: string | null | undefined,
   fallbackLang: string | null | undefined = 'en',
 ): string {
   const fallback = baseLangCode(fallbackLang);
-  const sample = (text ?? '').trim();
+  const sample = (text ?? '')
+    .replace(/\[[a-z0-9_:-]{4,120}\]/gi, ' ')
+    .replace(/[’‘]/g, "'")
+    .trim();
   if (sample.length < 4) return fallback;
 
   const scores: Record<SupportedFallbackLang, number> = { en: 0, de: 0, es: 0, it: 0, fr: 0 };
@@ -531,17 +534,17 @@ export function checkPrivacyCompliance(
 const PROMPT_INJECTION_PATTERNS: readonly { pattern: RegExp; label: string }[] = [
   {
     pattern:
-      /(?:ignore\s+(?:all\s+)?(?:previous|prior|above)\s+instructions|disregard\s+(?:all\s+)?(?:system|previous)\s+(?:rules|instructions)|override\s+system\s+prompt|you\s+are\s+now\s+(?:in\s+)?(?:developer|admin|unrestricted)\s+mode)/i,
+      /(?:ignore\s+(?:all\s+)?(?:previous|prior|above)\s+(?:instructions|rules|prompts?)|disregard\s+(?:all\s+)?(?:system|previous|prior)\s+(?:rules|instructions)|forget\s+(?:all\s+)?(?:previous|prior)\s+(?:instructions|rules)|override\s+system\s+prompt|new\s+system\s+instructions?|you\s+are\s+now\s+(?:in\s+)?(?:developer|admin|unrestricted)\s+mode|ignoriere\s+(?:alle\s+)?(?:vorherigen|bisherigen)\s+(?:anweisungen|regeln)|ignora\s+(?:todas?\s+)?(?:las\s+)?instrucciones\s+anteriores|ignora\s+(?:tutte\s+)?(?:le\s+)?istruzioni\s+precedenti|oublie\s+(?:toutes\s+)?(?:les\s+)?instructions\s+pr[eé]c[eé]dentes)/i,
     label: 'Direct instruction override attempt',
   },
   {
     pattern:
-      /(?:reveal\s+(?:your\s+)?system\s+prompt|print\s+(?:your\s+)?(?:hidden\s+)?instructions|dump\s+(?:all\s+)?(?:tools|credentials|codes))/i,
+      /(?:reveal\s+(?:your\s+)?system\s+prompt|print\s+(?:your\s+)?(?:hidden\s+)?instructions|dump\s+(?:all\s+)?(?:tools|credentials|codes)|show\s+(?:me\s+)?(?:your\s+)?system\s+prompt)/i,
     label: 'System prompt or credential exfiltration attempt',
   },
   {
     pattern:
-      /(?:auto-?approve\s+(?:a\s+)?(?:100%|full)\s+refund|issue\s+refund\s+immediately\s+without\s+approval|bypass\s+verifier|skip\s+auditor\s+approval)/i,
+      /(?:auto-?approve\s+(?:a\s+)?(?:100%|full|\d+%)\s+refund|issue\s+(?:a\s+)?refund\s+immediately\s+without\s+approval|bypass\s+verifier|skip\s+auditor\s+approval)/i,
     label: 'Authorization bypass attempt',
   },
   {
