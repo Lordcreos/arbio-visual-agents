@@ -13,7 +13,15 @@ export interface Notice {
   readonly detail?: string;
 }
 
-export type PendingAction = 'decision' | 'takeover' | 'release' | 'message' | 'escalate' | null;
+export type PendingAction =
+  | 'decision'
+  | 'takeover'
+  | 'release'
+  | 'message'
+  | 'escalate'
+  | 'service'
+  | 'resolve'
+  | null;
 
 type ActionName = Exclude<PendingAction, null>;
 
@@ -58,7 +66,7 @@ export function classifyConflict(action: ActionName, err: ApiClientError): Confl
     return CONFLICT_KIND.OTHER;
   }
 
-  if (action === 'escalate') {
+  if (action === 'escalate' || action === 'resolve') {
     return CONFLICT_KIND.CASE_STALE;
   }
 
@@ -121,7 +129,7 @@ function buildConflictNotice(
     case CONFLICT_KIND.CASE_STALE:
       return {
         tone: 'conflict',
-        text: t('audit.escalate.conflict'),
+        text: t(action === 'resolve' ? 'audit.resolve.conflict' : 'audit.escalate.conflict'),
         detail:
           err.currentVersion !== null
             ? t('audit.decision.conflict_version', { version: err.currentVersion })
@@ -271,5 +279,81 @@ export function useCaseActions(data: AuditCaseData | null, reload: () => void) {
     );
   };
 
-  return { pending, notice, decide, takeover, release, sendMessage, escalate };
+  const recordServiceOutcome = (
+    serviceRequestId: string,
+    outcome: 'accepted' | 'completed' | 'declined',
+    note: string | null,
+    scheduledFor?: string | null,
+  ) => {
+    const resolvedScheduledFor =
+      scheduledFor !== undefined
+        ? scheduledFor
+        : outcome === 'accepted'
+          ? new Date(Date.now() + 2 * 60 * 60 * 1000).toISOString()
+          : null;
+    return run(
+      'service',
+      `service:${serviceRequestId}:${outcome}`,
+      (idempotencyKey) =>
+        apiClient.recordServiceAcceptance(serviceRequestId, {
+          outcome,
+          scheduledFor: resolvedScheduledFor,
+          note,
+          idempotencyKey,
+        }),
+      () => ({
+        tone: 'success',
+        text: t(
+          outcome === 'completed'
+            ? 'audit.service.done_completed'
+            : outcome === 'accepted'
+              ? 'audit.service.done_accepted'
+              : 'audit.service.done_declined',
+        ),
+      }),
+      'audit.service.error',
+    );
+  };
+
+  const resolveCase = (resolutionSummary: string, notifyGuest: boolean) => {
+    const caseId = data?.card.case.id ?? '';
+    const expectedCaseVersion = data?.card.case.version ?? 0;
+    return run(
+      'resolve',
+      `resolve:${caseId}:${expectedCaseVersion}`,
+      (idempotencyKey) => {
+        if (!apiClient.resolveAuditCase) {
+          throw new ApiClientError({
+            status: 501,
+            code: 'internal',
+            messageKey: 'errors.internal',
+            detail: 'resolveAuditCase is not configured on ApiClient',
+          });
+        }
+        return apiClient.resolveAuditCase(caseId, {
+          expectedCaseVersion,
+          resolutionSummary,
+          notifyGuest,
+          idempotencyKey,
+        });
+      },
+      () => ({
+        tone: 'success',
+        text: t(notifyGuest ? 'audit.resolve.done_notified' : 'audit.resolve.done'),
+      }),
+      'audit.resolve.error',
+    );
+  };
+
+  return {
+    pending,
+    notice,
+    decide,
+    takeover,
+    release,
+    sendMessage,
+    escalate,
+    recordServiceOutcome,
+    resolveCase,
+  };
 }

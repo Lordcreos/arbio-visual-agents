@@ -7,6 +7,7 @@ import { SPRING_SETTLE, TRANSITION_EXIT, TRANSITION_INSTANT } from '../../../com
 import { useI18n, type I18nContextValue } from '../../../i18n';
 import { cn } from '../../../lib/cn';
 import { formatDateTime, formatTime } from '../../../lib/format';
+import { LiveProgressRail } from './LiveProgressRail';
 import { NextUpdateBadge } from './NextUpdateBadge';
 import { heroChipKey, heroSentence, heroTone, lastActionOf, ownerLabel, type LastAction } from './status-model';
 
@@ -133,6 +134,8 @@ export function StatusHero({
       >
         {sentence}
       </h3>
+
+      <LiveProgressRail publicCase={publicCase} />
 
       {publicCase.status === 'waiting_on_you' && (
         <Button variant="primary" size="sm" className="mt-2.5 w-full sm:w-auto" onClick={focusComposer}>

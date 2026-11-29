@@ -17,6 +17,7 @@ export const guestCatalogDe: GuestCatalogDictionary = {
   'intake.subcategory.apartment_equipment.mould_damp': 'Schimmel oder Feuchtigkeit',
   'intake.subcategory.apartment_equipment.pests': 'Insekten oder Schädlinge',
   'intake.subcategory.apartment_equipment.safety_device': 'Rauch- oder CO-Melder',
+  'intake.subcategory.apartment_equipment.plumbing_drain': 'Verstopfter Abfluss oder Leck',
   'intake.subcategory.cleaning.not_cleaned': 'Die Wohnung war nicht gereinigt',
   'intake.subcategory.cleaning.incomplete_cleaning': 'Die Reinigung ist unvollständig',
   'intake.subcategory.cleaning.missing_linen': 'Handtücher oder Bettwäsche fehlen',
@@ -44,6 +45,7 @@ export const guestCatalogDe: GuestCatalogDictionary = {
   'intake.subcategory.other.item_request': 'Ich brauche etwas (Babybett, Handtücher…)',
   'intake.subcategory.other.double_booking': 'Jemand anderes ist in meiner Wohnung',
   'intake.subcategory.other.other': 'Etwas anderes',
+  'intake.subcategory.other.greeting_confirmation': 'Gruß oder kurze Bestätigung',
 
   'intake.question.radiators_also_cold': 'Sind die Heizkörper auch kalt?',
   'intake.question.since_when': 'Seit wann?',

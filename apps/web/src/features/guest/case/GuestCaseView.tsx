@@ -1,13 +1,14 @@
 import { useEffect, useRef, useState } from 'react';
 import { Link, useSearchParams } from 'react-router';
-import { Camera, FolderOpen, ImagePlus } from 'lucide-react';
-import { MotionConfig, useReducedMotion } from 'motion/react';
+import { Bell, Camera, CheckCircle2, FolderOpen, ImagePlus, Loader2, X } from 'lucide-react';
+import { AnimatePresence, motion, MotionConfig, useReducedMotion } from 'motion/react';
 import type { GuestNotificationKind, PublicCase } from '@arbio/contracts';
 import { useAuth } from '../../../auth/AuthProvider';
 import { Badge } from '../../../components/ui/badge';
 import { Button } from '../../../components/ui/Button';
 import { CasePass, PassField, PassSegment, Perforation } from '../../../components/ui/CasePass';
 import { Chip, SimulatedTag } from '../../../components/ui/Chip';
+import { DURATION_ENTER_S, EASE_OUT, TRANSITION_EXIT, TRANSITION_INSTANT } from '../../../components/ui/motion';
 import { StatePanel } from '../../../components/ui/StatePanel';
 import { StatusTrack, type TrackStep } from '../../../components/ui/StatusTrack';
 import { useI18n, type I18nContextValue } from '../../../i18n';
@@ -43,8 +44,10 @@ import {
   type TrackStepModel,
 } from './case-tracks';
 import { ConversationPanel, type ConversationPanelActions } from './ConversationPanel';
+import { deriveLiveProgress } from './LiveProgressRail';
 import { OfflineBanner } from './OfflineBanner';
 import { ResolutionFeedbackBar } from './ResolutionFeedbackBar';
+import { ResolvedBanner } from './ResolvedBanner';
 import { StatusHero, summaryText } from './StatusHero';
 import {
   alreadyWithPerson,
@@ -561,6 +564,7 @@ export function GuestCaseView({ caseId }: { readonly caseId: string }) {
   const [callBarOpen, setCallBarOpen] = useState(() => voiceRequested);
   const [casePhotos, setCasePhotos] = useState<readonly GuestCaseMediaItemType[]>([]);
   const [mediaRefreshTick, setMediaRefreshTick] = useState(0);
+  const [dismissedNotification, setDismissedNotification] = useState<GuestNotificationKind | null>(null);
   const reduceMotion = useReducedMotion();
   const chatRef = useRef<HTMLDivElement | null>(null);
   const conversationActionsRef = useRef<ConversationPanelActions | null>(null);
@@ -570,6 +574,7 @@ export function GuestCaseView({ caseId }: { readonly caseId: string }) {
 
   useEffect(() => {
     setCasePhotos([]);
+    setDismissedNotification(null);
   }, [caseId]);
 
   useEffect(() => {
@@ -699,6 +704,16 @@ export function GuestCaseView({ caseId }: { readonly caseId: string }) {
 
   const isLive = !offline && feedStatus === 'live';
   const statusPillStyle = subBarStatusPillClasses(publicCase);
+  const liveProgress = deriveLiveProgress(publicCase);
+  const isSuccessNotification =
+    latestNotification === 'case_resolved' ||
+    latestNotification === 'benefit_issued' ||
+    latestNotification === 'service_confirmed';
+  const isChangedNotification =
+    latestNotification === 'human_joined' ||
+    latestNotification === 'handling_delayed' ||
+    latestNotification === 'resolution_check' ||
+    latestNotification === 'waiting_on_guest';
 
   return (
     <MotionConfig reducedMotion="user">
@@ -731,7 +746,11 @@ export function GuestCaseView({ caseId }: { readonly caseId: string }) {
                 statusPillStyle.pill,
               )}
             >
-              <span aria-hidden="true" className={cn('size-1.5 shrink-0 rounded-full', statusPillStyle.dot)} />
+              {liveProgress.showSpinner ? (
+                <Loader2 className="size-3 shrink-0 animate-spin motion-reduce:animate-none" aria-hidden="true" />
+              ) : (
+                <span aria-hidden="true" className={cn('size-1.5 shrink-0 rounded-full', statusPillStyle.dot)} />
+              )}
               <span>{t(`guest.status.${publicCase.status}`)}</span>
             </span>
           </div>
@@ -783,6 +802,69 @@ export function GuestCaseView({ caseId }: { readonly caseId: string }) {
         </div>
 
         {offline && <OfflineBanner syncedAt={syncedAt} onRefresh={refresh} />}
+
+        <AnimatePresence initial={false}>
+          {latestNotification && dismissedNotification !== latestNotification && (
+            <motion.div
+              key={latestNotification}
+              role="status"
+              aria-live="polite"
+              data-live-notification={latestNotification}
+              initial={reduceMotion ? false : { opacity: 0, y: -6 }}
+              animate={{ opacity: 1, y: 0 }}
+              exit={
+                reduceMotion
+                  ? { opacity: 0, transition: TRANSITION_INSTANT }
+                  : { opacity: 0, y: -6, transition: TRANSITION_EXIT }
+              }
+              transition={reduceMotion ? TRANSITION_INSTANT : { duration: DURATION_ENTER_S, ease: EASE_OUT }}
+              className={cn(
+                'flex shrink-0 items-center justify-between gap-2.5 rounded-2xl border px-3.5 py-2 shadow-raised sm:px-4 sm:py-2.5',
+                isSuccessNotification
+                  ? 'border-success/30 bg-success-tint text-text'
+                  : isChangedNotification
+                    ? 'border-changed/35 bg-changed-tint text-text'
+                    : 'border-accent/25 bg-accent/10 text-text',
+              )}
+            >
+              <div className="flex min-w-0 items-center gap-2.5">
+                <span
+                  aria-hidden="true"
+                  className={cn(
+                    'inline-flex size-8 shrink-0 items-center justify-center rounded-xl',
+                    isSuccessNotification
+                      ? 'bg-success text-on-accent'
+                      : isChangedNotification
+                        ? 'bg-changed/15 text-changed-text'
+                        : 'bg-accent/15 text-accent-text',
+                  )}
+                >
+                  {isSuccessNotification ? <CheckCircle2 className="size-4" /> : <Bell className="size-4" />}
+                </span>
+                <div className="min-w-0">
+                  <p className="text-[11px] font-semibold tracking-[0.04em] text-text-muted uppercase">
+                    {t('guest.notification.banner_label')}
+                  </p>
+                  <p className="text-[13px] leading-snug font-semibold text-text sm:text-sm">
+                    {t(`guest.notification.${latestNotification}`)}
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setDismissedNotification(latestNotification)}
+                aria-label={t('guest.notification.dismiss')}
+                className="inline-flex min-h-11 min-w-11 shrink-0 cursor-pointer items-center justify-center rounded-xl text-text-muted transition-colors duration-150 hover:bg-surface-sunken/70 hover:text-text motion-reduce:transition-none"
+              >
+                <X className="size-4" aria-hidden="true" />
+              </button>
+            </motion.div>
+          )}
+        </AnimatePresence>
+
+        {publicCase.status === 'resolved' && (
+          <ResolvedBanner api={apiClient} publicCase={publicCase} onCase={applyCase} />
+        )}
 
         {/* Desktop: Fluid Concierge chat left, sticky 396px Case Pass right. Mobile: compact StatusHero + collapsible drawer above Chat. */}
         <div className="grid items-start gap-4 min-[1100px]:grid-cols-[minmax(0,1fr)_396px] min-[1100px]:gap-6">

@@ -40,6 +40,7 @@ import { TakeControlButton, ControlBanner, EscalatePanel } from './components/ca
 import { TaskList, Timeline, Transcript, TwoTracks } from './components/case/CaseRecords';
 import { PhotoEvidencePanel, countPhotoEvidence } from './components/case/PhotoEvidencePanel';
 import { DecisionPanel, ProposalPass } from './components/case/ProposalPanel';
+import { ServiceResolutionPanel } from './components/case/ServiceResolutionPanel';
 import { ErrorBlock, LoadingBlock } from './components/StateViews';
 import { HandlingTimer, TriageInfo } from './components/TriageInfo';
 import { useAuditCase } from './hooks/use-audit-case';
@@ -431,6 +432,13 @@ export function AuditCaseScreen({ caseId }: { readonly caseId: string }) {
                 </div>
               ))
             )}
+            <ServiceResolutionPanel
+              caseRecord={c}
+              serviceRequests={data.serviceRequests ?? []}
+              pending={actions.pending}
+              onServiceOutcome={actions.recordServiceOutcome}
+              onResolveCase={actions.resolveCase}
+            />
             <PhotoEvidencePanel evidence={evidence} />
             <EscalatePanel pending={actions.pending} onEscalate={actions.escalate} />
             <Transcript messages={data.messages} lockedComposer={!human} />

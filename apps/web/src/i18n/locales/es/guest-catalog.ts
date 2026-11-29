@@ -17,6 +17,7 @@ export const guestCatalogEs: GuestCatalogDictionary = {
   'intake.subcategory.apartment_equipment.mould_damp': 'Moho o humedad',
   'intake.subcategory.apartment_equipment.pests': 'Insectos o plagas',
   'intake.subcategory.apartment_equipment.safety_device': 'Alarma de humo o CO',
+  'intake.subcategory.apartment_equipment.plumbing_drain': 'Desagüe atascado o fuga',
   'intake.subcategory.cleaning.not_cleaned': 'El piso no estaba limpio',
   'intake.subcategory.cleaning.incomplete_cleaning': 'La limpieza está incompleta',
   'intake.subcategory.cleaning.missing_linen': 'Faltan toallas o ropa de cama',
@@ -44,6 +45,7 @@ export const guestCatalogEs: GuestCatalogDictionary = {
   'intake.subcategory.other.item_request': 'Necesito algo (cuna, toallas…)',
   'intake.subcategory.other.double_booking': 'Hay otra persona en mi piso',
   'intake.subcategory.other.other': 'Otra cosa',
+  'intake.subcategory.other.greeting_confirmation': 'Saludo o confirmación rápida',
 
   'intake.question.radiators_also_cold': '¿Los radiadores también están fríos?',
   'intake.question.since_when': '¿Desde cuándo?',

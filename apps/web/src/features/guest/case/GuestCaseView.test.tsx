@@ -83,10 +83,11 @@ describe('GuestCaseView (WP-P3)', () => {
     expect(within(pass).getByText('Repair visit: requested, not confirmed yet')).toBeInTheDocument();
     expect(within(pass).getByText('Test provider')).toBeInTheDocument();
     expect(within(pass).getByText('No compensation is being assessed for this case.')).toBeInTheDocument();
-    // Case pass reveals cleanly and honest waiting state shows without decorative spinner loops.
+    // Case pass reveals cleanly with honest waiting state and live 4-stage progress rail spinner.
     expect(pass).toHaveAttribute('data-pass-reveal');
     expect(document.querySelector('[data-honest-waiting]')).toHaveTextContent('Deciding who handles your case');
-    expect(document.querySelector('.animate-spin')).toBeNull();
+    expect(document.querySelector('[data-live-progress-rail]')).toBeInTheDocument();
+    expect(document.querySelector('[data-progress-spinner]')).toBeInTheDocument();
     // Conversation history from the snapshot (survives reload: it's server state).
     expect(screen.getByRole('log', { name: 'Conversation' })).toHaveTextContent('No hot water since 08:15.');
   });

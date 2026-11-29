@@ -210,6 +210,23 @@ export const ServiceAcceptanceMutationResponse = z.union([
 ]);
 export type ServiceAcceptanceMutationResponseType = z.infer<typeof ServiceAcceptanceMutationResponse>;
 
+export const ResolveAuditCaseRequest = z.object({
+  expectedCaseVersion: z.number().int().nonnegative(),
+  resolutionSummary: z.string().trim().min(1).max(2000),
+  notifyGuest: z.boolean(),
+  idempotencyKey: z.string().min(1),
+});
+export type ResolveAuditCaseRequestType = z.infer<typeof ResolveAuditCaseRequest>;
+
+export const ResolveAuditCaseResponse = z.object({
+  status: z.literal('resolved'),
+  caseVersion: z.number().int().positive().nullable(),
+  evidenceId: z.string().nullable(),
+  messageId: z.string().nullable(),
+  replayed: z.boolean(),
+});
+export type ResolveAuditCaseResponseType = z.infer<typeof ResolveAuditCaseResponse>;
+
 export interface ApiClientErrorInit {
   readonly status: number;
   readonly code: ApiErrorCode;
@@ -417,6 +434,11 @@ export interface ApiClient {
     body: ServiceAcceptanceRequestType,
     signal?: AbortSignal,
   ) => Promise<ServiceAcceptanceMutationResponseType>;
+  resolveAuditCase?: (
+    caseId: string,
+    body: ResolveAuditCaseRequestType,
+    signal?: AbortSignal,
+  ) => Promise<ResolveAuditCaseResponseType>;
 }
 
 /**
@@ -798,6 +820,15 @@ export function createApiClient(config: ApiClientConfig): ApiClient {
         path: `/api/audit/service-requests/${encodeSegment(serviceRequestId)}/acceptance`,
         body: ServiceAcceptanceRequest.parse(body),
         responseSchema: ServiceAcceptanceMutationResponse,
+        signal,
+      }),
+
+    resolveAuditCase: (caseId, body, signal) =>
+      request({
+        method: HTTP_METHOD.POST,
+        path: `/api/audit/cases/${encodeSegment(caseId)}/resolve`,
+        body: ResolveAuditCaseRequest.parse(body),
+        responseSchema: ResolveAuditCaseResponse,
         signal,
       }),
   };

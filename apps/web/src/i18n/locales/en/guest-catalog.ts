@@ -19,6 +19,7 @@ export const guestCatalogEn = {
   'intake.subcategory.apartment_equipment.mould_damp': 'Mould or damp',
   'intake.subcategory.apartment_equipment.pests': 'Insects or pests',
   'intake.subcategory.apartment_equipment.safety_device': 'Smoke or CO alarm',
+  'intake.subcategory.apartment_equipment.plumbing_drain': 'Blocked drain or leak',
   'intake.subcategory.cleaning.not_cleaned': 'The flat was not cleaned',
   'intake.subcategory.cleaning.incomplete_cleaning': 'Cleaning is incomplete',
   'intake.subcategory.cleaning.missing_linen': 'Missing towels or bed linen',
@@ -46,6 +47,7 @@ export const guestCatalogEn = {
   'intake.subcategory.other.item_request': 'I need an item (cot, towels…)',
   'intake.subcategory.other.double_booking': 'Someone else is in my flat',
   'intake.subcategory.other.other': 'Something else',
+  'intake.subcategory.other.greeting_confirmation': 'Greeting or quick confirmation',
 
   'intake.question.radiators_also_cold': 'Are the radiators cold too?',
   'intake.question.since_when': 'Since when?',
