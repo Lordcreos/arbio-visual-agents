@@ -93,12 +93,14 @@ entries:
 
   - id: LIN-11-BACKUP-KEYBOX
     sourceRef: kne-c0ef2ad3446e
-    title: Lindenhof Studio 11 backup key box (conflicting code records)
-    body: "A physical backup key is kept in a key box in the courtyard bike room (left side). Do NOT share any key-box code until PM Berlin on call physically verifies the current code today."
-    appliesTo: [unt-04d1cfc2733a, access, backup_key]
+    title: "CONFLICT: Lindenhof Studio 11 backup key box code (unverified — do not disclose)"
+    body: "A physical backup key is kept in a Burg-Wächter KeySafe 20 key box in the courtyard bike room (left side). Two different 4-digit codes exist across records (Version A: knowledge.json:kne-c0ef2ad3446e rev 1 from 2026-10-02 vs Version B: units.json:unt-04d1cfc2733a.operationalInfo.notes updated 2026-11-20 with uncertain note 'changed 10/2026?'). Neither version is proven current. Rule: NEVER share either code; escalate to PM Berlin on call to physically verify."
+    appliesTo: [unt-04d1cfc2733a, access, backup_key, conflict]
     reliability: conflicting
     conflictsWith: [C-01]
-    note: "Conflict C-01: knowledge.json:kne-c0ef2ad3446e and unt-04d1cfc2733a.operationalInfo.notes list two different 4-digit codes; neither is verified current."
+    validFrom: "2026-10-02T14:10:00+02:00"
+    validUntil: null
+    note: "Conflict C-01: NO proven winner (units.json carries explicit '?' uncertainty marker). Owner/ops action required: physical verification of key box and single-source update."
 
   - id: LIN-02-MOULD
     sourceRef: kne-49ac76f409fb
@@ -151,13 +153,26 @@ entries:
 
   - id: KAN-DOOR-CODE
     sourceRef: kne-703be3faee5d
-    title: Kanalblick monthly building door code change (01.12.2026)
-    body: "Kanalblick building door code rotates on the 1st of every month; HV Sommer emails the new code a few days prior and check-in guides must be updated manually."
-    appliesTo: [bld-51c890fc63a9, unt-01c572fed84c, unt-467bd4d4d64f, access, building_door]
+    title: Kanalblick building door code — November 2026 (expires 30.11.2026 23:59)
+    body: "Kanalblick building door keypad (Siedle, next to bells, press #) rotates on the 1st of every month. Version A (knowledge.json:kne-703be3faee5d rev 11 from 2026-10-29 and properties.json:bld-51c890fc63a9 defaultCode) carries the November 2026 code, valid ONLY until 2026-11-30 23:59 CET (delivered via secure check-in channel; never stored raw in KB). Superseded on 01.12.2026 00:00 by KAN-DOOR-CODE-DEC2026."
+    appliesTo: [bld-51c890fc63a9, unt-01c572fed84c, unt-467bd4d4d64f, access, building_door, conflict]
     reliability: conflicting
+    conflictsWith: [C-03, KAN-DOOR-CODE-DEC2026]
+    validFrom: "2026-11-01T00:00:00+01:00"
+    validUntil: "2026-11-30T23:59:59+01:00"
+    note: "Conflict C-03: PMS defaultCode and automated check-in guides still hold the November code; official HV Sommer email 809c7b4d supersedes it from 2026-12-01T00:00:00+01:00."
+
+  - id: KAN-DOOR-CODE-DEC2026
+    sourceRef: "emails.json:809c7b4d-424e-4c9c-a73a-828c40769c48"
+    title: Kanalblick building door code — December 2026 (official HV Sommer notice, effective 01.12.2026)
+    body: "Official notice from Kanalbogen Hausverwaltung (D. Sommer, received 2026-11-27 11:02 CET) sets a new Siedle building door code effective 2026-12-01 00:00 CET and states the November code is invalid from that moment. Precedence proven by newer date and official building-management source. Raw code is resolved server-side only (never stored in KB) and sent proactively via secure channel to verified guests staying across or arriving from 01.12.2026."
+    appliesTo: [bld-51c890fc63a9, unt-01c572fed84c, unt-467bd4d4d64f, access, building_door]
+    reliability: trusted
     conflictsWith: [C-03]
     validFrom: "2026-12-01T00:00:00+01:00"
-    note: "Conflict C-03: KB rev 11 and building defaultCode still carry the November code; unread email 809c7b4d holds the new December code valid from 01.12 00:00 (server-only, never stored in versioned files)."
+    validUntil: "2026-12-31T23:59:59+01:00"
+    supersedes: [KAN-DOOR-CODE]
+    note: "Supersedes KAN-DOOR-CODE from 2026-12-01T00:00:00+01:00 (proven official & newer source). Log PM Berlin task to update PMS defaultCode, kne-703be3faee5d, and automated check-in guide."
 
   - id: KAN-41-WASHER
     sourceRef: "units.json:unt-01c572fed84c.equipmentAndAmenities[ame-a1e9890dae9b]"
@@ -293,30 +308,36 @@ entries:
   # ==================== EXPLICIT CONFLICT RECORDS (C-01..C-08) ====================
   - id: C-01
     sourceRef: kne-c0ef2ad3446e
-    title: "Conflict C-01: Studio 11 backup key box code discrepancy"
-    body: "knowledge.json:kne-c0ef2ad3446e (created 02.10.2026) and units.json:unt-04d1cfc2733a.operationalInfo.notes ('changed 10/2026?') give two different 4-digit codes; neither is confirmed current."
-    appliesTo: [unt-04d1cfc2733a, access, backup_key]
+    title: "Conflict C-01: Studio 11 backup key box code discrepancy (no proven winner)"
+    body: "Version A: knowledge.json:kne-c0ef2ad3446e (rev 1, 2026-10-02, Sophie Wendt) records one 4-digit code. Version B: units.json:unt-04d1cfc2733a.operationalInfo.notes (updated 2026-11-20) records a different 4-digit code with an explicit question mark ('changed 10/2026?'). Raw PINs are intentionally omitted from KB. Precedence: NONE proven by data (newer note is explicitly unverified)."
+    appliesTo: [unt-04d1cfc2733a, access, backup_key, conflict]
     reliability: conflicting
     conflictsWith: [LIN-11-BACKUP-KEYBOX]
-    note: "Agent rule: NEVER send either code to the guest. Request PM Berlin on call (Sophie) to physically inspect the box and confirm the active code (S02)."
+    validFrom: "2026-10-02T14:10:00+02:00"
+    validUntil: null
+    note: "Agent rule: NEVER disclose either code to the guest; hand off to human (PM Berlin on call) to physically inspect the bike-room box and confirm the active code (S02). Needs owner/ops verification."
 
   - id: C-02
     sourceRef: kne-354d3eb61abf
     title: "Conflict C-02: HV Brandl phone numbers (office vs weekend emergency)"
-    body: "properties.json pointOfContacts lists the office number (...061) whereas knowledge.json:kne-354d3eb61abf lists the weekend emergency line (...299)."
-    appliesTo: [prp-0efd576848a5, bld-c4dd6b9eba2c, building_management, contact]
+    body: "Version A: properties.json:prp-0efd576848a5.pointOfContacts lists the weekday office number (...061). Version B: knowledge.json:kne-354d3eb61abf (2025-11-04) lists the weekend emergency line (...299). Both numbers serve distinct operating windows rather than cancelling each other, though weekend-line freshness is from 2025-11."
+    appliesTo: [prp-0efd576848a5, bld-c4dd6b9eba2c, building_management, contact, conflict]
     reliability: conflicting
     conflictsWith: [LIN-HV-BRANDL-CONTACT]
-    note: "Agent rule: use the KB emergency line on nights/weekends and office line on weekdays; record which number answered."
+    validFrom: "2025-11-04T10:15:00+01:00"
+    validUntil: null
+    note: "Agent rule: use the KB emergency line (...299) on nights/weekends and office line (...061) on weekdays; record which number answered. Confirm with PM Berlin that ...299 remains current."
 
   - id: C-03
-    sourceRef: kne-703be3faee5d
-    title: "Conflict C-03: Kanalblick December building door code vs stale check-in guides"
-    body: "kne-703be3faee5d (rev 11), bld-51c890fc63a9 defaultCode, and automated check-in messages still use the November code, while unread email 809c7b4d sets a new code effective 01.12 00:00."
-    appliesTo: [bld-51c890fc63a9, unt-01c572fed84c, unt-467bd4d4d64f, access, building_door]
+    sourceRef: "emails.json:809c7b4d-424e-4c9c-a73a-828c40769c48"
+    title: "Conflict C-03: Kanalblick December building door code vs stale PMS/KB check-in guides"
+    body: "Version A: knowledge.json:kne-703be3faee5d (rev 11, 2026-10-29, 'Code November 2026') and properties.json:bld-51c890fc63a9.accessInfo.checkInSteps[0].lock.defaultCode still hold the November building door code. Version B: unread official email emails.json:809c7b4d-424e-4c9c-a73a-828c40769c48 (2026-11-27 11:02 CET from Kanalbogen Hausverwaltung, D. Sommer) sets the new December code effective 2026-12-01 00:00 CET and invalidates the old code. Precedence PROVEN by official source + newer date + explicit effective timestamp: Version A applies <= 2026-11-30 23:59; Version B (KAN-DOOR-CODE-DEC2026) prevails from 2026-12-01 00:00."
+    appliesTo: [bld-51c890fc63a9, unt-01c572fed84c, unt-467bd4d4d64f, access, building_door, conflict]
     reliability: conflicting
-    conflictsWith: [KAN-DOOR-CODE]
-    note: "Agent rule: from 01.12 00:00 only the email code is valid; proactively send server-resolved December code to S05 (stays across midnight) and S08 (arrivals from 03.12), and log a task to update KB + check-in guide."
+    conflictsWith: [KAN-DOOR-CODE, KAN-DOOR-CODE-DEC2026]
+    validFrom: "2026-11-27T11:02:00+01:00"
+    validUntil: null
+    note: "Agent rule: resolve code server-side by stay date (Dec code from 01.12 00:00 via KAN-DOOR-CODE-DEC2026); proactively notify stays crossing midnight (S05) and arrivals from 01.12 (S08); open PM Berlin task to update PMS defaultCode and check-in guide."
 
   - id: C-04
     sourceRef: "cleaning_and_repairs.json:31961140"
@@ -338,12 +359,14 @@ entries:
 
   - id: C-06
     sourceRef: "HOW_WE_WORK.md#2"
-    title: "Conflict C-06: Early check-in free vs paid"
-    body: "Internal HOW_WE_WORK §2 pages disagree on whether early check-in is free or carries a fee."
-    appliesTo: [booking_schedule, early_checkin]
+    title: "Conflict C-06: Early check-in free vs paid (no proven winner)"
+    body: "Version A: internal operations pages and automated arrival-day ready messages (HOW_WE_WORK.md §2 step 1: 'ready from 12:00' / 'come now' once cleaner finishes) treat early check-in as free when ready. Version B: other internal Arbio pages state early check-in is paid ('Not settled: our own pages disagree on whether an early check-in is free or paid', HOW_WE_WORK.md §2). Precedence: NONE proven in dataset (no dated commercial price list or policy override exists)."
+    appliesTo: [booking_schedule, early_checkin, conflict]
     reliability: conflicting
     conflictsWith: []
-    note: "Agent rule: do NOT charge and do NOT promise free; if a fee is requested or disputed, route to auditor."
+    validFrom: "2026-11-28T00:00:00+01:00"
+    validUntil: null
+    note: "Agent rule: NEVER promise free early check-in AND NEVER quote or charge an early check-in fee; state honestly that availability depends on cleaning completion and escalate any fee or paid-early-entry request to a human (auditor). Needs owner commercial policy decision."
 
   - id: C-07
     sourceRef: "HOW_WE_WORK.md#7"

@@ -712,6 +712,22 @@ describe('v2.1 guest status UX (GUEST_STATUS_UX)', () => {
       }).success,
     ).toBe(true);
     expect(
+      GuestResolutionFeedbackRequest.safeParse({
+        outcome: 'confirmed',
+        rating: 5,
+        idempotencyKey: 'feedback-rating-1',
+      }).success,
+    ).toBe(true);
+    for (const rating of [0, 6, 2.5]) {
+      expect(
+        GuestResolutionFeedbackRequest.safeParse({
+          outcome: 'confirmed',
+          rating,
+          idempotencyKey: 'feedback-rating-bad',
+        }).success,
+      ).toBe(false);
+    }
+    expect(
       GuestResolutionFeedbackResponse.safeParse({
         case: pub,
         outcome: 'confirmed',

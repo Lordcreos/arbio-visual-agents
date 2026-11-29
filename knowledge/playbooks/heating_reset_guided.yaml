@@ -1,0 +1,90 @@
+# Playbook: heating_reset_guided (v2.1 — generic reusable procedure, no tenant-specific facts)
+# Autonomous first-contact branch for daytime, non-vulnerable per-unit heating/boiler troubleshooting
+# ONLY when a verified safe single-reset procedure exists in trusted KB. Escalates immediately if any
+# safety gate fails (no verified reset instruction, pressure fault, reset already failed, vulnerable
+# guest, freezing night, or central building heating).
+# Aligned with @arbio/contracts Playbook + AGENT_RUN_LIMITS.
+
+id: heating_reset_guided
+version: 1
+title: Guided single safe boiler reset or thermostat check (daytime, non-vulnerable)
+caseTypes: [heating_reset_guided]
+sourceRefs: [S01, HWW-7]
+handlingClass: B_handled_fix_pending
+handledConditions: [followup_scheduled, guest_informed, evidence_recorded]
+serviceKind: maintenance
+dispatchPolicy: auto
+checkRelocation: false
+compensationEnabled: false
+safety:
+  - "T1 safety first: if gas smell, sparks, water leak from ceiling, or immediate danger is mentioned, instruct the guest to evacuate and call local emergency services (from emergencyNumbersByCountry) FIRST and escalate immediately."
+  - "Mandatory escalation gate: escalate immediately to unit_heating_failure (human_escalation) if ANY of the following hold: (a) infant/toddler/elderly/ill guest in party, (b) indoor temperature <= 17 C or freezing night (23:00-07:00), (c) safe reset was already tried and failed, (d) error code indicates water pressure fault (e.g. F.22/F.75 — NEVER ask guests to refill pressure), (e) unit KB does NOT contain a verified safe reset procedure, or (f) unit has central building heating (reroute to building_outage)."
+  - "NEVER instruct a guest to open the boiler housing, refill water pressure, or touch gas/electrical wiring. Only ONE single documented reset button press is permitted when explicitly authorized by trusted KB."
+  - "Never promise a technician visit time before service.accepted is recorded; never contact property owners directly."
+steps:
+  - id: s1_check_unit_heating_and_kb
+    agent: operations
+    tool: get_unit_status
+    instruction: "Verify unit heating system type (per-unit boiler vs central building heating vs electric heaters), available portable electric heater inventory, and any open heating repair jobs."
+    waitFor: case.triaged
+    parallelGroup: check_heating_context
+    kind: deterministic
+    budgetMs: 5000
+    onTimeout: human_task
+  - id: s2_search_verified_reset_kb
+    agent: operations
+    tool: search_knowledge
+    instruction: "Search active unit/property KB entries (filtering validFrom/validUntil and supersedes) for a trusted single-reset procedure, thermostat check guidance, recurring boiler history, or explicit unknown heating-reset notice."
+    waitFor: case.triaged
+    parallelGroup: check_heating_context
+    kind: deterministic
+    budgetMs: 5000
+    onTimeout: human_task
+  - id: s3_guide_reset_or_escalate
+    agent: concierge
+    tool: publish_customer_update
+    instruction: "Within 45 s (purpose=first_reply) in guest.preferredLanguage: if trusted KB confirms a safe single reset and no escalation gate applies, guide the guest cleanly through the single verified thermostat/reset check (citing knowledgeRefs) and mention any verified portable heater in the apartment. If NO verified reset instruction exists in KB (or any escalation trigger applies), state honestly a specialist is taking over and immediately trigger s5_escalate_if_gate_failed."
+    waitFor: null
+    parallelGroup: null
+    kind: model
+    budgetMs: 18000
+    onTimeout: template_reply
+  - id: s4_schedule_reset_check_timer
+    agent: operations
+    tool: set_followup_timer
+    instruction: "Schedule a persisted guest_update follow-up timer at 20 minutes to confirm whether heating/hot water returned after the single safe reset (or escalate to Property Management if it did not)."
+    waitFor: null
+    parallelGroup: null
+    kind: deterministic
+    budgetMs: 4000
+    onTimeout: human_task
+  - id: s5_verify_guided_handling
+    agent: verifier
+    tool: verify_result
+    instruction: "Verify (target.type=handling): reset instructions came strictly from trusted KB, no unsafe pressure-refill or wiring advice was given, escalation gates (vulnerable guest, freezing night, failed reset, missing KB procedure) were respected, and a 20-minute follow-up timer exists."
+    waitFor: null
+    parallelGroup: null
+    kind: model
+    budgetMs: 25000
+    onTimeout: human_task
+  - id: s6_escalate_if_gate_failed
+    agent: concierge
+    tool: escalate_to_human
+    instruction: "If the single safe reset fails, the error returns, or no trusted reset procedure exists in KB: escalate immediately to on-call Property Management per routing.yaml with structured decisionCard (re-triage upgrades mode monotonically to human_escalation / unit_heating_failure)."
+    waitFor: null
+    parallelGroup: null
+    kind: external
+    budgetMs: 8000
+    onTimeout: escalate
+  - id: s7_resolve_after_guest_confirms
+    agent: concierge
+    tool: resolve_case
+    instruction: "Resolve ONLY after the guest explicitly confirms heating and hot water are working normally again (guest_confirmation evidence recorded) and Verifier passes."
+    waitFor: verification.passed
+    parallelGroup: null
+    kind: external
+    budgetMs: 15000
+    onTimeout: human_task
+approvalRequiredFor: []
+closeConditions: [fix_confirmed, guest_confirmed, guest_informed, evidence_recorded]
+openingKey: playbook.heating_reset_guided.opening

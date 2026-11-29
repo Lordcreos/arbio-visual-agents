@@ -132,6 +132,34 @@ categories:
             labelKey: intake.question.technician_access_allowed
             type: boolean
             options: []
+      - id: plumbing_drain
+        labelKey: intake.subcategory.apartment_equipment.plumbing_drain
+        caseType: appliance_broken
+        summaryPhrases:
+          en: "the plumbing or drain issue"
+          de: "das Sanitär- oder Abflussproblem"
+          es: "el problema de fontanería o desagüe"
+          it: "il problema idraulico o di scarico"
+          fr: "le problème de plomberie ou d'évacuation"
+        questions:
+          - id: anyone_in_danger
+            labelKey: intake.question.anyone_in_danger
+            type: boolean
+            options: []
+          - id: since_when
+            labelKey: intake.question.since_when
+            type: single
+            options:
+              - id: since_arrival
+                labelKey: intake.option.since_when.since_arrival
+              - id: today
+                labelKey: intake.option.since_when.today
+              - id: earlier_in_stay
+                labelKey: intake.option.since_when.earlier_in_stay
+          - id: technician_access_allowed
+            labelKey: intake.question.technician_access_allowed
+            type: boolean
+            options: []
       - id: mould_damp
         labelKey: intake.subcategory.apartment_equipment.mould_damp
         caseType: health_mould
@@ -846,6 +874,16 @@ categories:
             labelKey: intake.question.at_occupied_flat_now
             type: boolean
             options: []
+      - id: greeting_confirmation
+        labelKey: intake.subcategory.other.greeting_confirmation
+        caseType: greeting_or_confirmation
+        summaryPhrases:
+          en: "your update or confirmation"
+          de: "Ihre Rückmeldung oder Bestätigung"
+          es: "tu confirmación o agradecimiento"
+          it: "il suo aggiornamento o conferma"
+          fr: "votre confirmation ou remerciement"
+        questions: []
       - id: other
         labelKey: intake.subcategory.other.other
         caseType: null

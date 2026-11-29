@@ -186,6 +186,8 @@ export const SendMessageRequest = z.object({
   body: z.string().trim().min(1).max(4000),
   channel: Channel,
   clientMessageId: IdempotencyKey,
+  /** Case the sender is in. Required in practice when a conversation has several open cases. */
+  caseId: Uuid.optional(),
 });
 export type SendMessageRequest = z.infer<typeof SendMessageRequest>;
 export const SendMessageResponse = z.object({
@@ -246,6 +248,8 @@ export type ResolutionFeedbackOutcome = z.infer<typeof ResolutionFeedbackOutcome
 export const GuestResolutionFeedbackRequest = z.object({
   outcome: ResolutionFeedbackOutcome,
   note: z.string().trim().max(500).nullable().optional(),
+  /** Guest satisfaction with how the case was handled, 1 (worst) to 5 (best). */
+  rating: z.number().int().min(1).max(5).nullable().optional(),
   idempotencyKey: IdempotencyKey,
 });
 export type GuestResolutionFeedbackRequest = z.infer<typeof GuestResolutionFeedbackRequest>;
@@ -407,10 +411,11 @@ export const EscalateRequest = z.object({
   idempotencyKey: IdempotencyKey,
 });
 
-export const TakeoverRequest = z.object({ idempotencyKey: IdempotencyKey });
+export const TakeoverRequest = z.object({ idempotencyKey: IdempotencyKey, caseId: Uuid.optional() });
 export const ReleaseRequest = z.object({
   handbackSummary: z.string().trim().min(1).max(2000),
   idempotencyKey: IdempotencyKey,
+  caseId: Uuid.optional(),
 });
 
 export const ServiceAcceptanceRequest = z.object({
