@@ -60,6 +60,7 @@ import {
 import {
   handleGuestFollowUpMessage,
   handleGuestStatusInquiry,
+  handleMergedIntakeReply,
   isPureStatusInquiry,
   resumePlaybookAfterReview,
   runPlaybookEngine,
@@ -588,6 +589,22 @@ export function createResolutionWorker(deps: CreateResolutionWorkerDeps): Resolu
               reason: row.payload['reason'] ? String(row.payload['reason']) : null,
               executed: Boolean(row.payload['executed']),
               caseVersion: row.payload['caseVersion'] !== undefined ? Number(row.payload['caseVersion']) : null,
+            });
+          } else if (row.payload['kind'] === 'intake_merged') {
+            const intakeId = typeof row.payload['intakeId'] === 'string' ? row.payload['intakeId'] : row.id;
+            const messageId = typeof row.payload['messageId'] === 'string' ? row.payload['messageId'] : null;
+            const note = typeof row.payload['note'] === 'string' ? row.payload['note'] : '';
+            const preferredLanguage =
+              typeof row.payload['preferredLanguage'] === 'string' ? row.payload['preferredLanguage'] : null;
+            await handleMergedIntakeReply({
+              sql: deps.sql,
+              toolExecutor: deps.toolExecutor,
+              organizationId: row.organization_id,
+              caseId: row.case_id,
+              intakeId,
+              messageId,
+              note,
+              preferredLanguage,
             });
           } else if (row.payload['kind'] === 'guest_message' && typeof row.payload['messageId'] === 'string') {
             const msgRows = await deps.sql<

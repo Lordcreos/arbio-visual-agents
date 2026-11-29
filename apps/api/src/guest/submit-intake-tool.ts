@@ -198,11 +198,18 @@ export const submitGuestIntakeHandler: ToolHandler<'submit_guest_intake'> = asyn
 
   // Collect all open cases on this conversation so we can link new cases via case_links
   // and ONLY reuse an existing open case when BOTH category AND subcategory match AND it's not
-  // an unrelated 'other' or safety/health emergency (prevents S03 mould+asthma colliding with hot_water!).
+  // an unrelated 'other', a safety/health emergency, or an already-executed commercial claim.
   const allOpenRows = await tx<
-    { id: string; reference: string; version: number; category: string; subcategory: string | null }[]
+    {
+      id: string;
+      reference: string;
+      version: number;
+      category: string;
+      subcategory: string | null;
+      commercial_status?: string | null;
+    }[]
   >`
-    select id, reference, version, category, subcategory from public.cases
+    select id, reference, version, category, subcategory, commercial_status from public.cases
     where conversation_id = ${conversationId}::uuid
       and organization_id = ${org}::uuid
       and operational_status <> 'resolved'
@@ -215,7 +222,8 @@ export const submitGuestIntakeHandler: ToolHandler<'submit_guest_intake'> = asyn
     const exactMatch = allOpenRows.find(
       (r) =>
         r.category === summary.category &&
-        (summary.subcategory === null || r.subcategory === summary.subcategory),
+        (summary.subcategory === null || r.subcategory === summary.subcategory) &&
+        !(summary.category === 'payments' && r.commercial_status === 'executed'),
     );
     if (exactMatch) {
       caseRow = exactMatch;
@@ -311,6 +319,57 @@ export const submitGuestIntakeHandler: ToolHandler<'submit_guest_intake'> = asyn
     openCaseId: caseRow.id,
   });
 
+  let mergedMessageId: string | null = null;
+  let mergedNoteBody: string | null = null;
+
+  if (!created) {
+    // D-04: Never silently merge a new guided intake. Record the guest's new note as a public
+    // guest message on the existing case and emit `message.sent` so it is preserved and answered.
+    const trimmedFreeText = summary.freeText?.trim() ?? '';
+    if (trimmedFreeText.length > 0) {
+      mergedNoteBody = trimmedFreeText;
+    } else {
+      const answerBits = summary.answers
+        .map((a) => `${a.questionId.replace(/_/g, ' ')}: ${String(a.value)}`)
+        .join('; ');
+      const topicLabel = (summary.subcategory ?? summary.category).replace(/_/g, ' ');
+      mergedNoteBody = answerBits.length > 0
+        ? `Additional report (${topicLabel}): ${answerBits}`
+        : `Additional report submitted for ${topicLabel}.`;
+    }
+
+    const insertedMsg = await tx<{ id: string }[]>`
+      insert into public.messages (
+        organization_id, conversation_id, case_id, author_type, author_user_id,
+        channel, visibility, body, delivery_status, seq
+      )
+      values (
+        ${org}::uuid,
+        ${conversationId}::uuid,
+        ${caseRow.id}::uuid,
+        'guest',
+        ${userId}::uuid,
+        ${input.channel},
+        'public',
+        ${mergedNoteBody},
+        'sent',
+        0
+      )
+      returning id
+    `;
+    mergedMessageId = insertedMsg[0]?.id ?? null;
+
+    if (mergedMessageId) {
+      ctx.emitEvent({
+        type: 'message.sent',
+        conversationId,
+        caseId: caseRow.id,
+        targetRef: `case:${caseRow.id}`,
+        payload: { messageId: mergedMessageId, channel: input.channel, visibility: 'public', intakeMerged: true },
+      });
+    }
+  }
+
   ctx.emitEvent({
     type: 'intake.submitted',
     conversationId,
@@ -336,7 +395,18 @@ export const submitGuestIntakeHandler: ToolHandler<'submit_guest_intake'> = asyn
     caseId: caseRow.id,
     destination: CONCIERGE_OUTBOX_DESTINATION,
     dedupeKey: `concierge-handoff:${input.intakeId}`,
-    payload: { kind: 'intake_handoff', conversationId, caseId: caseRow.id, context: handoff },
+    payload: created
+      ? { kind: 'intake_handoff', conversationId, caseId: caseRow.id, context: handoff }
+      : {
+          kind: 'intake_merged',
+          conversationId,
+          caseId: caseRow.id,
+          intakeId: input.intakeId,
+          messageId: mergedMessageId,
+          note: mergedNoteBody ?? '',
+          preferredLanguage: validLang,
+          context: handoff,
+        },
   });
 
   return {

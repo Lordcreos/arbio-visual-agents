@@ -400,6 +400,27 @@ export async function loadOwnedCaseView(
   // Public role label ONLY when human takeover is active (never expose personal staff names/PII).
   const humanOwnerLabel = caseRow.control_mode === 'human' ? 'Support specialist' : null;
 
+  // D-06 defense-in-depth: if an approved/processing/completed refund already exists on this case,
+  // suppress any parallel non-issued compensation row still sitting in `pending_approval`/`approved`
+  // so the guest Compensation chip reflects the refund rather than staying stuck on "Being assessed".
+  const hasExecutedRefund = refundRows.some(
+    (r) => r.status === 'requested' || r.status === 'provider_accepted' || r.status === 'completed',
+  );
+  const executedRefundApprovalIds = new Set(
+    refundRows
+      .filter((r) => r.status === 'requested' || r.status === 'provider_accepted' || r.status === 'completed')
+      .map((r) => r.approval_request_id)
+      .filter((id): id is string => Boolean(id)),
+  );
+  const visibleCompRows = hasExecutedRefund
+    ? compRows.filter((c) => {
+        if (c.status !== 'pending_approval' && c.status !== 'approved') return true;
+        if (c.approval_request_id && executedRefundApprovalIds.has(c.approval_request_id)) return false;
+        if (caseRow.commercial_status === 'executed') return false;
+        return true;
+      })
+    : compRows;
+
   return {
     case: toCase(caseRow),
     triage,
@@ -418,7 +439,7 @@ export async function loadOwnedCaseView(
       createdAt: iso(s.created_at),
       updatedAt: iso(s.updated_at),
     })),
-    compensations: compRows.map((c) => ({
+    compensations: visibleCompRows.map((c) => ({
       id: c.id,
       organizationId: org,
       caseId,

@@ -36,6 +36,7 @@ import {
 } from '@arbio/contracts';
 import { Hono, type Context } from 'hono';
 import type postgres from 'postgres';
+import { z } from 'zod';
 import {
   detectGuestLanguage,
 } from '../agents/service-standards.js';
@@ -382,6 +383,14 @@ export function createGuestRoutes(deps: GuestRouteDeps): Hono<{ Variables: AppVa
     if (result.status !== 'ok') throw toolResultError(result);
 
     const output = SubmitGuestIntakeOutput.parse(result.output);
+    const replayed = result.replayed || result.eventIds.length === 0;
+    if (!replayed) {
+      if (output.created && deps.onCaseQueued) {
+        deps.onCaseQueued(scope.organizationId, output.caseId);
+      } else if (deps.onOutboxQueued) {
+        deps.onOutboxQueued();
+      }
+    }
     return c.json(
       SubmitIntakeResponse.parse({
         intakeId,
@@ -389,7 +398,7 @@ export function createGuestRoutes(deps: GuestRouteDeps): Hono<{ Variables: AppVa
         caseId: output.caseId,
         caseReference: output.caseReference,
         // No events written ⇒ the intake had already been turned into a case by a concurrent call.
-        replayed: result.replayed || result.eventIds.length === 0,
+        replayed,
       }),
       200,
     );
@@ -493,12 +502,26 @@ export function createGuestRoutes(deps: GuestRouteDeps): Hono<{ Variables: AppVa
     );
   });
 
-  // ---------- Guest message (re-evaluated: safety first, status inquiry, same-topic follow-up, or new linked case) ----------
-  routes.post('/conversations/:conversationId/messages', messageLimit, async (c) => {
+const GuestSendMessageBody = SendMessageRequest.extend({
+  caseId: Uuid.optional(),
+});
+
+  // ---------- Guest message (case-bound when caseId supplied; safety first, status inquiry, same-topic follow-up, or new linked case) ----------
+  async function handleGuestMessagePost(
+    c: GuestContext,
+    conversationId: string,
+    explicitCaseIdFromRoute?: string,
+  ) {
     const scope = scopeOf(c);
-    const conversationId = pathUuid(c, 'conversationId');
     // Unknown body keys (agentId, status, authorType...) are stripped by the schema and ignored.
-    const body = SendMessageRequest.parse(await c.req.json());
+    const body = GuestSendMessageBody.parse(await c.req.json());
+    const queryCaseRaw = c.req.query('caseId');
+    let explicitCaseId: string | null = explicitCaseIdFromRoute ?? body.caseId ?? null;
+    if (!explicitCaseId && queryCaseRaw) {
+      const parsedQueryCase = Uuid.safeParse(queryCaseRaw);
+      if (!parsedQueryCase.success) throw notFound();
+      explicitCaseId = parsedQueryCase.data;
+    }
 
     const outcome = await inTx(sql, async (tx) => {
       const conv = await tx<{ id: string; reservation_id: string; language: string }[]>`
@@ -513,6 +536,7 @@ export function createGuestRoutes(deps: GuestRouteDeps): Hono<{ Variables: AppVa
 
       type MsgRow = {
         id: string;
+        case_id: string | null;
         author_user_id: string | null;
         body: string;
         channel: 'chat' | 'voice';
@@ -520,7 +544,7 @@ export function createGuestRoutes(deps: GuestRouteDeps): Hono<{ Variables: AppVa
         created_at: Date;
       };
       const existing = await tx<MsgRow[]>`
-        select id, author_user_id, body, channel, seq::text, created_at
+        select id, case_id, author_user_id, body, channel, seq::text, created_at
         from public.messages
         where conversation_id = ${conversationId}::uuid
           and organization_id = ${scope.organizationId}::uuid
@@ -531,25 +555,58 @@ export function createGuestRoutes(deps: GuestRouteDeps): Hono<{ Variables: AppVa
         if (prior.author_user_id !== scope.userId || prior.body !== body.body) {
           throw new AppError({ code: 'conflict', messageKey: 'errors.conflict', detail: 'clientMessageId reused' });
         }
-        return { row: prior, replayed: true, triggerCaseId: null as string | null };
+        return {
+          row: prior,
+          replayed: true,
+          triggerCaseId: null as string | null,
+          outboxQueued: false,
+          caseId: prior.case_id,
+          retriageQueued: false,
+        };
+      }
+
+      type CaseRow = {
+        id: string;
+        reference: string;
+        version: number;
+        control_mode: 'agents' | 'human';
+        operational_status: string;
+        category: OpenCaseSummary['category'];
+        subcategory: string | null;
+        case_type: string | null;
+        triage_mode: OpenCaseSummary['triageMode'];
+        initial_text: string | null;
+      };
+
+      // Validate explicit caseId belongs to this conversation + org (already verified owned by guest).
+      let explicitCaseRow: CaseRow | null = null;
+      if (explicitCaseId) {
+        const explicitRows = await tx<CaseRow[]>`
+          select
+            c.id, c.reference, c.version, c.control_mode, c.operational_status,
+            c.category, c.subcategory, c.case_type, c.triage_mode,
+            coalesce(
+              (select gi.summary ->> 'freeText' from public.guest_intakes gi
+               where gi.id = c.intake_id and gi.organization_id = c.organization_id limit 1),
+              (select m.body from public.messages m
+               where m.case_id = c.id and m.organization_id = c.organization_id and m.author_type = 'guest'
+               order by m.seq asc limit 1)
+            ) as initial_text
+          from public.cases c
+          where c.id = ${explicitCaseId}::uuid
+            and c.conversation_id = ${conversationId}::uuid
+            and c.organization_id = ${scope.organizationId}::uuid
+          for update
+        `;
+        explicitCaseRow = explicitRows[0] ?? null;
+        if (!explicitCaseRow) throw notFound();
       }
 
       // Load all open cases on this conversation with their initial guest text for intent/topic routing.
-      const openCaseRows = await tx<
-        {
-          id: string;
-          reference: string;
-          version: number;
-          control_mode: 'agents' | 'human';
-          category: OpenCaseSummary['category'];
-          subcategory: string | null;
-          case_type: string | null;
-          triage_mode: OpenCaseSummary['triageMode'];
-          initial_text: string | null;
-        }[]
-      >`
+      const openCaseRows = await tx<CaseRow[]>`
         select
-          c.id, c.reference, c.version, c.control_mode, c.category, c.subcategory, c.case_type, c.triage_mode,
+          c.id, c.reference, c.version, c.control_mode, c.operational_status,
+          c.category, c.subcategory, c.case_type, c.triage_mode,
           coalesce(
             (select gi.summary ->> 'freeText' from public.guest_intakes gi
              where gi.id = c.intake_id and gi.organization_id = c.organization_id limit 1),
@@ -561,11 +618,15 @@ export function createGuestRoutes(deps: GuestRouteDeps): Hono<{ Variables: AppVa
         where c.conversation_id = ${conversationId}::uuid
           and c.organization_id = ${scope.organizationId}::uuid
           and c.operational_status <> 'resolved'
-        order by c.updated_at desc, c.created_at desc
+        order by (case when c.control_mode = 'human' then 0 else 1 end) asc, c.updated_at desc, c.created_at desc
         for update
       `;
       const openCaseControlById = new Map(openCaseRows.map((r) => [r.id, r.control_mode]));
-      const openCases: OpenCaseSummary[] = openCaseRows.map((r) => ({
+      if (explicitCaseRow) {
+        openCaseControlById.set(explicitCaseRow.id, explicitCaseRow.control_mode);
+      }
+
+      const toSummary = (r: CaseRow): OpenCaseSummary => ({
         id: r.id,
         reference: r.reference,
         version: Number(r.version),
@@ -574,13 +635,47 @@ export function createGuestRoutes(deps: GuestRouteDeps): Hono<{ Variables: AppVa
         caseType: r.case_type,
         triageMode: r.triage_mode,
         initialText: r.initial_text,
-      }));
-
-      const route = classifyIncomingMessageAgainstOpenCases({
-        text: body.body,
-        openCases,
-        isConversationStartEndpoint: false,
       });
+
+      const allOpenSummaries = openCaseRows.map(toSummary);
+
+      // D-01: When the guest is inside an explicit case, classify strictly against THAT case so
+      // status inquiries, replies under takeover, and follow-ups NEVER jump to a sibling case,
+      // while still allowing a genuinely different issue or safety emergency to open a new linked case.
+      let route: ReturnType<typeof classifyIncomingMessageAgainstOpenCases>;
+      if (explicitCaseRow) {
+        const selectedSummary = toSummary(explicitCaseRow);
+        const classified = classifyIncomingMessageAgainstOpenCases({
+          text: body.body,
+          openCases: [selectedSummary],
+          isConversationStartEndpoint: false,
+        });
+        if (explicitCaseRow.control_mode === 'human' && classified.action !== 'new_safety_case') {
+          route =
+            classified.action === 'status_inquiry'
+              ? classified
+              : {
+                  action: 'followup_same_case',
+                  targetCase: selectedSummary,
+                  effect: 'new_fact',
+                  queueRetriage: false,
+                  safety: classified.safety,
+                };
+        } else if (classified.action === 'new_safety_case' || classified.action === 'new_case') {
+          const relatedIds = Array.from(
+            new Set([explicitCaseRow.id, ...allOpenSummaries.map((c) => c.id)]),
+          );
+          route = { ...classified, relatedCaseIds: relatedIds };
+        } else {
+          route = classified;
+        }
+      } else {
+        route = classifyIncomingMessageAgainstOpenCases({
+          text: body.body,
+          openCases: allOpenSummaries,
+          isConversationStartEndpoint: false,
+        });
+      }
 
       const detectedLang = detectGuestLanguage(body.body, convRow.language || 'en')
         .toLowerCase()
@@ -592,6 +687,7 @@ export function createGuestRoutes(deps: GuestRouteDeps): Hono<{ Variables: AppVa
       let targetCaseRef: string | null = null;
       let triggerCaseId: string | null = null;
       let openedNewCase = false;
+      let retriageQueued = false;
 
       if (route.action === 'new_safety_case' || route.action === 'new_case') {
         const isSafety = route.action === 'new_safety_case';
@@ -680,6 +776,7 @@ export function createGuestRoutes(deps: GuestRouteDeps): Hono<{ Variables: AppVa
             values (${scope.organizationId}::uuid, ${targetCaseId}::uuid, 'followup_message', ${nextSeq})
           `;
           triggerCaseId = targetCaseId;
+          retriageQueued = true;
         }
       }
 
@@ -692,7 +789,7 @@ export function createGuestRoutes(deps: GuestRouteDeps): Hono<{ Variables: AppVa
           ${scope.organizationId}::uuid, ${conversationId}::uuid, ${targetCaseId}::uuid, 'guest',
           ${scope.userId}::uuid, ${body.channel}, 'public', ${body.body}, ${body.clientMessageId}, 'sent', 0
         )
-        returning id, author_user_id, body, channel, seq::text, created_at
+        returning id, case_id, author_user_id, body, channel, seq::text, created_at
       `;
       const row = inserted[0];
       if (!row) throw new AppError({ code: 'internal', messageKey: 'errors.internal' });
@@ -753,7 +850,7 @@ export function createGuestRoutes(deps: GuestRouteDeps): Hono<{ Variables: AppVa
           ${eventPayload}, ${targetCaseVersion}
         )
       `;
-      return { row, replayed: false, triggerCaseId, outboxQueued };
+      return { row, replayed: false, triggerCaseId, outboxQueued, caseId: targetCaseId, retriageQueued };
     });
 
     if (!outcome.replayed) {
@@ -772,7 +869,39 @@ export function createGuestRoutes(deps: GuestRouteDeps): Hono<{ Variables: AppVa
       seq: Number(outcome.row.seq),
       createdAt: new Date(outcome.row.created_at).toISOString(),
     });
-    return c.json(SendMessageResponse.parse({ message, replayed: outcome.replayed }), outcome.replayed ? 200 : 201);
+    return c.json(
+      SendMessageResponse.parse({
+        message,
+        replayed: outcome.replayed,
+        ...(outcome.caseId ? { caseId: outcome.caseId } : {}),
+        ...(outcome.retriageQueued ? { retriageQueued: true } : {}),
+      }),
+      outcome.replayed ? 200 : 201,
+    );
+  }
+
+  routes.post('/conversations/:conversationId/messages', messageLimit, async (c) => {
+    const conversationId = pathUuid(c, 'conversationId');
+    return handleGuestMessagePost(c, conversationId);
+  });
+
+  // Case-bound guest message route (D-01): validates guest ownership of caseId and binds directly to it.
+  routes.post('/cases/:caseId/messages', messageLimit, async (c) => {
+    const scope = scopeOf(c);
+    const caseId = pathUuid(c, 'caseId');
+    const owned = await sql<{ conversation_id: string }[]>`
+      select c.conversation_id
+      from public.cases c
+      join public.conversations v
+        on v.id = c.conversation_id and v.organization_id = c.organization_id
+      where c.id = ${caseId}::uuid
+        and c.organization_id = ${scope.organizationId}::uuid
+        and v.customer_user_id = ${scope.userId}::uuid
+      limit 1
+    `;
+    const convId = owned[0]?.conversation_id;
+    if (!convId) throw notFound();
+    return handleGuestMessagePost(c, convId, caseId);
   });
 
   // ---------- v2: Free-text conversation start without guided form (API_ROUTES.startGuestConversation) ----------

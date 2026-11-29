@@ -80,6 +80,14 @@ const AuditorMessageBody = SendMessageRequest.extend({
   caseId: Uuid.optional(),
 });
 
+const TakeoverRouteBody = TakeoverRequest.extend({
+  caseId: Uuid.optional(),
+});
+
+const ReleaseRouteBody = ReleaseRequest.extend({
+  caseId: Uuid.optional(),
+});
+
 function scopeOf(c: AuditContext): AuditScope {
   const { session } = c.get('auth');
   return { organizationId: session.organizationId, auditorUserId: session.userId };
@@ -305,21 +313,22 @@ export function createAuditRoutes(deps: AuditRouteDeps): Hono<{ Variables: AppVa
     );
   });
 
-  // 6. POST /api/audit/conversations/:conversationId/takeover
-  routes.post('/conversations/:conversationId/takeover', async (c) => {
+  async function executeTakeover(
+    c: AuditContext,
+    conversationId: string,
+    idempotencyKey: string,
+    caseId?: string,
+  ) {
     const scope = scopeOf(c);
-    const conversationId = pathUuid(c, 'conversationId');
-    const body = TakeoverRequest.parse(await c.req.json());
-
     const result = await toolExecutor.executeTool(
       {
         tool: 'take_conversation_control',
-        idempotencyKey: body.idempotencyKey,
+        idempotencyKey,
         organizationId: scope.organizationId,
         caseId: null,
         expectedCaseVersion: null,
         actor: { type: 'user', userId: scope.auditorUserId },
-        input: { conversationId },
+        input: caseId ? { conversationId, caseId } : { conversationId },
       },
       principalOf(c),
     );
@@ -360,25 +369,28 @@ export function createAuditRoutes(deps: AuditRouteDeps): Hono<{ Variables: AppVa
       return c.json({ ...fullControl, replayed: result.replayed }, 200);
     }
     return c.json({ ...output, replayed: result.replayed }, 200);
-  });
+  }
 
-  // 7. POST /api/audit/conversations/:conversationId/release
-  routes.post('/conversations/:conversationId/release', async (c) => {
+  async function executeRelease(
+    c: AuditContext,
+    conversationId: string,
+    idempotencyKey: string,
+    handbackSummary: string,
+    caseId?: string,
+  ) {
     const scope = scopeOf(c);
-    const conversationId = pathUuid(c, 'conversationId');
-    const body = ReleaseRequest.parse(await c.req.json());
-
     const result = await toolExecutor.executeTool(
       {
         tool: 'release_conversation_control',
-        idempotencyKey: body.idempotencyKey,
+        idempotencyKey,
         organizationId: scope.organizationId,
         caseId: null,
         expectedCaseVersion: null,
         actor: { type: 'user', userId: scope.auditorUserId },
         input: {
           conversationId,
-          handbackSummary: body.handbackSummary,
+          handbackSummary,
+          ...(caseId ? { caseId } : {}),
         },
       },
       principalOf(c),
@@ -420,6 +432,50 @@ export function createAuditRoutes(deps: AuditRouteDeps): Hono<{ Variables: AppVa
       return c.json({ ...fullControl, replayed: result.replayed }, 200);
     }
     return c.json({ ...output, replayed: result.replayed }, 200);
+  }
+
+  // 6. POST /api/audit/conversations/:conversationId/takeover (optional body.caseId binds strictly to that case)
+  routes.post('/conversations/:conversationId/takeover', async (c) => {
+    const conversationId = pathUuid(c, 'conversationId');
+    const body = TakeoverRouteBody.parse(await c.req.json());
+    return executeTakeover(c, conversationId, body.idempotencyKey, body.caseId);
+  });
+
+  // 6b. POST /api/audit/cases/:caseId/takeover (case-bound convenience alias)
+  routes.post('/cases/:caseId/takeover', async (c) => {
+    const scope = scopeOf(c);
+    const caseId = pathUuid(c, 'caseId');
+    const body = TakeoverRouteBody.parse(await c.req.json());
+    const rows = await sql<{ conversation_id: string }[]>`
+      select conversation_id from public.cases
+      where id = ${caseId}::uuid and organization_id = ${scope.organizationId}::uuid
+      limit 1
+    `;
+    const convId = rows[0]?.conversation_id;
+    if (!convId) throw notFound();
+    return executeTakeover(c, convId, body.idempotencyKey, caseId);
+  });
+
+  // 7. POST /api/audit/conversations/:conversationId/release (optional body.caseId binds strictly to that case)
+  routes.post('/conversations/:conversationId/release', async (c) => {
+    const conversationId = pathUuid(c, 'conversationId');
+    const body = ReleaseRouteBody.parse(await c.req.json());
+    return executeRelease(c, conversationId, body.idempotencyKey, body.handbackSummary, body.caseId);
+  });
+
+  // 7b. POST /api/audit/cases/:caseId/release (case-bound convenience alias)
+  routes.post('/cases/:caseId/release', async (c) => {
+    const scope = scopeOf(c);
+    const caseId = pathUuid(c, 'caseId');
+    const body = ReleaseRouteBody.parse(await c.req.json());
+    const rows = await sql<{ conversation_id: string }[]>`
+      select conversation_id from public.cases
+      where id = ${caseId}::uuid and organization_id = ${scope.organizationId}::uuid
+      limit 1
+    `;
+    const convId = rows[0]?.conversation_id;
+    if (!convId) throw notFound();
+    return executeRelease(c, convId, body.idempotencyKey, body.handbackSummary, caseId);
   });
 
   // 8. POST /api/audit/conversations/:conversationId/messages
@@ -513,7 +569,7 @@ export function createAuditRoutes(deps: AuditRouteDeps): Hono<{ Variables: AppVa
           where conversation_id = ${conversationId}::uuid
             and organization_id = ${scope.organizationId}::uuid
             and operational_status <> 'resolved'
-          order by updated_at desc
+          order by (case when control_mode = 'human' then 0 else 1 end) asc, updated_at desc
           limit 1
         `;
         if (open[0]) {

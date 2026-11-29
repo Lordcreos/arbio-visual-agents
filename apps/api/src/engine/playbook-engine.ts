@@ -36,6 +36,7 @@ import type { ToolExecutor } from '../tools/types.js';
 import {
   getContextSecrets,
   loadCaseContextInOneRoundTrip,
+  redactSensitiveText,
   type CaseContext,
 } from '../triage/context-loader.js';
 import { resolveCatalogPlaybook, runTriageFastPath } from '../triage/engine.js';
@@ -823,8 +824,13 @@ export async function handleGuestFollowUpMessage(params: {
     language: detectedLang,
     extraSecrets: getContextSecrets(ctx),
   });
-  const refWithTopic = concreteIssue
-    ? `${ctx.caseData.reference} (${concreteIssue})`
+  const quotedIssue = concreteIssue
+    ? /^[A-ZÄÖÜ]/.test(concreteIssue.trim()) && !concreteIssue.trim().startsWith('"')
+      ? `"${concreteIssue.trim()}"`
+      : concreteIssue
+    : null;
+  const refWithTopic = quotedIssue
+    ? `${ctx.caseData.reference} (${quotedIssue})`
     : ctx.caseData.reference;
   const team = resolveHumanTeamLabel(ctx.caseData.triageMode ?? 'human_escalation', detectedLang);
 
@@ -894,6 +900,177 @@ export async function handleGuestFollowUpMessage(params: {
     replied: pubRes.status === 'ok',
     replyMessageId: pubRes.status === 'ok' ? (pubRes.output as { messageId: string }).messageId : null,
     escalatedForSafety: false,
+  };
+}
+
+/**
+ * Pure localized copy builder for a guided intake merged into an existing open case (D-04).
+ * Explicitly informs the guest that their new report was added to the existing case reference
+ * and quotes any guest note cleanly (D-09).
+ */
+export function buildMergedIntakeReplyBody(params: {
+  language: string;
+  caseReference: string;
+  note: string;
+  teamLabel: string;
+  nextUpdateLabel: string;
+}): string {
+  const lang = params.language.toLowerCase().slice(0, 2);
+  const cleanedNote = params.note.replace(/\s+/g, ' ').trim().slice(0, 140);
+  const quotedSnippet = cleanedNote.length > 0 ? ` ("${cleanedNote}")` : '';
+  const ref = params.caseReference;
+  const team = params.teamLabel;
+  const next = params.nextUpdateLabel;
+
+  const copy: Record<string, string> = {
+    en: `We added your new report${quotedSnippet} to your existing open case ${ref} so everything stays tracked together for ${team}. No unconfirmed time or amount is promised yet; we will send your next update by ${next}.`,
+    de: `Wir haben Ihre neue Meldung${quotedSnippet} zu Ihrem bestehenden offenen Vorgang ${ref} hinzugefügt, damit alles gebündelt bei ${team} bearbeitet wird. Wir sagen nichts Unbestätigtes zu und melden uns bis ${next} mit dem nächsten Stand.`,
+    es: `Hemos añadido tu nuevo aviso${quotedSnippet} a tu caso abierto existente ${ref} para que ${team} haga el seguimiento de forma conjunta. No confirmamos horarios ni importes sin verificación; te enviaremos la próxima actualización antes de las ${next}.`,
+    it: `Abbiamo aggiunto la sua nuova segnalazione${quotedSnippet} alla pratica aperta esistente ${ref} così che ${team} possa gestire tutto insieme. Non confermiamo orari o importi senza verifica; il prossimo aggiornamento arriverà entro le ${next}.`,
+    fr: `Nous avons ajouté votre nouveau signalement${quotedSnippet} à votre dossier ouvert existant ${ref} afin que ${team} suive l'ensemble au même endroit. Aucun horaire ni montant n'est confirmé sans vérification ; prochaine mise à jour d'ici ${next}.`,
+  };
+  return copy[lang] ?? copy['en']!;
+}
+
+/**
+ * Handles a guided intake merged into an already-open case (D-04):
+ * - Safety/immediate-danger notes trigger the immediate life-safety override first.
+ * - Yields when the case is under live human takeover.
+ * - Otherwise publishes a real Concierge reply stating the new report was added to the existing case.
+ */
+export async function handleMergedIntakeReply(params: {
+  sql: DatabaseSql;
+  toolExecutor: ToolExecutor;
+  organizationId: string;
+  caseId: string;
+  intakeId: string;
+  messageId: string | null;
+  note: string;
+  preferredLanguage?: string | null;
+}): Promise<{ replied: boolean; replyMessageId: string | null }> {
+  const { sql, toolExecutor, organizationId, caseId, intakeId, messageId, note } = params;
+  const ctx = await loadCaseContextInOneRoundTrip(sql, organizationId, caseId);
+  if (!ctx) return { replied: false, replyMessageId: null };
+
+  // Life-safety override ALWAYS runs first, even on a merged intake
+  const safety = detectSafetyOrVulnerabilityOverride({ text: note });
+  if (safety.isImmediateDanger) {
+    const res = await handleGuestFollowUpMessage({
+      sql,
+      toolExecutor,
+      organizationId,
+      caseId,
+      messageId: messageId ?? intakeId,
+      messageBody: note,
+    });
+    return { replied: res.replied, replyMessageId: res.replyMessageId };
+  }
+
+  if (ctx.caseData.controlMode === 'human') {
+    return { replied: false, replyMessageId: null };
+  }
+
+  const fallbackLang = (
+    params.preferredLanguage ??
+    ctx.existingTriage?.language ??
+    ctx.reservation.preferredLanguage ??
+    'en'
+  )
+    .toLowerCase()
+    .slice(0, 2);
+  const detectedLang = detectGuestLanguage(note, fallbackLang).toLowerCase().slice(0, 2);
+  const validLang = /^[a-z]{2}$/.test(detectedLang) ? detectedLang : 'en';
+
+  const priorAgentRows = await sql<{ ok: number }[]>`
+    select 1 as ok from public.messages
+    where case_id = ${caseId}::uuid
+      and organization_id = ${organizationId}::uuid
+      and author_type = 'agent'
+      and visibility = 'public'
+    limit 1
+  `;
+  const alreadyDisclosedInCase = priorAgentRows.length > 0;
+
+  const timerRows = await sql<{ due_at: Date }[]>`
+    select due_at
+    from public.followup_timers
+    where case_id = ${caseId}::uuid
+      and organization_id = ${organizationId}::uuid
+      and status = 'scheduled'
+    order by due_at asc
+    limit 1
+  `;
+  const dueIso = timerRows[0]?.due_at
+    ? new Date(timerRows[0].due_at).toISOString()
+    : new Date(Date.now() + 30 * 60_000).toISOString();
+  const nextLabel = formatLocalTimeForGuest(dueIso, ctx.timezone, validLang);
+  const team = resolveHumanTeamLabel(ctx.caseData.triageMode ?? 'human_escalation', validLang);
+
+  const safeNote = redactSensitiveText(note, getContextSecrets(ctx));
+  const rawBody = buildMergedIntakeReplyBody({
+    language: validLang,
+    caseReference: ctx.caseData.reference,
+    note: safeNote,
+    teamLabel: team,
+    nextUpdateLabel: nextLabel,
+  });
+  const body =
+    !alreadyDisclosedInCase && !hasAiIdentityDisclosure(rawBody)
+      ? `${resolveAiDisclosureLine({
+          standards: ctx.knowledge.serviceStandards,
+          language: validLang,
+          organizationName: ctx.organizationName,
+        })}\n\n${rawBody}`
+      : rawBody;
+
+  const runRows = await sql<{ id: string }[]>`
+    insert into public.agent_runs (
+      organization_id, case_id, agent_id, status, model, summary, started_at
+    )
+    values (
+      ${organizationId}::uuid,
+      ${caseId}::uuid,
+      'concierge',
+      'running',
+      'merged-intake-handler',
+      'Localized merge acknowledgement for additional guided intake',
+      now()
+    )
+    returning id
+  `;
+  const runId = runRows[0]?.id;
+  if (!runId) return { replied: false, replyMessageId: null };
+
+  const caller = createVersionAwareToolCaller({
+    sql,
+    toolExecutor,
+    organizationId,
+    caseId,
+    initialVersion: ctx.caseData.version,
+  });
+  const pubRes = await caller.call({
+    tool: 'publish_customer_update',
+    idempotencyKey: `merged-intake-reply:${caseId}:${intakeId}`,
+    actor: { type: 'agent', agentId: 'concierge', runId },
+    input: {
+      caseId,
+      conversationId: ctx.caseData.conversationId,
+      body,
+      language: validLang,
+      purpose: alreadyDisclosedInCase ? 'update' : 'first_reply',
+      factRefs: [{ type: 'case', id: caseId }],
+    },
+  });
+
+  await sql`
+    update public.agent_runs
+    set status = ${pubRes.status === 'ok' ? 'succeeded' : 'failed'}, finished_at = now()
+    where id = ${runId}::uuid and organization_id = ${organizationId}::uuid
+  `;
+
+  return {
+    replied: pubRes.status === 'ok',
+    replyMessageId: pubRes.status === 'ok' ? (pubRes.output as { messageId: string }).messageId : null,
   };
 }
 
