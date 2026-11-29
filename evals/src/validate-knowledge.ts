@@ -130,6 +130,22 @@ export const FORBIDDEN_TENANT_INCIDENT_PATTERNS: readonly { label: string; regex
   },
 ];
 
+/**
+ * Security guard for knowledge/kb/*.yaml: raw Wi-Fi passwords, building door codes,
+ * and backup key-box PINs MUST NEVER be committed in versioned KB files.
+ */
+export const FORBIDDEN_KB_SECRET_PATTERNS: readonly { label: string; regex: RegExp }[] = [
+  {
+    label: 'raw Wi-Fi password',
+    regex:
+      /\b(Kastanie-2203|Hofbalkon-8841|Gartenhof-5520|Dachboden-3376|Ufer-4410-Loft|Kanal-7419-Blick|Melange-3301|Sachertorte-7070|Dachterrasse-1212|westbahn14|Neukoelln2020)\b/i,
+  },
+  {
+    label: 'raw door or key-box PIN',
+    regex: /\b(1937|2580|4471#?|8124#?)\b/,
+  },
+];
+
 export interface ValidationIssue {
   file: string;
   message: string;
@@ -693,6 +709,16 @@ export function validateKnowledge(options: ValidateKnowledgeOptions = {}): Valid
   }
   const kbEntries = new Map<string, { file: string; entry: KbEntry }>();
   for (const kbFile of kbFiles) {
+    const kbRawText = fs.existsSync(kbFile) ? fs.readFileSync(kbFile, 'utf8') : '';
+    for (const secretRule of FORBIDDEN_KB_SECRET_PATTERNS) {
+      const secretMatch = kbRawText.match(secretRule.regex);
+      if (secretMatch) {
+        issues.push({
+          file: kbFile,
+          message: `Security guard: ${secretRule.label} found in versioned KB file ("${secretMatch[0]}") — keep codes/passwords server-only`,
+        });
+      }
+    }
     const raw = readYamlFile(kbFile, issues);
     if (raw === null) continue;
     const parsed = KbCatalogFile.safeParse(raw);

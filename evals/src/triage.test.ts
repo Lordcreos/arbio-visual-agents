@@ -232,5 +232,124 @@ describe('offline triage evaluation (S01..S14)', () => {
       expect(fallback.language).toBe('en');
       expect(fallback.kind).toBe('failsafe');
     });
+
+    it('splits autonomous safe branches from escalated cases (heating, pets, noise, elevator/plumbing, greetings)', () => {
+      // 1. Heating: daytime adult first report -> autonomous heating_reset_guided; night / toddler / failed reset / broken boiler -> human_escalation
+      const heatDay = decideTriage(
+        rules,
+        makeInput({ category: null, subcategory: null, text: 'Hi, there is no heating in the living room today.', local: { day: 'sat', hhmm: '10:30' } }),
+        null,
+      );
+      expect(heatDay?.decision).toBe('autonomous');
+      expect(heatDay?.caseType).toBe('heating_reset_guided');
+
+      const heatNight = decideTriage(
+        rules,
+        makeInput({ category: null, subcategory: null, text: 'No heating in the apartment right now.', local: { day: 'sat', hhmm: '23:30' } }),
+        null,
+      );
+      expect(heatNight?.decision).toBe('human_escalation');
+      expect(heatNight?.caseType).toBe('unit_heating_failure');
+
+      const heatFailed = decideTriage(
+        rules,
+        makeInput({ category: null, subcategory: null, text: "No heating, we pressed reset and reset didn't help.", local: { day: 'sat', hhmm: '10:30' } }),
+        null,
+      );
+      expect(heatFailed?.decision).toBe('human_escalation');
+      expect(heatFailed?.caseType).toBe('unit_heating_failure');
+
+      const heatRecurringF28 = decideTriage(
+        rules,
+        makeInput({
+          category: null,
+          subcategory: null,
+          text: 'We did it, it worked for some time and now it shows F.28 again. The radiators are cold.',
+          local: { day: 'sat', hhmm: '10:30' },
+        }),
+        null,
+      );
+      expect(heatRecurringF28?.decision).toBe('human_escalation');
+      expect(heatRecurringF28?.caseType).toBe('unit_heating_failure');
+
+      // 2. Pets: pure policy question -> autonomous pet_policy_inquiry; free cancellation request -> auditor_approval pet_policy_cancellation
+      const petInfo = decideTriage(
+        rules,
+        makeInput({ category: null, subcategory: null, text: 'Hallo, darf ich meinen kleinen Hund mitbringen?' }),
+        null,
+      );
+      expect(petInfo?.decision).toBe('autonomous');
+      expect(petInfo?.caseType).toBe('pet_policy_inquiry');
+
+      const petCancel = decideTriage(
+        rules,
+        makeInput({ category: null, subcategory: null, text: 'Darf ich meinen Hund mitbringen? Falls nicht, bitte kostenlos stornieren.' }),
+        null,
+      );
+      expect(petCancel?.decision).toBe('auditor_approval');
+      expect(petCancel?.caseType).toBe('pet_policy_cancellation');
+
+      // 3. Noise: non-police neighbour noise -> autonomous noise_reminder; police/HV/threat -> human_escalation noise_house_rules
+      const noiseMild = decideTriage(
+        rules,
+        makeInput({ category: null, subcategory: null, text: 'Bonjour, les voisins bruyants font du bruit dans le couloir.' }),
+        null,
+      );
+      expect(noiseMild?.decision).toBe('autonomous');
+      expect(noiseMild?.caseType).toBe('noise_reminder');
+
+      const noisePolice = decideTriage(
+        rules,
+        makeInput({ category: null, subcategory: null, text: 'Neighbours called the police about noise.' }),
+        null,
+      );
+      expect(noisePolice?.decision).toBe('human_escalation');
+      expect(noisePolice?.caseType).toBe('noise_house_rules');
+
+      // 4. Multilingual elevator & plumbing coverage + T1 stuck-in-elevator safety gate
+      for (const elevatorMsg of [
+        "Bonjour, l'ascenseur en panne depuis ce matin.",
+        'Hola, el ascensor roto y estamos en el 4º piso.',
+        "Buongiorno, l'ascensore rotto nel palazzo.",
+        'Hallo, der Aufzug kaputt im Haus.',
+      ]) {
+        const hit = decideTriage(rules, makeInput({ category: null, subcategory: null, text: elevatorMsg }), null);
+        expect(hit?.decision, elevatorMsg).toBe('autonomous');
+        expect(hit?.caseType, elevatorMsg).toBe('building_outage');
+      }
+
+      const trappedLift = decideTriage(
+        rules,
+        makeInput({ category: null, subcategory: null, text: 'Help! We are stuck in the elevator!' }),
+        null,
+      );
+      expect(trappedLift?.decision).toBe('human_escalation');
+      expect(trappedLift?.matchedRuleIds[0]).toBe('T1_safety_emergency_keywords');
+
+      for (const plumbingMsg of [
+        'The shower drain is clogged and water stays in the tray.',
+        'Der Abfluss verstopft in der Dusche.',
+        'Hola, el desagüe atascado en la ducha y la lavadora no funciona.',
+        'Buongiorno, scarico otturato nella doccia.',
+        "Bonjour, l'évier bouché dans la cuisine.",
+      ]) {
+        const hit = decideTriage(rules, makeInput({ category: null, subcategory: null, text: plumbingMsg }), null);
+        expect(hit?.decision, plumbingMsg).toBe('autonomous');
+        expect(hit?.caseType, plumbingMsg).toBe('appliance_broken');
+      }
+
+      // 5. Greeting / thanks / confirmation closes autonomously without shadowing real problems
+      for (const ackMsg of ['Ya llegamos, todo perfecto!', 'Funciona de nuevo, muchas gracias', 'Danke, war super!', "Hi, we're in. Lovely place!"]) {
+        const hit = decideTriage(rules, makeInput({ category: null, subcategory: null, text: ackMsg }), null);
+        expect(hit?.decision, ackMsg).toBe('autonomous');
+        expect(hit?.caseType, ackMsg).toBe('greeting_or_confirmation');
+      }
+      const hiddenProblem = decideTriage(
+        rules,
+        makeInput({ category: null, subcategory: null, text: 'Muchas gracias, pero el ascensor roto y sin agua caliente!' }),
+        null,
+      );
+      expect(hiddenProblem?.caseType).toBe('building_outage');
+    });
   });
 });

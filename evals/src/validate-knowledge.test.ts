@@ -2,7 +2,8 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { AGENT_IDS } from '@arbio/contracts';
+import { AGENT_IDS, filterActiveKbEntries, type KbEntry } from '@arbio/contracts';
+import { parse as parseYaml } from 'yaml';
 import { validateKnowledge } from './validate-knowledge.js';
 import { KNOWLEDGE_DIR, SCENARIOS_DIR } from './paths.js';
 
@@ -42,14 +43,54 @@ describe('validateKnowledge (v2.1)', () => {
     expect(report.issues).toEqual([]);
     expect(report.ok).toBe(true);
     expect(report.summary.guestCategories).toBe(8);
-    expect(report.summary.cases).toBe(19);
-    expect(report.summary.playbooks).toBe(14);
-    expect(report.summary.playbookStepsChecked).toBeGreaterThan(100);
+    expect(report.summary.cases).toBe(23);
+    expect(report.summary.playbooks).toBe(19);
+    expect(report.summary.playbookStepsChecked).toBeGreaterThan(150);
     expect(report.summary.firstReplyTemplates).toBeGreaterThanOrEqual(20);
     expect(report.summary.agentDocs).toBe(AGENT_IDS.length);
     expect(report.summary.compensationRules).toBeGreaterThanOrEqual(7);
-    expect(report.summary.kbEntries).toBe(38);
+    expect(report.summary.kbEntries).toBeGreaterThanOrEqual(80);
     expect(report.summary.evalScenarios).toBe(14);
+  });
+
+  it('rejects raw Wi-Fi passwords or door/key-box PINs in knowledge/kb/*.yaml and verifies conflict precedence + explicit unknowns', () => {
+    withTempKnowledge((tmpKnowledge, tmpScenarios) => {
+      const kbPath = path.join(tmpKnowledge, 'kb', 'property_facts.yaml');
+      const leaked = fs.readFileSync(kbPath, 'utf8').replace("SSID 'Lindenhof-11'", "SSID 'Lindenhof-11' pass Kastanie-2203 code 8124#");
+      fs.writeFileSync(kbPath, leaked, 'utf8');
+
+      const report = validateKnowledge({ knowledgeDir: tmpKnowledge, scenariosDir: tmpScenarios });
+      expect(report.ok).toBe(false);
+      expect(report.issues.some((i) => i.message.includes('raw Wi-Fi password'))).toBe(true);
+      expect(report.issues.some((i) => i.message.includes('raw door or key-box PIN'))).toBe(true);
+    });
+
+    // Verify temporal precedence on C-03 (Nov vs Dec door code) and no-winner conflicts C-01 / C-06
+    const entriesDoc = parseYaml(fs.readFileSync(path.join(KNOWLEDGE_DIR, 'kb', 'entries.yaml'), 'utf8')) as { entries: KbEntry[] };
+    const propDoc = parseYaml(fs.readFileSync(path.join(KNOWLEDGE_DIR, 'kb', 'property_facts.yaml'), 'utf8')) as { entries: KbEntry[] };
+    const allEntries = [...entriesDoc.entries, ...propDoc.entries];
+
+    const activeNov = filterActiveKbEntries(allEntries, { at: '2026-11-28T10:00:00+01:00' });
+    const activeDec = filterActiveKbEntries(allEntries, { at: '2026-12-01T08:00:00+01:00' });
+    expect(activeNov.some((e) => e.id === 'KAN-DOOR-CODE')).toBe(true);
+    expect(activeNov.some((e) => e.id === 'KAN-DOOR-CODE-DEC2026')).toBe(false);
+    expect(activeDec.some((e) => e.id === 'KAN-DOOR-CODE')).toBe(false);
+    expect(activeDec.some((e) => e.id === 'KAN-DOOR-CODE-DEC2026')).toBe(true);
+
+    const c01 = allEntries.find((e) => e.id === 'C-01');
+    const c06 = allEntries.find((e) => e.id === 'C-06');
+    expect(c01?.reliability).toBe('conflicting');
+    expect(c01?.supersedes).toBeUndefined();
+    expect(c06?.reliability).toBe('conflicting');
+    expect(c06?.supersedes).toBeUndefined();
+
+    // Verify explicit unknown entries exist across all 4 properties
+    const unknownEntries = allEntries.filter((e) => e.reliability === 'unverified' && e.appliesTo.includes('unknown'));
+    expect(unknownEntries.length).toBeGreaterThanOrEqual(10);
+    for (const propId of ['prp-0efd576848a5', 'prp-2907a8a99479', 'prp-2a58d584daf5', 'prp-6ba760f356ae']) {
+      expect(allEntries.some((e) => e.reliability === 'trusted' && e.appliesTo.includes(propId))).toBe(true);
+      expect(unknownEntries.some((e) => e.appliesTo.includes(propId))).toBe(true);
+    }
   });
 
   it('rejects disallowed PlaybookStep.tool for an agent and unknown caseType references', () => {

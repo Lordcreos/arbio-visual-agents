@@ -1,0 +1,61 @@
+# Playbook: greeting_or_confirmation (v2.1 — generic reusable procedure, no tenant-specific facts)
+# Autonomous fast-close playbook for pure greetings, thank-you notes, safe-arrival/check-out notices,
+# and positive fix confirmations ("thanks", "we're in", "it works again").
+# Aligned with @arbio/contracts Playbook + AGENT_RUN_LIMITS.
+
+id: greeting_or_confirmation
+version: 1
+title: Brief acknowledgement and clean closure for greetings, thanks, and fix confirmations
+caseTypes: [greeting_or_confirmation]
+sourceRefs: [PRD-27]
+handlingClass: A_closed
+handledConditions: [guest_informed, evidence_recorded]
+serviceKind: null
+dispatchPolicy: none
+checkRelocation: false
+compensationEnabled: false
+safety:
+  - "Applies ONLY when the guest message contains a pure greeting, thank-you, arrival/departure notice, or confirmation that a previously reported issue is now resolved — with NO unresolved issue, safety concern, refund request, or policy question."
+  - "If an open case exists on the same reservation and the guest confirms the fix ('works again', 'cleaner came, ok now', 'heater arrived'), record guest_confirmation evidence and verify close conditions on the linked case rather than opening a duplicate ticket."
+  - "If the message actually hides an unresolved problem, dissatisfaction about a past outage, or a new request (e.g. 'works again, not great to be cold all night'), do NOT auto-close without checking whether compensation/follow-up is owed — re-triage or escalate appropriately."
+  - "Keep the reply brief, warm, polite, and in guest.preferredLanguage; never promise unverified extras or refunds."
+steps:
+  - id: s1_check_open_cases_for_confirmation
+    agent: operations
+    tool: lookup_related_cases
+    instruction: "Check whether an open case exists on the same reservation/unit so a fix confirmation ('works again', 'cleaner came, ok now') records guest_confirmation on that case and checks its close conditions."
+    waitFor: case.triaged
+    parallelGroup: null
+    kind: deterministic
+    budgetMs: 4000
+    onTimeout: skip
+  - id: s2_send_brief_acknowledgement
+    agent: concierge
+    tool: publish_customer_update
+    instruction: "Within 45 s (purpose=first_reply) in guest.preferredLanguage: send a warm, concise acknowledgement confirming receipt (e.g. wishing a pleasant stay after arrival, thanking after check-out, or confirming we are glad the issue is resolved and asking to reach out anytime if anything else comes up)."
+    waitFor: null
+    parallelGroup: null
+    kind: model
+    budgetMs: 15000
+    onTimeout: template_reply
+  - id: s3_verify_clean_close
+    agent: verifier
+    tool: verify_result
+    instruction: "Verify (target.type=handling): message contained no hidden safety/complaint/refund request, language matched guest.preferredLanguage, and if linked to an open case the close conditions (including guest_confirmation) are satisfied before closing."
+    waitFor: null
+    parallelGroup: null
+    kind: model
+    budgetMs: 20000
+    onTimeout: human_task
+  - id: s4_close_case
+    agent: concierge
+    tool: resolve_case
+    instruction: "Close immediately as A_closed once verification passes (confirming closure cleanly)."
+    waitFor: verification.passed
+    parallelGroup: null
+    kind: deterministic
+    budgetMs: 5000
+    onTimeout: human_task
+approvalRequiredFor: []
+closeConditions: [guest_informed, evidence_recorded]
+openingKey: playbook.greeting_or_confirmation.opening

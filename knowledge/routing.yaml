@@ -29,7 +29,7 @@ rules:
   # ==================== INFO REQUEST & NON-GUEST SIGNALS (v2, PRD §27) ====================
   - id: info_request_guest_comm
     when:
-      caseTypes: [info_request]
+      caseTypes: [info_request, pet_policy_inquiry, noise_reminder, greeting_or_confirmation]
     targets:
       - ref: 6213096e4461829f8814e3d4
         role: owner_of_case
@@ -40,7 +40,21 @@ rules:
       - "8010cbefd890b6cb1e5d6c81" # owner Hofgarten (direct)
       - "e4119220d341b665fcde965e" # owner Stadtbahn (direct)
       - "b70a98b6b1274b9dba32e5ec" # Nadia Rossi (FinOps, not guest channel)
-    note: "Information / FAQ requests (Class A_closed) are handled autonomously by Concierge from verified unit/KB facts; fallback queue is Guest Communication."
+    note: "Class A autonomous flows (info_request, pure pet_policy_inquiry, non-police noise_reminder, greeting_or_confirmation) are handled autonomously by Concierge from verified unit/KB facts; fallback queue is Guest Communication."
+
+  - id: heating_reset_guided_guest_comm
+    when:
+      caseTypes: [heating_reset_guided]
+    targets:
+      - ref: 6213096e4461829f8814e3d4
+        role: owner_of_case
+        channel: internal_queue
+    doNotContact:
+      - "7744564f62565b04b93a2314"
+      - "2fcb089de60880a30459fbe0"
+      - "8010cbefd890b6cb1e5d6c81"
+      - "e4119220d341b665fcde965e"
+    note: "Daytime non-vulnerable first-contact heating check (Class B); escalates to unit_heating_failure (PM Berlin/Vienna on call) if single safe reset fails or no trusted KB reset procedure exists."
 
   - id: signal_device_berlin
     when:
@@ -397,7 +411,7 @@ rules:
     doNotContact:
       - "7744564f62565b04b93a2314"
       - "2fcb089de60880a30459fbe0"
-    note: "PM Berlin + ElektroBlitz Berlin (Mon-Fri 08-17). S05 washing machine: existing job 31143390 waiting part — link instead of duplicating."
+    note: "PM Berlin + ElektroBlitz Berlin (Mon-Fri 08-17) for electrical/appliances, or Haustechnik Kowalczyk (b70fe5232d0d2703da973a5d) for plumbing/drains. S05 washing machine: existing job 31143390 waiting part — link instead of duplicating."
 
   - id: appliance_broken_vienna
     when:

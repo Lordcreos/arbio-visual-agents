@@ -1,0 +1,72 @@
+# Playbook: pet_policy_inquiry (v2.1 — generic reusable procedure, no tenant-specific facts)
+# Autonomous branch for pure pet-policy questions (allowed vs not allowed, pet fee, payment link).
+# Any request for a policy exception or free cancellation outside the policy window MUST escalate to
+# auditor_approval (pet_policy_cancellation).
+# Aligned with @arbio/contracts Playbook + AGENT_RUN_LIMITS.
+
+id: pet_policy_inquiry
+version: 1
+title: Autonomous property pet-policy inquiry and channel-listing conflict logging
+caseTypes: [pet_policy_inquiry]
+sourceRefs: [S13, PRD-27]
+handlingClass: A_closed
+handledConditions: [guest_informed, evidence_recorded]
+serviceKind: null
+dispatchPolicy: none
+checkRelocation: false
+compensationEnabled: false
+safety:
+  - "Check verified unit maxPetsAllowed, pet fee extras, and property lease rules in trusted KB FIRST — NEVER contradict a property's no-pets lease even if an external channel listing states 'pets on request'."
+  - "If the unit allows pets with a fee, state the exact verified limit (e.g. number of pets) and fee/payment-link requirement honestly without waiving fees."
+  - "If the guest cites a conflicting third-party channel listing, apologize clearly for the discrepancy and log an internal task for Central Ops to correct the listing — NEVER grant an unauthorized pet exception."
+  - "If the guest requests a policy exception, fee waiver, or free cancellation outside the booking's cancellation window, immediately escalate via auditor_approval (pet_policy_cancellation) and NEVER promise free cancellation before approval."
+  - "Never contact property owners directly (respect routing.yaml doNotContact)."
+steps:
+  - id: s1_check_unit_pet_rules
+    agent: concierge
+    tool: get_unit_status
+    instruction: "Read verified unit maxPetsAllowed, documented pet fees, pet amenities (e.g. bowls/blankets), and reservation cancellation policy."
+    waitFor: case.triaged
+    parallelGroup: read_pet_context
+    kind: deterministic
+    budgetMs: 4000
+    onTimeout: human_task
+  - id: s2_search_pet_kb_and_conflicts
+    agent: concierge
+    tool: search_knowledge
+    instruction: "Search active unit/property KB entries (filtering validFrom/validUntil and conflictsWith) for building-wide pet lease restrictions, pet-fee payment-link procedures, and known channel-listing conflicts."
+    waitFor: case.triaged
+    parallelGroup: read_pet_context
+    kind: deterministic
+    budgetMs: 4000
+    onTimeout: skip
+  - id: s3_answer_pet_policy
+    agent: concierge
+    tool: publish_customer_update
+    instruction: "Within 45 s (purpose=first_reply) in guest.preferredLanguage: give a clear, polite, verified pet-policy answer grounded in unit/KB facts (cite knowledgeRefs). If pets are allowed, state limit, fee, and payment-link process. If pets are not allowed, state so clearly (and acknowledge any known listing discrepancy without promising an unauthorized waiver). If the guest asks for a cancellation waiver or exception, state we are submitting that to a human reviewer."
+    waitFor: null
+    parallelGroup: null
+    kind: model
+    budgetMs: 18000
+    onTimeout: template_reply
+  - id: s4_verify_pet_reply
+    agent: verifier
+    tool: verify_result
+    instruction: "Verify (target.type=handling): reply matches verified maxPetsAllowed and trusted KB, never promised an unauthorized pet exception or unapproved free cancellation, and maintained polite, transparent tone."
+    waitFor: null
+    parallelGroup: null
+    kind: model
+    budgetMs: 25000
+    onTimeout: human_task
+  - id: s5_resolve_or_escalate_exception
+    agent: concierge
+    tool: resolve_case
+    instruction: "Close immediately as A_closed once verification passes for a pure policy inquiry. If the guest requested a cancellation waiver/exception or disputed a listing conflict requiring commercial approval, call escalate_to_human instead of closing."
+    waitFor: verification.passed
+    parallelGroup: null
+    kind: deterministic
+    budgetMs: 5000
+    onTimeout: human_task
+approvalRequiredFor: []
+closeConditions: [guest_informed, evidence_recorded]
+openingKey: playbook.pet_policy_inquiry.opening
