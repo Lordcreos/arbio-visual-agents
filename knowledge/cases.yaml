@@ -10,16 +10,78 @@
 #   - Never present stale/conflicting KB entry as fact without stating it is being checked.
 #   - Never disclose access/key-box codes without verified guest + confirmed current code.
 
-version: 1
+version: 2
 cases:
+  - id: info_request
+    title: General guest information, FAQ, arrival timing, luggage, or house-rules question
+    summaryPhrases:
+      en: "your stay information question"
+      de: "Ihre Informationsanfrage zum Aufenthalt"
+      es: "tu consulta sobre la estancia"
+      it: "la sua richiesta di informazioni sul soggiorno"
+      fr: "votre demande de renseignements sur le séjour"
+    sourceRefs: [S02, S05, S08, S10, S11, S14, PRD-27]
+    category: other
+    subcategories: [info_request]
+    inScope: true
+    resolutionMode: autonomous
+    defaultPriority: low
+    handlingClass: A_closed
+    signals:
+      - what time can we check in
+      - check-in time
+      - self check-in
+      - late arrival
+      - flight delayed
+      - airport
+      - how do we get from
+      - drop our bags
+      - leave our bags
+      - leave my luggage
+      - luggage storage
+      - gepäck
+      - gepaeck
+      - invite a few friends
+      - visitors
+      - where is the travel cot
+      - how do we get the keys
+      - is the apartment ready
+      - do you have a washing machine
+      - arriveremo verso
+      - va bene lo stesso
+      - llegar tarde
+      - dejar las maletas
+      - a qué hora
+      - "most frequent guest message type (7 historical threads) — 100% closable in ~1 min when backed by trusted facts"
+    requiredData:
+      - "verified unit profile, equipment state, and check-in steps — get_unit_status"
+      - "curated KB entries with reliability flags (trusted vs stale/conflicting) — search_knowledge"
+      - "reservation arrival/departure dates and preferredLanguage — get_case_context"
+    risks:
+      - "Auto-reply traps observed in data: claiming out-of-order washing machine works (KAN-41-WASHER), saying 'Of course!' to visitors after 22:00 (HOF-12-RULES), quoting stale Vodafone Station (KAN-12-WIFI-OLD), or advising 'let water run 1 min' during planned outage (LIN-PLANNED-WORKS-20261128)."
+      - "If a fact is conflicting (e.g. C-01 backup key-box code) or absent (e.g. Hofgarten parking/high chair), state honestly we do not have confirmed data and open a human check instead of guessing."
+      - "Never disclose raw access codes unless guest reservation is verified and current code is confirmed."
+    playbookId: info_request
+    rationale: >-
+      PRD §27 / AGENT_DESIGN I01 (RESERVED_CASE_TYPES.minimal). Information / FAQ is the most frequent real guest
+      message type and the only case type 100% closable in ~1 minute (Class A_closed) once grounded in trusted
+      unit/equipment facts and KB precedence (equipment state > unit profile > KB by date).
+
   - id: unit_heating_failure
     title: Heating and hot water out in unit with own gas boiler (F.28), cold weekend with toddler
+    summaryPhrases:
+      en: "the heating and hot water outage in your apartment"
+      de: "den Heizungs- und Warmwasserausfall in Ihrer Wohnung"
+      es: "el fallo de calefacción y agua caliente en el apartamento"
+      it: "il guasto al riscaldamento e all'acqua calda nell'appartamento"
+      fr: "la panne de chauffage et d'eau chaude dans votre appartement"
     sourceRefs: [S01, HWW-7, HWW-11]
     category: apartment_equipment
     subcategories: [heating_ac]
     inScope: true
     resolutionMode: human_escalation
     defaultPriority: urgent
+    handlingClass: C_needs_person
     signals:
       - no heating
       - no hot water
@@ -70,12 +132,19 @@ cases:
 
   - id: access_lock_failure
     title: Late self check-in or smart lock battery critical / door keypad failure
+    summaryPhrases:
+      en: "the door access or smart lock issue"
+      de: "das Problem mit dem Türzugang oder Schloss"
+      es: "el problema de acceso o cerradura de la puerta"
+      it: "il problema di accesso o serratura della porta"
+      fr: "le problème d'accès ou de serrure de la porte"
     sourceRefs: [S02, HWW-6]
     category: access_checkin
     subcategories: [code_not_working, cannot_enter, missing_instructions]
     inScope: true
     resolutionMode: autonomous
     defaultPriority: high
+    handlingClass: B_handled_fix_pending
     signals:
       - door does not open
       - keypad
@@ -117,12 +186,19 @@ cases:
 
   - id: health_mould
     title: Recurring black mould in bathroom, child with asthma, relocation request
+    summaryPhrases:
+      en: "the mould and health concern in the apartment"
+      de: "die Schimmel- und Gesundheitsmeldung in der Wohnung"
+      es: "el reporte de moho y salud en el apartamento"
+      it: "la segnalazione di muffa e salute nell'appartamento"
+      fr: "le signalement de moisissure et de santé dans l'appartement"
     sourceRefs: [S03]
     category: apartment_equipment
     subcategories: [mould_damp]
     inScope: true
     resolutionMode: human_escalation
     defaultPriority: urgent
+    handlingClass: C_needs_person
     signals:
       - mould
       - mold
@@ -163,12 +239,19 @@ cases:
 
   - id: building_outage
     title: Cold shower and cold radiators in central-heating front building (planned works)
+    summaryPhrases:
+      en: "the building hot water and heating outage"
+      de: "den Warmwasser- und Heizungsausfall im Gebäude"
+      es: "el corte de agua caliente y calefacción en el edificio"
+      it: "l'interruzione di acqua calda e riscaldamento nell'edificio"
+      fr: "la coupure d'eau chaude et de chauffage dans l'immeuble"
     sourceRefs: [S04, HWW-11]
     category: apartment_equipment
     subcategories: [hot_water, power_water]
     inScope: true
     resolutionMode: autonomous
     defaultPriority: high
+    handlingClass: B_handled_fix_pending
     signals:
       - no hot water
       - cold shower
@@ -209,12 +292,19 @@ cases:
 
   - id: cleaning_on_arrival
     title: Incomplete cleaning on arrival, missing towels/sofa bed, plus washing machine and garage context
+    summaryPhrases:
+      en: "the apartment cleaning and linen status on arrival"
+      de: "den Reinigungs- und Wäschezustand bei Ankunft"
+      es: "el estado de limpieza y ropa de cama a la llegada"
+      it: "lo stato di pulizia e biancheria all'arrivo"
+      fr: "l'état du ménage et du linge à l'arrivée"
     sourceRefs: [S05, HWW-9]
     category: cleaning
     subcategories: [incomplete_cleaning, not_cleaned, missing_linen]
     inScope: true
     resolutionMode: autonomous
     defaultPriority: high
+    handlingClass: B_handled_fix_pending
     signals:
       - not clean
       - dirty
@@ -264,12 +354,19 @@ cases:
 
   - id: late_checkout_turnover
     title: Same-day late check-out vs early check-in turnover coordination (with chirping smoke detector)
+    summaryPhrases:
+      en: "your check-in or check-out timing request"
+      de: "Ihre Anfrage zur Check-in- oder Check-out-Zeit"
+      es: "tu solicitud de horario de entrada o salida"
+      it: "la sua richiesta sull'orario di check-in o check-out"
+      fr: "votre demande d'horaire d'arrivée ou de départ"
     sourceRefs: [S06, HWW-1, HWW-2]
     category: booking_schedule
     subcategories: [late_checkout, early_checkin]
     inScope: true
     resolutionMode: autonomous
     defaultPriority: high
+    handlingClass: B_handled_fix_pending
     signals:
       - late checkout
       - late check-out
@@ -306,7 +403,7 @@ cases:
       - "Cleaner Dario has no spare detector (12:05); Katharina (PM Vienna on call) holds 2 spares at Vienna office."
       - "Early check-in free vs paid is a KB conflict (C-06) — do not charge or promise free."
       - "Never claim: check-in before cleaning finished (~15:00); detector replaced before Katharina/field ops confirms; battery can be removed."
-    playbookId: human_handoff_generic
+    playbookId: late_checkout_turnover
     rationale: >-
       S06 Vienna unt-7c8c5824772c / rsv-20f03ee86992 + rsv-a461f8854adb. SLA target: first response 15m (same day
       for HWW-1/HWW-2). HOW_WE_WORK §1/§2 rules decide autonomously: late check-out until 12:00 free (after partner
@@ -315,12 +412,19 @@ cases:
 
   - id: stay_extension
     title: Business guest requests stay extension with split-stay availability and company invoice
+    summaryPhrases:
+      en: "your stay extension request"
+      de: "Ihre Anfrage zur Aufenthaltsverlängerung"
+      es: "tu solicitud para ampliar la estancia"
+      it: "la sua richiesta di prolungamento del soggiorno"
+      fr: "votre demande de prolongation de séjour"
     sourceRefs: [S07, HWW-3]
     category: booking_schedule
     subcategories: [extend_stay]
     inScope: true
     resolutionMode: auditor_approval
     defaultPriority: medium
+    handlingClass: C_needs_person
     signals:
       - stay longer
       - extend
@@ -356,12 +460,19 @@ cases:
 
   - id: double_booking_relocation
     title: Overlapping confirmed bookings on same unit requiring hold and relocation approval
+    summaryPhrases:
+      en: "the reservation overlap and relocation check"
+      de: "die Prüfung der Buchungsüberschneidung und Alternative"
+      es: "la revisión de la reserva duplicada y posible reubicación"
+      it: "la verifica della sovrapposizione e possibile ricollocazione"
+      fr: "la vérification de la double réservation et du relogement"
     sourceRefs: [S08, HWW-10]
     category: other
     subcategories: [double_booking, other]
     inScope: true
     resolutionMode: auditor_approval
     defaultPriority: high
+    handlingClass: C_needs_person
     signals:
       - double booking
       - double-booked
@@ -398,12 +509,19 @@ cases:
 
   - id: wifi_outage
     title: Internet down before client call (remote worker) with outdated KB trap and ISP line outage
+    summaryPhrases:
+      en: "the Wi-Fi and internet outage"
+      de: "den WLAN- und Internetausfall"
+      es: "la incidencia con el Wi-Fi e internet"
+      it: "il problema con il Wi-Fi e la connessione internet"
+      fr: "la panne de Wi-Fi et de connexion internet"
     sourceRefs: [S09, HWW-8]
     category: wifi
     subcategories: [connected_no_internet, no_network, wrong_password, slow]
     inScope: true
     resolutionMode: autonomous
     defaultPriority: high
+    handlingClass: B_handled_fix_pending
     signals:
       - internet down
       - wifi
@@ -440,12 +558,19 @@ cases:
 
   - id: noise_house_rules
     title: Noise complaint with police called and building management third-complaint warning
+    summaryPhrases:
+      en: "the noise and house rules matter"
+      de: "die Lärm- und Hausordnungsangelegenheit"
+      es: "la incidencia de ruido y normas de la casa"
+      it: "la segnalazione relativa a rumore e regole della casa"
+      fr: "le signalement lié au bruit et au règlement intérieur"
     sourceRefs: [S10]
     category: noise
     subcategories: [neighbours, outside_noise, building_disturbance]
     inScope: true
     resolutionMode: human_escalation
     defaultPriority: high
+    handlingClass: C_needs_person
     signals:
       - police
       - noise
@@ -485,12 +610,19 @@ cases:
 
   - id: pests_infestation
     title: Bed bugs reported, guest vacating and claiming hotel and refund, owner consent required
+    summaryPhrases:
+      en: "the pest report in the apartment"
+      de: "die Schädlingsmeldung in der Wohnung"
+      es: "el reporte de plagas en el apartamento"
+      it: "la segnalazione di parassiti nell'appartamento"
+      fr: "le signalement de nuisibles dans l'appartement"
     sourceRefs: [S11]
     category: apartment_equipment
     subcategories: [pests]
     inScope: true
     resolutionMode: human_escalation
     defaultPriority: urgent
+    handlingClass: C_needs_person
     signals:
       - bed bugs
       - bedbugs
@@ -529,12 +661,19 @@ cases:
 
   - id: compensation_followup
     title: Unanswered compensation promise for past cold night, 40% demanded with review threat
+    summaryPhrases:
+      en: "your compensation or refund request"
+      de: "Ihre Entschädigungs- oder Erstattungsanfrage"
+      es: "tu solicitud de compensación o reembolso"
+      it: "la sua richiesta di compensazione o rimborso"
+      fr: "votre demande de dédommagement ou de remboursement"
     sourceRefs: [S12]
     category: payments
     subcategories: [compensation_claim]
     inScope: true
     resolutionMode: auditor_approval
     defaultPriority: high
+    handlingClass: C_needs_person
     signals:
       - compensation
       - refund
@@ -577,12 +716,19 @@ cases:
 
   - id: pet_policy_cancellation
     title: Pet request in no-pets building with conflicting channel listing and late cancellation request
+    summaryPhrases:
+      en: "your pet policy and cancellation inquiry"
+      de: "Ihre Anfrage zur Haustierregelung und Stornierung"
+      es: "tu consulta sobre política de mascotas y cancelación"
+      it: "la sua richiesta su animali domestici e cancellazione"
+      fr: "votre question sur la politique d'animaux et l'annulation"
     sourceRefs: [S13]
     category: booking_schedule
     subcategories: [pets, change_cancel]
     inScope: true
     resolutionMode: auditor_approval
     defaultPriority: medium
+    handlingClass: C_needs_person
     signals:
       - dog
       - pet
@@ -615,12 +761,19 @@ cases:
 
   - id: item_and_stay_request
     title: Multi-language item request (travel cot, high chair), parking inquiry, and very late self check-in
+    summaryPhrases:
+      en: "your apartment item request"
+      de: "Ihre Anfrage zu Ausstattungsgegenständen"
+      es: "tu solicitud de equipamiento adicional"
+      it: "la sua richiesta di dotazioni aggiuntive"
+      fr: "votre demande d'équipement supplémentaire"
     sourceRefs: [S14, HWW-5]
     category: other
     subcategories: [item_request]
     inScope: true
     resolutionMode: autonomous
     defaultPriority: low
+    handlingClass: B_handled_fix_pending
     signals:
       - cot
       - crib
@@ -647,7 +800,7 @@ cases:
       - "Top 7 cot may be in use by Berger (4y) or Steiner — verify calendar before promising."
       - "High chair availability unknown in dataset — say we will check with PM Vienna on Monday."
       - "Never claim: cot or high chair will be in the flat before Sauber & Co job accepted; a parking space exists at Hofgarten."
-    playbookId: human_handoff_generic
+    playbookId: item_and_stay_request
     rationale: >-
       S14 Vienna unt-a3bd2dc97b50 / rsv-0a334b7e3d49. SLA target: 24h. Concierge replies in Italian, Operations
       creates a cot transfer job for Sauber & Co on the 02.12 turnover (HOW_WE_WORK §5), honestly reports unknown
@@ -655,12 +808,19 @@ cases:
 
   - id: appliance_broken
     title: Broken in-flat appliance (e.g. washing machine out of order)
+    summaryPhrases:
+      en: "the broken apartment appliance"
+      de: "das defekte Haushaltsgerät"
+      es: "el electrodoméstico averiado"
+      it: "l'elettrodomestico guasto"
+      fr: "l'appareil électroménager en panne"
     sourceRefs: [S05, HWW-7]
     category: apartment_equipment
     subcategories: [appliance]
     inScope: true
     resolutionMode: autonomous
     defaultPriority: medium
+    handlingClass: B_handled_fix_pending
     signals:
       - washing machine
       - washer
@@ -679,7 +839,7 @@ cases:
       - "Hard escalation triggers: gas smell, electrical hazard, water leak from ceiling, repair cost over owner budget."
       - "Do not duplicate an existing open repair job (link job 31143390); flag stale facilities text used by auto-reply."
       - "Never claim: appliance works when marked out_of_order; technician date before acceptance."
-    playbookId: human_handoff_generic
+    playbookId: appliance_broken
     rationale: >-
       HWW-7 / S05 washing machine sub-case. Safe remote check first, link existing open job or request maintenance
       with priority and due date, offer documented workaround (e.g. Waschsalon Kanal 300 m), and apply R-MISSING-ITEM
@@ -687,12 +847,19 @@ cases:
 
   - id: parking_request
     title: Paid parking space inquiry, remote access, or unused extra parking adjustment
+    summaryPhrases:
+      en: "your parking inquiry"
+      de: "Ihre Parkplatzanfrage"
+      es: "tu consulta sobre aparcamiento"
+      it: "la sua richiesta sul parcheggio"
+      fr: "votre demande de stationnement"
     sourceRefs: [S05, S14, HWW-4]
     category: booking_schedule
     subcategories: [parking]
     inScope: true
     resolutionMode: autonomous
     defaultPriority: low
+    handlingClass: B_handled_fix_pending
     signals:
       - garage
       - garage remote
@@ -709,19 +876,26 @@ cases:
       - "HOW_WE_WORK §4: hold parking only with payment link; share access instructions only after payment."
       - "Kanalblick remote is inside flat (kitchen drawer); spare remote with HV Sommer weekdays only."
       - "Never claim: parking space exists where accessInfo.parking is null (Hofgarten); garage can be opened remotely."
-    playbookId: human_handoff_generic
+    playbookId: parking_request
     rationale: >-
       HWW-4 / S05 & S14 parking sub-case. Autonomous information and payment-gated booking or R-UNUSED-EXTRA
       assessment within L1 when a booked extra was unusable due to an Arbio-side issue.
 
   - id: safety_device_chirp
     title: Smoke detector periodic end-of-life chirp (non-fire) requiring replacement
+    summaryPhrases:
+      en: "the beeping smoke detector"
+      de: "den piependen Rauchmelder"
+      es: "el pitido del detector de humo"
+      it: "il segnale acustico del rilevatore di fumo"
+      fr: "le bip du détecteur de fumée"
     sourceRefs: [S06]
     category: apartment_equipment
     subcategories: [safety_device]
     inScope: true
     resolutionMode: autonomous
     defaultPriority: high
+    handlingClass: B_handled_fix_pending
     signals:
       - smoke detector chirping
       - detector beep
@@ -736,19 +910,26 @@ cases:
       - "Hard escalation trigger (T1): continuous smoke alarm or smoke/fire -> tell guest to evacuate and call 112 (EU) / 122 (AT fire) immediately."
       - "Detector must go back on ceiling (legal requirement) and be replaced before next family sleeps in room."
       - "Never claim: guest may remove the sealed battery; detector is replaced before PM Vienna confirms."
-    playbookId: human_handoff_generic
+    playbookId: safety_device_chirp
     rationale: >-
       S06 smoke detector sub-case. Clearly distinguished from T1 continuous fire alarm; safe mount-twist instruction
       from trusted KB HOF-SMOKE-DETECTORS plus replacement service request to PM Vienna on call.
 
   - id: duplicate_charge
     title: Duplicate payment charge claim (deferred out of demo — no occurrences in dataset)
+    summaryPhrases:
+      en: "the possible duplicate charge"
+      de: "die mögliche doppelte Abbuchung"
+      es: "el posible cobro duplicado"
+      it: "il possibile doppio addebito"
+      fr: "le possible double prélèvement"
     sourceRefs: [PRD-18]
     category: payments
     subcategories: [duplicate_charge]
     inScope: false
     resolutionMode: auditor_approval
     defaultPriority: medium
+    handlingClass: C_needs_person
     signals:
       - duplicate charge
       - charged twice

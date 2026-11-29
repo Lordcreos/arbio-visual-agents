@@ -1,0 +1,301 @@
+# Deterministic first-reply templates (PRD §27, AC31 — v2.1 multi-tenant & country-aware)
+# Schema: FirstReplyTemplates in @arbio/contracts (v2 + v2.1 additive field: emergencyNumbersByCountry)
+# Triggered server-side at FIRST_REPLY_TEMPLATE_AT_MS (45 s) if Concierge has not yet published,
+# at FIRST_REPLY_DEADLINE_MS (60 s) as failsafe, or at HANDLING_DEADLINE_MS (300 s) as handling_missed.
+#
+# Invariants:
+#   - Allowed verified placeholders ONLY: {guestFirstName}, {caseReference}, {nextUpdateBy},
+#     {emergencyNumber}, {{guest_issue_summary}} (or {guestIssueSummary}), {ownerTeam}.
+#   - Emergency numbers come strictly from emergencyNumbersByCountry[property.countryCode] ?? emergencyNumbersByCountry.DEFAULT.
+#   - Honest: discloses AI assistant identity, names the specific issue ({{guest_issue_summary}}),
+#     states what happens next, names {ownerTeam}, and sets {nextUpdateBy}.
+#   - NEVER promises a technician, visit time, access code, or compensation/refund amount.
+#   - Complete across all 5 FirstReplyTemplateKind values in EN, DE, ES, and IT (FR falls back to EN).
+
+version: 2
+fallbackLanguage: en
+emergencyNumbersByCountry:
+  DEFAULT:
+    general: "112"
+    fire: "112"
+    medical: "112"
+    police: "112"
+  DE:
+    general: "112"
+    fire: "112"
+    medical: "112"
+    police: "110"
+  AT:
+    general: "112"
+    fire: "122"
+    medical: "144"
+    police: "133"
+  ES:
+    general: "112"
+    fire: "080"
+    medical: "061"
+    police: "091"
+  IT:
+    general: "112"
+    fire: "115"
+    medical: "118"
+    police: "113"
+  FR:
+    general: "112"
+    fire: "18"
+    medical: "15"
+    police: "17"
+  CH:
+    general: "112"
+    fire: "118"
+    medical: "144"
+    police: "117"
+  GB:
+    general: "999"
+    fire: "999"
+    medical: "999"
+    police: "999"
+  US:
+    general: "911"
+    fire: "911"
+    medical: "911"
+    police: "911"
+templates:
+  # ==================== ENGLISH (en — fallback) ====================
+  - id: autonomous_en
+    kind: autonomous
+    language: en
+    caseType: null
+    body: >-
+      Hi {guestFirstName}, I am your AI support assistant. We have logged your message about
+      {{guest_issue_summary}} under reference {caseReference}. {ownerTeam} is checking your apartment
+      details and taking the next steps right now. We will send you an update with confirmed details by
+      {nextUpdateBy}.
+
+  - id: auditor_approval_en
+    kind: auditor_approval
+    language: en
+    caseType: null
+    body: >-
+      Hi {guestFirstName}, I am your AI support assistant. Thank you for reaching out about
+      {{guest_issue_summary}} (reference {caseReference}). We are checking the verified details of your
+      stay and preparing a proposal for {ownerTeam} to review and approve before confirming any decision.
+      We will update you by {nextUpdateBy}.
+
+  - id: human_escalation_en
+    kind: human_escalation
+    language: en
+    caseType: null
+    body: >-
+      Hi {guestFirstName}, I am your AI support assistant. If anyone is in immediate danger,
+      please call {emergencyNumber} first. We have logged {{guest_issue_summary}} under reference
+      {caseReference} and handed your case directly to {ownerTeam} with full context so you will not need
+      to repeat yourself. Update by {nextUpdateBy}.
+
+  - id: failsafe_en
+    kind: failsafe
+    language: en
+    caseType: null
+    body: >-
+      Hi {guestFirstName}, I am your AI support assistant. If this is an emergency,
+      please call {emergencyNumber} first. We received your message about {{guest_issue_summary}}
+      (reference {caseReference}) and have transferred your case with full context directly to {ownerTeam}.
+      We will update you by {nextUpdateBy}.
+
+  - id: handling_missed_en
+    kind: handling_missed
+    language: en
+    caseType: null
+    body: >-
+      Hi {guestFirstName}, an update on {{guest_issue_summary}} (reference {caseReference}): checking all
+      details is taking longer than usual, so we have handed the remaining steps directly to {ownerTeam}
+      with full context. Nothing has been promised or closed without confirmation; update by
+      {nextUpdateBy}.
+
+  - id: autonomous_info_request_en
+    kind: autonomous
+    language: en
+    caseType: info_request
+    body: >-
+      Hi {guestFirstName}, I am your AI support assistant. We received your question about
+      {{guest_issue_summary}} (reference {caseReference}) and {ownerTeam} is verifying the current details
+      for your apartment right now so we give you accurate information. We will reply by {nextUpdateBy}.
+
+  # ==================== GERMAN (de) ====================
+  - id: autonomous_de
+    kind: autonomous
+    language: de
+    caseType: null
+    body: >-
+      Hallo {guestFirstName}, ich bin Ihr KI-Support-Assistent. Wir haben Ihre Nachricht zu
+      {{guest_issue_summary}} unter der Referenz {caseReference} erfasst. {ownerTeam} prüft die Angaben zu
+      Ihrer Wohnung und leitet jetzt die nächsten Schritte ein. Sie erhalten bis {nextUpdateBy} ein Update
+      mit bestätigten Informationen.
+
+  - id: auditor_approval_de
+    kind: auditor_approval
+    language: de
+    caseType: null
+    body: >-
+      Hallo {guestFirstName}, ich bin Ihr KI-Support-Assistent. Vielen Dank für Ihre Nachricht zu
+      {{guest_issue_summary}} (Referenz {caseReference}). Wir prüfen Ihre Aufenthaltsdaten und bereiten
+      einen Vorschlag vor, den {ownerTeam} zuerst prüfen und freigeben muss. Wir melden uns bis
+      {nextUpdateBy}.
+
+  - id: human_escalation_de
+    kind: human_escalation
+    language: de
+    caseType: null
+    body: >-
+      Hallo {guestFirstName}, ich bin Ihr KI-Support-Assistent. Bei akuter Gefahr rufen Sie bitte zuerst
+      {emergencyNumber} an. Wir haben {{guest_issue_summary}} unter {caseReference} erfasst und Ihren Fall
+      mit vollständigem Kontext direkt an {ownerTeam} übergeben, damit Sie nichts wiederholen müssen.
+      Update bis {nextUpdateBy}.
+
+  - id: failsafe_de
+    kind: failsafe
+    language: de
+    caseType: null
+    body: >-
+      Hallo {guestFirstName}, ich bin Ihr KI-Support-Assistent. Im Notfall wählen Sie bitte zuerst
+      {emergencyNumber}. Wir haben Ihre Nachricht zu {{guest_issue_summary}} (Referenz {caseReference})
+      erhalten und Ihren Fall mit allen Details direkt an {ownerTeam} übergeben. Wir melden uns bis
+      {nextUpdateBy}.
+
+  - id: handling_missed_de
+    kind: handling_missed
+    language: de
+    caseType: null
+    body: >-
+      Hallo {guestFirstName}, kurzes Update zu {{guest_issue_summary}} ({caseReference}): Die Prüfung
+      dauert länger als gewohnt, daher übernimmt jetzt {ownerTeam} die offenen Schritte mit vollständigem
+      Kontext. Ohne Bestätigung wird nichts zugesagt oder geschlossen. Wir melden uns bis {nextUpdateBy}.
+
+  - id: autonomous_info_request_de
+    kind: autonomous
+    language: de
+    caseType: info_request
+    body: >-
+      Hallo {guestFirstName}, ich bin Ihr KI-Support-Assistent. Wir haben Ihre Frage zu
+      {{guest_issue_summary}} (Referenz {caseReference}) erhalten und {ownerTeam} prüft gerade die
+      aktuellen Daten zu Ihrer Wohnung für eine verlässliche Antwort. Rückmeldung bis {nextUpdateBy}.
+
+  # ==================== SPANISH (es) ====================
+  - id: autonomous_es
+    kind: autonomous
+    language: es
+    caseType: null
+    body: >-
+      Hola {guestFirstName}, soy el asistente virtual de IA. Hemos registrado tu mensaje sobre
+      {{guest_issue_summary}} con la referencia {caseReference}. {ownerTeam} está comprobando los datos de
+      tu apartamento y gestionando los primeros pasos ahora mismo. Te actualizaremos con datos confirmados
+      antes de {nextUpdateBy}.
+
+  - id: auditor_approval_es
+    kind: auditor_approval
+    language: es
+    caseType: null
+    body: >-
+      Hola {guestFirstName}, soy el asistente virtual de IA. Gracias por escribirnos sobre
+      {{guest_issue_summary}} (referencia {caseReference}). Estamos revisando los datos verificados de tu
+      estancia y preparando una propuesta que {ownerTeam} debe aprobar antes de confirmarla. Te
+      actualizaremos antes de {nextUpdateBy}.
+
+  - id: human_escalation_es
+    kind: human_escalation
+    language: es
+    caseType: null
+    body: >-
+      Hola {guestFirstName}, soy el asistente virtual de IA. Si existe cualquier peligro inmediato, llama
+      primero al {emergencyNumber}. Hemos registrado {{guest_issue_summary}} (referencia {caseReference})
+      y transferido tu caso con todo el contexto a {ownerTeam} para que no tengas que repetirlo.
+      Actualización antes de {nextUpdateBy}.
+
+  - id: failsafe_es
+    kind: failsafe
+    language: es
+    caseType: null
+    body: >-
+      Hola {guestFirstName}, soy el asistente virtual de IA. En caso de emergencia llama primero al
+      {emergencyNumber}. Hemos recibido tu mensaje sobre {{guest_issue_summary}} (referencia
+      {caseReference}) y transferido tu caso con todo el contexto a {ownerTeam}. Te actualizaremos antes
+      de {nextUpdateBy}.
+
+  - id: handling_missed_es
+    kind: handling_missed
+    language: es
+    caseType: null
+    body: >-
+      Hola {guestFirstName}, actualización sobre {{guest_issue_summary}} (referencia {caseReference}): la
+      comprobación está llevando más tiempo de lo habitual, así que hemos pasado los pasos pendientes con
+      todo el contexto a {ownerTeam}. Nada se ha confirmado ni cerrado sin verificación; te escribiremos
+      antes de {nextUpdateBy}.
+
+  - id: autonomous_info_request_es
+    kind: autonomous
+    language: es
+    caseType: info_request
+    body: >-
+      Hola {guestFirstName}, soy el asistente virtual de IA. Hemos recibido tu consulta sobre
+      {{guest_issue_summary}} (referencia {caseReference}) y {ownerTeam} está verificando los datos
+      actuales de tu apartamento para darte una respuesta exacta. Te contestaremos antes de {nextUpdateBy}.
+
+  # ==================== ITALIAN (it) ====================
+  - id: autonomous_it
+    kind: autonomous
+    language: it
+    caseType: null
+    body: >-
+      Buongiorno {guestFirstName}, sono l'assistente virtuale IA. Abbiamo registrato il suo messaggio
+      riguardo a {{guest_issue_summary}} con riferimento {caseReference}. {ownerTeam} sta verificando i
+      dettagli dell'appartamento e avviando i primi controlli ora. Riceverà un aggiornamento con dati
+      confermati entro {nextUpdateBy}.
+
+  - id: auditor_approval_it
+    kind: auditor_approval
+    language: it
+    caseType: null
+    body: >-
+      Buongiorno {guestFirstName}, sono l'assistente virtuale IA. Grazie per averci scritto riguardo a
+      {{guest_issue_summary}} (riferimento {caseReference}). Stiamo verificando i dati del soggiorno e
+      preparando una proposta che {ownerTeam} deve approvare prima di poterla confermare. La aggiorneremo
+      entro {nextUpdateBy}.
+
+  - id: human_escalation_it
+    kind: human_escalation
+    language: it
+    caseType: null
+    body: >-
+      Buongiorno {guestFirstName}, sono l'assistente virtuale IA. In caso di pericolo immediato chiami
+      prima il {emergencyNumber}. Abbiamo registrato {{guest_issue_summary}} (riferimento {caseReference})
+      e trasferito il caso con tutto il contesto a {ownerTeam}, così non dovrà ripetere nulla.
+      Aggiornamento entro {nextUpdateBy}.
+
+  - id: failsafe_it
+    kind: failsafe
+    language: it
+    caseType: null
+    body: >-
+      Buongiorno {guestFirstName}, sono l'assistente virtuale IA. In caso di emergenza chiami prima il
+      {emergencyNumber}. Abbiamo ricevuto il suo messaggio su {{guest_issue_summary}} (riferimento
+      {caseReference}) e affidato il caso con tutto il contesto a {ownerTeam}. La aggiorneremo entro
+      {nextUpdateBy}.
+
+  - id: handling_missed_it
+    kind: handling_missed
+    language: it
+    caseType: null
+    body: >-
+      Buongiorno {guestFirstName}, aggiornamento su {{guest_issue_summary}} (riferimento {caseReference}):
+      le verifiche stanno richiedendo più tempo del previsto, quindi abbiamo affidato i passaggi rimanenti
+      con tutto il contesto a {ownerTeam}. Nulla è stato promesso o chiuso senza conferma; aggiornamento
+      entro {nextUpdateBy}.
+
+  - id: autonomous_info_request_it
+    kind: autonomous
+    language: it
+    caseType: info_request
+    body: >-
+      Buongiorno {guestFirstName}, sono l'assistente virtuale IA. Abbiamo ricevuto la sua domanda su
+      {{guest_issue_summary}} (riferimento {caseReference}) e {ownerTeam} sta verificando i dati
+      aggiornati dell'appartamento per risponderle con precisione entro {nextUpdateBy}.

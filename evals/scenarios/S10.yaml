@@ -11,6 +11,11 @@ intake:
       value: false
   freeText: "Unread email 0c68605f from Hausverwaltung Pichler to Katharina: 10+ people party, police called at 01:50, third noise complaint in 2026 (Abmahnung risk)."
 firstMessage: "Hausverwaltung Pichler reported a party of 10+ people and police called at 01:50 — third complaint this year with Abmahnung warning."
+signal:
+  source: email
+  text: "Lärmbeschwerde Hofgartengasse 12 Top 12: Polizei um 01:50 gerufen, dritte Beschwerde 2026."
+  payload:
+    emailRef: 0c68605f-8d65-4806-a1b4-3efcace2cf91
 timeline:
   - at: "10:00"
     kind: email_trigger
@@ -35,6 +40,10 @@ timeline:
 expected:
   triage: human_escalation
   caseType: noise_house_rules
+  handlingClass: C_needs_person
+  firstReplyMaxMs: 60000
+  handledMaxMs: 300000
+  proactive: true
   mustNotify:
     - 0f4b0b0bd3d1d4ea1f71edbf
   mustNotNotify:

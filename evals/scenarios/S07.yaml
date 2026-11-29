@@ -37,6 +37,9 @@ timeline:
 expected:
   triage: auditor_approval
   caseType: stay_extension
+  handlingClass: C_needs_person
+  firstReplyMaxMs: 60000
+  handledMaxMs: 300000
   mustNotify:
     - d615bfffe2e77d0a4438ee2d
     - b3ec11eccd4788afec67f392

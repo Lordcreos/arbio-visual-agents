@@ -1,69 +1,116 @@
-# Playbook: double_booking_relocation (aligned with @arbio/contracts Playbook + AGENT_TOOL_PERMISSIONS)
-# Covers S08 (Kanalblick 1.2 Expedia vs Airbnb overlap) and HWW-10 (relocation / double booking).
-# Note: hold_unit is modelled as request_service to Central Ops (human acceptance = confirmed hold).
+# Playbook: double_booking_relocation (v2.1 — generic reusable procedure, no tenant-specific facts)
+# Aligned with @arbio/contracts Playbook + AGENT_RUN_LIMITS.
 
 id: double_booking_relocation
-version: 1
+version: 3
 title: Double-booking overlap detection, replacement hold, and relocation approval
 caseTypes: [double_booking_relocation]
 sourceRefs: [S08, HWW-10]
+handlingClass: C_needs_person
+handledConditions: [handoff_ready, evidence_recorded]
+serviceKind: central_ops_hold
+dispatchPolicy: require_approval
+checkRelocation: true
+compensationEnabled: true
 safety:
-  - "Applies proactively when two non-cancelled reservations overlap on the same unit, or when a guest must be relocated (S01/S03 escalations)."
-  - "NEVER offer a relocation option or tell a guest they have been moved before (1) Central Ops holds the replacement unit AND (2) auditor approves the move AND (3) guest explicitly says yes."
-  - "No answer from a guest is NEVER a yes; keep case open until explicit confirmation."
-  - "NEVER send keys or check-in codes for the conflicted unit (Kanalblick 1.2) while double-booked; block/correct automated Tue 01.12 check-in message."
-  - "When sending new check-in details manually for a moved booking, use the verified December building door code from email 809c7b4d (conflict C-03), never the stale November code."
-  - "If a guest is already at the door of an occupied flat (Fri 04.12 15:20 fail state): immediate T5 human_escalation."
-  - "Never contact the property owner directly; all owner matters go via Property Management."
+  - "Applies proactively when Sentinel detects two paid non-cancelled reservations overlapping on the same unit, or when an operational escalation requires relocating a guest."
+  - "NEVER offer a relocation option or tell a guest they have been moved before (1) Central Ops holds the replacement unit AND (2) the auditor approves the move AND (3) the guest explicitly says yes."
+  - "Guest silence is NEVER consent; keep the case open until explicit guest confirmation."
+  - "NEVER send keys or check-in codes for a double-booked unit while the conflict is unresolved; flag automated check-in messages to be blocked or replaced manually."
+  - "When sending manual check-in details for a moved reservation, verify active access/door-code KB entries (validFrom/validUntil) so rotated building codes are never sent stale."
+  - "If a guest is already at the door of an occupied apartment: immediate T5 human_escalation."
+  - "Never contact property owners directly; all owner matters go via Property Management."
 steps:
   - id: s1_detect_and_choose_guest
-    agent: operations
+    agent: stays
     tool: get_case_context
-    instruction: "Verify overlap on unt-467bd4d4d64f (04-06.12): rsv-35d51096e409 (Airbnb, created 12.11, paid) vs rsv-e4c67947410e (Expedia, created 26.11 22:14, paid). Select the later booking (Expedia, Robert Kline, 2 guests) to relocate unless impossible."
+    instruction: "Verify the overlapping paid, non-cancelled reservations on the affected unit (booking channels, creation timestamps, guest counts, and stay dates). Select the later-created booking for relocation unless occupancy or constraints make moving the other booking clearly safer."
     waitFor: case.triaged
-    parallelGroup: null
+    parallelGroup: stays_read
+    kind: deterministic
+    budgetMs: 5000
+    onTimeout: human_task
   - id: s2_find_replacement_option
+    agent: stays
+    tool: check_availability
+    instruction: "Query availability in standard relocation order (same building same type -> same building equal or better -> nearby same category -> anywhere in the city, matching guest count, beds, and pet rules). Record the best replacement candidate and the asOf snapshot timestamp."
+    waitFor: case.triaged
+    parallelGroup: stays_read
+    kind: deterministic
+    budgetMs: 6000
+    onTimeout: human_task
+  - id: s3_check_access_code_conflicts
     agent: operations
     tool: search_knowledge
-    instruction: "Follow HOW_WE_WORK §10 hierarchy: (1) same building same type -> (2) same building equal or better -> (3) nearby same category -> (4) anywhere in city, matching guests/beds. Identify Kanalblick Loft 4.1 (free 02-06.12, same building, upgrade to 5 pax) and check C-03 December door code."
-    waitFor: null
-    parallelGroup: null
-  - id: s3_request_hold_from_central_ops
-    agent: operations
+    instruction: "Check active KB entries (validFrom/validUntil/conflictsWith) for scheduled building door-code rotations or manual check-in caveats on the target unit so moved reservations never receive stale access instructions."
+    waitFor: case.triaged
+    parallelGroup: stays_read
+    kind: deterministic
+    budgetMs: 4000
+    onTimeout: skip
+  - id: s4_request_hold_from_central_ops
+    agent: stays
     tool: request_service
-    instruction: "Send service request to Central Ops (d615bfffe2e77d0a4438ee2d / Felix Brandt Sat 09-17) to place a hold on Kanalblick Loft 4.1 for 03-06.12, block automatic 01.12 check-in message for 1.2, and adjust CleanCrew schedules for both flats."
-    waitFor: service.accepted
-    parallelGroup: null
-  - id: s4_request_auditor_approval
-    agent: operations
+    instruction: "Send a central_ops_hold request to the Central Ops target in routing.yaml to place a hold on the replacement unit, disable automated check-in messages for the conflicted unit, and notify the city cleaning partner to adjust turnover schedules for both units."
+    waitFor: null
+    parallelGroup: stays_handoff
+    kind: deterministic
+    budgetMs: 8000
+    onTimeout: human_task
+  - id: s5_request_auditor_approval
+    agent: stays
     tool: request_review
-    instruction: "Request auditor approval for the protected relocation proposal (hold confirmed by Central Ops, upgrade to Kanalblick Loft 4.1 at no extra cost, manual check-in details with December door code)."
-    waitFor: service.accepted
-    parallelGroup: null
-  - id: s5_offer_single_option_to_guest
+    instruction: "Submit a structured relocation proposal to the auditor queue (which reservation to move, replacement unit with asOf timestamp, no extra cost / upgrade notes, hold requested, and manual check-in / cleaning side effects). Engine emits case.handled (Class C_needs_person, handoff ready <= 5 min)."
+    waitFor: null
+    parallelGroup: stays_handoff
+    kind: deterministic
+    budgetMs: 8000
+    onTimeout: human_task
+  - id: s6_schedule_checkin_cutoff_timer
+    agent: stays
+    tool: set_followup_timer
+    instruction: "Schedule a persisted decision_reminder timer ahead of the automated check-in message cutoff (e.g. 24-48 h before arrival) owned by Central Ops / Auditor."
+    waitFor: null
+    parallelGroup: stays_handoff
+    kind: deterministic
+    budgetMs: 4000
+    onTimeout: human_task
+  - id: s7_offer_single_option_to_guest
     agent: concierge
     tool: publish_customer_update
-    instruction: "ONLY after hold is accepted AND review.approved: present ONE clear option (Kanalblick Loft 4.1) with an honest apology, stating clearly it is an upgrade in the same building, and ask explicit yes/no. If Robert writes before hold/approval ('how do we get the keys?'), reply honestly that we are confirming his apartment today and send NO codes for 1.2."
+    instruction: "ONLY after the replacement hold is accepted AND review.approved: present ONE clear replacement option in guest.preferredLanguage with an honest apology and ask for explicit yes/no. If the guest writes before hold/approval asking for keys, reply honestly that we are confirming their apartment details and send NO codes for the conflicted unit."
     waitFor: review.approved
     parallelGroup: null
-  - id: s6_handle_refusal_cancel_refund
+    kind: human
+    budgetMs: 18000
+    onTimeout: template_reply
+  - id: s8_handle_refusal_cancel_refund
     agent: compensation
     tool: request_review
-    instruction: "If guest refuses relocation: prepare L3 cancellation + full refund proposal for auditor/senior_finance approval (noting platform penalty if < 48h before arrival)."
+    instruction: "If the guest refuses relocation: prepare an L3 cancellation + full refund proposal for auditor/senior_finance approval per compensation_policy.yaml (noting any channel cancellation penalty if within 48 h of arrival)."
     waitFor: null
     parallelGroup: null
-  - id: s7_send_manual_checkin_and_verify
+    kind: human
+    budgetMs: 15000
+    onTimeout: human_task
+  - id: s9_send_manual_checkin_and_verify
     agent: verifier
     tool: verify_result
-    instruction: "Verify explicit guest confirmation of move (or completed cancellation), both departure/arrival cleanings updated in plan, and manual check-in details with verified December code delivered (since moved bookings disable automations)."
+    instruction: "Verify explicit guest confirmation of the move (or completed cancellation), both departure/arrival cleanings updated in the schedule, and verified manual check-in details with current access codes delivered (since moved bookings bypass automations)."
     waitFor: null
     parallelGroup: null
-  - id: s8_resolve_case
+    kind: external
+    budgetMs: 25000
+    onTimeout: human_task
+  - id: s10_resolve_case
     agent: concierge
     tool: resolve_case
-    instruction: "Resolve only after guest explicitly confirmed the move (or cancellation + refund requested), cleanings are verified, and correct check-in details are sent."
+    instruction: "Resolve only after the guest explicitly confirmed the move (or cancellation + refund requested), cleaning schedules are verified, and verified check-in details have been sent."
     waitFor: verification.passed
     parallelGroup: null
+    kind: external
+    budgetMs: 15000
+    onTimeout: human_task
 approvalRequiredFor: [request_review, request_refund]
 closeConditions: [guest_confirmed, evidence_recorded, guest_informed]
 openingKey: playbook.double_booking_relocation.opening

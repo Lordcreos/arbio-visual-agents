@@ -1,0 +1,106 @@
+# Playbook: late_checkout_turnover (v2.1 — generic reusable procedure, no tenant-specific facts)
+# Aligned with @arbio/contracts Playbook + AGENT_RUN_LIMITS.
+
+id: late_checkout_turnover
+version: 2
+title: Same-day late check-out and early check-in turnover coordination
+caseTypes: [late_checkout_turnover]
+sourceRefs: [S06, HWW-1, HWW-2]
+handlingClass: B_handled_fix_pending
+handledConditions: [requests_dispatched, followup_scheduled, guest_informed]
+serviceKind: cleaning_partner
+dispatchPolicy: auto
+checkRelocation: false
+compensationEnabled: false
+safety:
+  - "Always compute the real turnover window via get_turnover_window (using the unit's actual expected cleaning duration and latest partner updates). Never approve a late check-out without shifting the cleaning job and verifying the next arrival."
+  - "Never promise an early check-in time before cleaning is completed and confirmed."
+  - "If KB/policy records conflict on whether early check-in is free or paid: NEVER charge a fee and NEVER promise free early check-in; route any fee dispute to the auditor."
+  - "Paid afternoon late check-out on a same-day turnover requires auditor_approval (T6), a calendar block, and confirmed payment before extending access."
+  - "If a concurrent safety issue is mentioned (e.g. a chirping smoke detector), handle it safely (never remove a sealed battery; continuous fire alarm -> T1 local emergency services)."
+  - "Never confirm a shifted cleaning time until the cleaning partner records service.accepted."
+steps:
+  - id: s1_compute_turnover_window
+    agent: stays
+    tool: get_turnover_window
+    instruction: "Read the departing guest's check-out time, scheduled cleaning job (and any newer cleaning-partner time update), unit expected cleaning duration, and arriving guest's ETA. Determine the exact latest feasible check-out and earliest realistic check-in."
+    waitFor: case.triaged
+    parallelGroup: null
+    kind: deterministic
+    budgetMs: 5000
+    onTimeout: human_task
+  - id: s2_first_reply_realistic
+    agent: concierge
+    tool: publish_customer_update
+    instruction: "Within 45 s (purpose=first_reply) in guest.preferredLanguage: state honestly what the verified turnover window allows (declining times that do not fit), share verified luggage-storage options from trusted KB if available, and state clearly if we are confirming a cleaning-time shift with the cleaning partner."
+    waitFor: null
+    parallelGroup: null
+    kind: model
+    budgetMs: 18000
+    onTimeout: template_reply
+  - id: s3_check_kb_conflicts
+    agent: stays
+    tool: search_knowledge
+    instruction: "Check active unit/property KB entries for latest cleaning-start updates, early check-in fee conflicts, unpaid arrival extras (such as pet fees), and personal access-code expiry windows."
+    waitFor: null
+    parallelGroup: stays_and_ops
+    kind: deterministic
+    budgetMs: 5000
+    onTimeout: skip
+  - id: s4_request_cleaning_coordination
+    agent: stays
+    tool: request_service
+    instruction: "Dispatch a cleaning_partner request to the city's cleaning partner in routing.yaml (within their operating hours) to confirm or shift the exact cleaning start time (never shift check-out without shifting cleaning), and notify Central Ops if an access-code window must be extended."
+    waitFor: null
+    parallelGroup: stays_and_ops
+    kind: deterministic
+    budgetMs: 8000
+    onTimeout: human_task
+  - id: s5_check_concurrent_unit_issues
+    agent: operations
+    tool: lookup_related_cases
+    instruction: "Check open cases on the same unit (such as a chirping safety device or pending maintenance) so the turnover does not send the arriving guest into an unresolved issue."
+    waitFor: null
+    parallelGroup: stays_and_ops
+    kind: deterministic
+    budgetMs: 5000
+    onTimeout: skip
+  - id: s6_schedule_partner_followup
+    agent: stays
+    tool: set_followup_timer
+    instruction: "Schedule a persisted provider_check follow-up timer (30 min, or ahead of the departing check-out cutoff) owned by stays / Guest Communication so partner confirmation is never missed."
+    waitFor: null
+    parallelGroup: stays_and_ops
+    kind: deterministic
+    budgetMs: 4000
+    onTimeout: human_task
+  - id: s7_verify_turnover_handling
+    agent: verifier
+    tool: verify_result
+    instruction: "Verify (target.type=handling): turnover duration was respected, no unconfirmed cleaning shift or early check-in was promised, fee-conflict rules were respected, and a follow-up timer exists if partner confirmation is pending."
+    waitFor: null
+    parallelGroup: null
+    kind: model
+    budgetMs: 25000
+    onTimeout: human_task
+  - id: s8_publish_handled_update
+    agent: concierge
+    tool: publish_customer_update
+    instruction: "Send a consolidated update (purpose=handled) with exact current status, next update time, and any verified luggage or arrival notes. Engine emits case.handled (Class B if waiting on partner; Class A if cleanly declined with nothing pending)."
+    waitFor: verification.passed
+    parallelGroup: null
+    kind: model
+    budgetMs: 15000
+    onTimeout: template_reply
+  - id: s9_resolve_after_partner_confirm
+    agent: concierge
+    tool: resolve_case
+    instruction: "Close once the cleaning partner records service.accepted (or the request was cleanly declined with no pending action) and both departing and arriving guests are informed of verified times."
+    waitFor: service.accepted
+    parallelGroup: null
+    kind: external
+    budgetMs: 15000
+    onTimeout: human_task
+approvalRequiredFor: [request_review, request_refund]
+closeConditions: [guest_informed, evidence_recorded, requests_dispatched]
+openingKey: playbook.late_checkout_turnover.opening

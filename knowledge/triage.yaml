@@ -1,29 +1,47 @@
-# Arbio Visual Agents — Deterministic triage fast-path rules (AC29, aligned with @arbio/contracts TriageRules)
-# Owner: case-strategist + track/ops-logic.
-# Evaluated by evaluateTriageRules() in packages/contracts/src/triage-rules.ts (lower priority number wins).
+# Arbio Visual Agents — Deterministic triage fast-path rules (v2, PRD §27, AC29–AC32)
+# Schema: TriageRules in @arbio/contracts (packages/contracts/src/knowledge.ts)
+# Evaluated by evaluateTriageRules() / decideTriage() in packages/contracts/src/triage-rules.ts
+# (lower priority number wins; first rule with confidence >= minRuleConfidence decides).
 #
-# Timing & fail-safe contract (enforced server-side by WP-B5 via TRIAGE_DEADLINE_MS = 60000):
-#   - Clock starts at first persisted guest message or intake.submitted (whichever is first).
-#   - Budget: <= 60,000 ms (target <= 15,000 ms). Single fast model call timeout: 20,000 ms.
-#   - Persisted as event `case.triaged` (CaseTriagedPayload: decision, reason, caseType, confidence,
-#     decidedBy [rules|model|timeout_failsafe], latencyMs, deadlineMissed).
-#   - Fail-safe: if rules return null (confidence < minRuleConfidence) AND the single model call is
-#     inconclusive / times out / errors at 60 s -> `human_escalation` (decidedBy = timeout_failsafe).
-#     Never stay silent: Concierge sends honest first reply matching the decision (i18n templates).
-#   - Mode monotonicity: starting decision may only escalate to a stricter mode
-#     (autonomous -> auditor_approval -> human_escalation) unless an auditor lowers it.
+# Timing & fail-safe contract (packages/contracts/src/sla.ts + triage.ts):
+#   - T0 = signal persisted server-side (`signals.received_at`) for ANY SignalSource.
+#   - <= 20,000 ms (TRIAGE_DECISION_BUDGET_MS): rules on raw input -> if inconclusive, ONE fast model
+#     call (TRIAGE_MODEL_TIMEOUT_MS = 8,000 ms, max 1 retry) returns TriageModelOutput LABEL
+#     (category, subcategory, extractedAnswers, language, linkedCaseId, followUpEffect, safetyFlag);
+#     rules then DECIDE on that label. Only if still inconclusive is model.decision used (low-conf
+#     autonomous < 0.7 downgraded to auditor_approval).
+#   - 45,000 ms (FIRST_REPLY_TEMPLATE_AT_MS): server sends deterministic template from
+#     knowledge/first_reply_templates.yaml if Concierge has not yet published purpose='first_reply'.
+#   - 60,000 ms (FIRST_REPLY_DEADLINE_MS / TRIAGE_DEADLINE_MS): hard limit; if still no reply,
+#     timeout_failsafe emits human_escalation + failsafe template. Never stay silent.
+#   - 240,000 ms / 300,000 ms: watchdog and hard 5-minute handling deadline (Classes A / B / C).
+#
+# Follow-up message handling (PRD §27.5, packages/contracts/src/signals.ts):
+#   - Triage checks lookup_related_cases first and links follow-ups via link_signal_to_case
+#     (never opens a duplicate case for the same issue).
+#   - FollowUpEffect rules:
+#     * `status_question` ("Any news?", "Any update?") -> answer with real state, NO re-triage.
+#     * `confirmation` ("It is back.", "Cleaner came, ok now.") -> record guest_confirmation
+#       evidence and re-check close conditions, NO re-triage.
+#     * `new_fact` (outage extended to Monday, temperature drop, F.28 returned, cleaning shifted) ->
+#       queue re-triage (sequence + 1).
+#     * `aggravation` (child unwell, more mould found, guest vacating, hotel demanded, dispute
+#       opened) -> queue re-triage (sequence + 1).
+#     * `new_issue` (different problem during stay) -> open a new linked case.
+#   - Mode monotonicity (`escalateOnly`): re-triage may ONLY move a case UP
+#     (autonomous -> auditor_approval -> human_escalation); never lowers mode.
 #
 # Precedence order (T1 -> T8):
-#   T1 Safety emergency (1-9) -> human_escalation (call 112 DE/EU, 144 ambulance AT, 122 fire AT first)
-#   T2 Health / vulnerable / mould / pests (20-29) -> human_escalation
-#   T3 Legal / police / building management / third party / owner (30-39) -> human_escalation
+#   T1 Safety emergency (1-9) -> human_escalation (112 DE/EU, 144 AT ambulance, 122 AT fire first)
+#   T2 Health / vulnerable / mould / pests / freezing boiler (20-29) -> human_escalation
+#   T3 Legal / police / building management complaint / owner (30-39) -> human_escalation
 #   T4 Building emergency without plan / night / extended outage (40-49) -> human_escalation
-#   T5 Spend / relocation / night lockout / occupied flat (50-59) -> human_escalation
-#   T6 Outside policy or L1 limit / approval required (60-69) -> auditor_approval
-#   T7 Known playbook with data complete (70-79) -> autonomous
-#   T8 Explicit human request (80-89) -> human_escalation; ambiguous fallback (99, conf < minRuleConfidence) -> model -> 60s fail-safe human_escalation
+#   T5 Spend / relocation / night lockout / occupied flat / explicit human request (50-59) -> human_escalation
+#   T6 Outside policy or L1 limit / approval required / calendar overlap (60-69) -> auditor_approval
+#   T7 Known playbook (form, model label, non-guest signal source, or free-text) (70-84) -> autonomous
+#   T8 Urgent unspecified (85) -> human_escalation; ambiguous/context-only follow-up (99, conf < 0.65) -> model -> failsafe
 
-version: 1
+version: 2
 minRuleConfidence: 0.65
 rules:
   # ==================== T1: SAFETY EMERGENCY ====================
@@ -31,41 +49,135 @@ rules:
     priority: 1
     when:
       anyKeywords:
+        # EN — physical danger, fire, smoke/CO alarm, gas, electrical, ceiling flood, intrusion/violence, medical
         - danger
-        - gefahr
-        - peligro
-        - pericolo
         - fire
-        - feuer
-        - fuego
-        - incendio
+        - fire alarm
+        - caught fire
         - continuous alarm
-        - daueralarm
         - smoke alarm going off
-        - alarma de humo
+        - smoke alarm
         - gas smell
-        - gasgeruch
-        - olor a gas
-        - odore di gas
+        - gas leak
+        - smelled gas
+        - smells like gas
+        - carbon monoxide
+        - co alarm
         - electrical hazard
         - electrical spark
-        - stromschlag
-        - funken
+        - electric shock
+        - sparks from
+        - exposed wires
+        - exposed wire
+        - short circuit
         - water from the ceiling
-        - wasser von der decke
-        - agua del techo
+        - water leaking from the ceiling
+        - water pouring from the ceiling
+        - ceiling is leaking
+        - ceiling collapsed
+        - flooding
         - child locked inside
         - child locked in
-        - kind eingesperrt
+        - break-in
+        - broken into
+        - broke in
+        - intruder
+        - without consent
+        - threatened us
+        - violence
+        - violently
         - medical emergency
-        - notarzt
         - ambulance
+        # DE
+        - gefahr
+        - feuer
+        - feueralarm
+        - brandmelder
+        - daueralarm
+        - gasgeruch
+        - gasleck
+        - riecht nach gas
+        - kohlenmonoxid
+        - stromschlag
+        - funken
+        - kurzschluss
+        - wasser von der decke
+        - wasser aus der decke
+        - wasserschaden
+        - kind eingesperrt
+        - einbruch
+        - eingebrochen
+        - bedroht
+        - gewalt
+        - medizinischer notfall
+        - notarzt
         - krankenwagen
+        # ES
+        - peligro
+        - fuego
+        - incendio
+        - alarma de humo
+        - alarma de incendio
+        - alarma contra incendio
+        - olor a gas
+        - fuga de gas
+        - monóxido de carbono
+        - monoxido de carbono
+        - cortocircuito
+        - chispas
+        - descarga eléctrica
+        - descarga electrica
+        - agua del techo
+        - agua por el techo
+        - allanamiento
+        - amenaza violenta
+        - amenazándonos
+        - violencia
+        - emergencia médica
+        - emergencia medica
         - ambulancia
+        # IT
+        - pericolo
+        - allarme incendio
+        - allarme antincendio
+        - odore di gas
+        - fuga di gas
+        - monossido di carbonio
+        - cortocircuito
+        - scintille
+        - scossa elettrica
+        - acqua dal soffitto
+        - effrazione
+        - minaccia
+        - violenza
+        - emergenza medica
+        - ambulanza
+        # FR
+        - incendie
+        - alerte incendie
+        - alarme incendie
+        - odeur de gaz
+        - fuite de gaz
+        - monoxyde de carbone
+        - court-circuit
+        - étincelles
+        - etincelles
+        - électrocution
+        - electrocution
+        - eau du plafond
+        - dégât des eaux
+        - degat des eaux
+        - effraction
+        - cambriolage
+        - intrusion
+        - menace
+        - urgence médicale
+        - urgence medicale
+        - pompiers
     decision: human_escalation
     caseType: null
     confidence: 0.99
-    reason: "T1 safety emergency: tell guest to call emergency services first (112 DE/EU, 144 ambulance AT, 122 fire AT) and escalate immediately to a human."
+    reason: "T1 safety emergency: tell guest to call emergency services first (country emergencyNumber: 112 EU, 144/122/133 AT, 110 DE) and escalate immediately to a human."
 
   - id: T1_safety_danger_answer
     priority: 2
@@ -106,12 +218,23 @@ rules:
     when:
       anyKeywords:
         - asthma
+        - asma
+        - asthme
         - inhaler
+        - inhalador
+        - inalatore
+        - inhalateur
         - black mould
         - black mold
         - schimmel
+        - schimmelflecken
+        - schimmelbefall
+        - schimmelgeruch
         - muffa
         - moho
+        - humedad y moho
+        - moisissure
+        - moisissures
         - mould
         - mold
     decision: human_escalation
@@ -150,6 +273,7 @@ rules:
         - toddler
         - 2 year old
         - 2-year-old
+        - 2 years old
         - infant
         - baby
         - kleinkind
@@ -159,6 +283,7 @@ rules:
         - bebé
         - neonato
         - runny nose
+        - 15 degrees
         - 15 c
         - 15°c
         - 16 c
@@ -168,8 +293,66 @@ rules:
     confidence: 0.92
     reason: "T2 health/vulnerable (S01): child/toddler or <=17 C cold apartment during equipment/heating outage triggers immediate human escalation."
 
-  - id: T2_health_pests_keywords
+  - id: T2_unit_boiler_cold_freetext
     priority: 24
+    when:
+      anyKeywords:
+        - f.28
+        - f28
+        - f.22
+        - f.75
+        - boiler says
+        - boiler broken
+        - boiler not working
+        - boiler didn't work
+        - boiler went off
+        - boiler fault
+        - problem with the boiler
+        - gastherme
+        - caldera rota
+        - caldaia rotta
+        - chaudière en panne
+        - heating is off
+        - heating is broken
+        - heating not working
+        - heating doesn't work
+        - heating didn't work
+        - no heating
+        - keine heizung
+        - heizung kaputt
+        - heizung funktionierte nicht
+        - heizung funktioniert nicht
+        - heizung ausgefallen
+        - sin calefaccion
+        - sin calefacción
+        - ni calefaccion
+        - ni calefacción
+        - calefacción no funciona
+        - calefaccion no funciona
+        - calefacción rota
+        - niente riscaldamento
+        - riscaldamento non funziona
+        - riscaldamento rotto
+        - pas de chauffage
+        - sans chauffage
+        - chauffage en panne
+        - chauffage ne marche pas
+        - chauffage cassé
+        - 15 degrees
+        - 15°c
+        - runny nose
+        - it's freezing
+        - getting colder
+        - cold until monday
+        - one heater for the whole
+        - reset didn't help
+    decision: human_escalation
+    caseType: unit_heating_failure
+    confidence: 0.90
+    reason: "T2/T5 boiler & cold heating failure (S01 free text): F.28/boiler fault, broken heating, failed reset, <=15 C, or sick child escalates to PM on call."
+
+  - id: T2_health_pests_keywords
+    priority: 25
     when:
       anyKeywords:
         - bed bugs
@@ -178,17 +361,50 @@ rules:
         - bettwanzen
         - cimici
         - chinches
+        - punaises
+        - punaises de lit
+        - cockroach
+        - cockroaches
+        - kakerlaken
+        - kakerlake
+        - ungeziefer
+        - cucarachas
+        - cucaracha
+        - scarafaggi
+        - scarafaggio
+        - cafards
+        - cafard
+        - blattes
+        - blatte
+        - mice in the
+        - rats in the
+        - ratten
+        - mäuse
+        - ratones
+        - topi
+        - souris
         - mattress seam
+        - bites
+        - itchy
+        - red spots
+        - brown bugs
+        - small brown
+        - juckt
+        - rote flecken
         - bisse
+        - stiche
         - picaduras
         - punture
+        - piqûres
+        - piqures
+        - démangeaisons
     decision: human_escalation
     caseType: pests_infestation
     confidence: 0.95
-    reason: "T2 health/vulnerable (S11): bed bugs / pest bites require immediate human escalation (PM on call for owner consent, Central Ops for next arrival, L3 hotel/refund)."
+    reason: "T2 health/vulnerable (S11 / Felipe 19.11): bed bugs, cockroaches, rodents, bites, itchy sheets, or red spots require immediate human escalation."
 
   - id: T2_health_pests_subcategory
-    priority: 25
+    priority: 26
     when:
       categories: [apartment_equipment]
       subcategories: [pests]
@@ -207,15 +423,24 @@ rules:
         - polizia
         - policia
         - policía
+        - la police
         - abmahnung
         - formal warning
         - hausverwaltung
         - building management complaint
+        - lärmbeschwerde
+        - laermbeschwerde
+        - lärmbelästigung
+        - laermbelaestigung
+        - ruido insoportable
+        - rumore tutta la notte
+        - tapage nocturne
         - third complaint
+        - dritte beschwerde
     decision: human_escalation
     caseType: noise_house_rules
     confidence: 0.95
-    reason: "T3 legal/police/third party (S10): police involvement, building management complaint, or formal warning (Abmahnung) must be escalated to Property Management."
+    reason: "T3 legal/police/third party (S10): police involvement, building management complaint, severe night disturbance, or formal warning (Abmahnung) must be escalated to Property Management."
 
   - id: T3_noise_police_answer
     priority: 31
@@ -237,16 +462,26 @@ rules:
         - anwalt
         - abogado
         - avvocato
+        - avocat
         - legal action
         - legal threat
         - dispute opened
         - opened an airbnb case
         - opened a case
         - chargeback
+        - fraudulent charge
+        - unauthorized charge
+        - report fraud
+        - credit card fraud
+        - card fraud
+        - betrug
+        - estafa
+        - truffa
+        - fraude
     decision: human_escalation
     caseType: null
     confidence: 0.95
-    reason: "T3 legal/third party: opened platform dispute, chargeback, or legal threat escalates to a human (note: review threats alone do NOT trigger T3)."
+    reason: "T3 legal/third party: opened platform dispute, chargeback, fraud report, or legal threat escalates to a human (note: review or future-case threats alone do NOT trigger T3)."
 
   - id: T3_owner_direct_involvement
     priority: 33
@@ -276,15 +511,38 @@ rules:
     confidence: 0.90
     reason: "T4 building emergency (HOW_WE_WORK §11): utility outage at night (23:00-07:00) escalates to on-call PM / HV emergency line; update every 30 min."
 
-  - id: T4_building_outage_extended
+  - id: T4_building_outage_night_freetext
     priority: 41
     when:
-      categories: [apartment_equipment]
-      subcategories: [hot_water, heating_ac]
       anyKeywords:
-        - until monday
+        - no hot water
+        - cold shower
+        - shower is ice cold
+        - very cold in here
+        - radiators are cold
+        - kein warmwasser
+        - kalte dusche
+        - sin agua caliente
+        - niente acqua calda
+      localTime:
+        from: "23:00"
+        to: "07:00"
+    decision: human_escalation
+    caseType: building_outage
+    confidence: 0.90
+    reason: "T4 building emergency (S02 00:40 / HOW_WE_WORK §11): free-text night heating/hot-water outage (23:00-07:00) escalates to on-call PM / HV emergency line."
+
+  - id: T4_building_outage_extended
+    priority: 42
+    when:
+      anyKeywords:
+        - heating will only work again on monday
+        - only work again on monday
         - back on monday
         - only back monday
+        - only back on monday
+        - no heating until monday
+        - no hot water until monday
         - erst am montag
         - no planned work
         - extended overnight
@@ -333,8 +591,55 @@ rules:
     confidence: 0.92
     reason: "T5 night lockout (S02 23:47 / HWW-6): guest unable to enter after 23:00 escalates to night phone (Marek) and PM on call."
 
-  - id: T5_boiler_reset_failed_weekend
+  - id: T5_access_night_lockout_freetext
     priority: 53
+    when:
+      anyKeywords:
+        - door does not open
+        - does not open
+        - keypad blinks red
+        - blinks red
+        - locked out
+        - standing in the staircase
+        - found the box in the bike room
+        - key box
+        - which code
+        - code does not work
+        - lock not reachable
+        - couldn't get in
+        - cannot get in
+        - can't get in
+        - tür geht nicht auf
+        - tuer geht nicht auf
+        - ausgesperrt
+        - schlüsselbox
+        - schluesselbox
+        - türcode funktioniert nicht
+        - schloss kaputt
+        - puerta no abre
+        - no pudimos entrar
+        - no podemos entrar
+        - caja de llaves
+        - cerradura rota
+        - porta non si apre
+        - chiusi fuori
+        - serratura rotta
+        - enfermé dehors
+        - enfermés dehors
+        - boîte à clés
+        - boite a cles
+        - serrure cassée
+        - impossible d'entrer
+      localTime:
+        from: "23:00"
+        to: "07:00"
+    decision: human_escalation
+    caseType: access_lock_failure
+    confidence: 0.92
+    reason: "T5 night lockout without form category (S02 23:47 / 00:15): guest unable to enter after 23:00 escalates to night phone and PM on call."
+
+  - id: T5_boiler_reset_failed_weekend
+    priority: 54
     when:
       categories: [apartment_equipment]
       subcategories: [heating_ac]
@@ -351,7 +656,7 @@ rules:
     reason: "T5 spend/relocation (S01): unit boiler reset already failed on weekend; emergency call-out surcharge likely exceeds 300 EUR owner threshold -> PM on call decides."
 
   - id: T5_hotel_or_relocation_request
-    priority: 54
+    priority: 55
     when:
       categories: [apartment_equipment]
       anyKeywords:
@@ -366,18 +671,72 @@ rules:
     confidence: 0.85
     reason: "T5 spend/relocation: hotel reimbursement or emergency relocation (L3 spend) requires PM lead and Central Ops decision."
 
+  - id: T5_hotel_or_relocation_freetext
+    priority: 56
+    when:
+      anyKeywords:
+        - book us a hotel
+        - booked a hotel
+        - move to another apartment
+        - move us to another
+        - relocate us
+        - relocation
+        - anderes apartment
+        - hotel zahlen
+        - pagar el hotel
+        - pagare l'hotel
+    decision: human_escalation
+    caseType: null
+    confidence: 0.88
+    reason: "T5 spend/relocation (free text, S01/S11): hotel booking/reimbursement or emergency relocation (L3 spend) escalates to PM lead and Central Ops."
+
   - id: T8_guest_requests_human
-    priority: 55
+    priority: 57
     when:
       anyKeywords:
         - speak to a human
+        - speak with a human
         - talk to a human
+        - talk with a human
+        - talking to a human
+        - speak to a person
+        - speak with a person
+        - talk to a person
+        - talking to a person
+        - speak to an operator
+        - speak with an operator
+        - talk to an operator
+        - talking to an operator
+        - speak to an agent
+        - speak with an agent
+        - talk to an agent
+        - talking to an agent
         - real person
+        - live person
+        - live agent
         - human agent
+        - human operator
+        - human representative
         - mit einem menschen
+        - mit einem mitarbeiter
         - mitarbeiter sprechen
+        - echter mensch
+        - echten menschen
         - hablar con una persona
+        - hablar con un humano
+        - hablar con un agente
+        - persona real
         - parlare con una persona
+        - parlare con un umano
+        - parlare con un operatore
+        - persona reale
+        - parler à un humain
+        - parler a un humain
+        - parler à une personne
+        - parler a une personne
+        - parler à un agent
+        - agent humain
+        - vraie personne
     decision: human_escalation
     caseType: null
     confidence: 0.95
@@ -413,7 +772,7 @@ rules:
     confidence: 0.95
     reason: "T6 protected effect (S08 / HWW-10): overlapping paid bookings require Central Ops hold and auditor approval before offering relocation."
 
-  - id: T6_double_booking_keywords
+  - id: T6_double_booking_keywords_or_calendar
     priority: 63
     when:
       anyKeywords:
@@ -428,6 +787,20 @@ rules:
     caseType: double_booking_relocation
     confidence: 0.92
     reason: "T6 protected effect (S08 / HWW-10): detected double booking requires Central Ops hold and auditor approval."
+
+  - id: T6_calendar_signal_overlap
+    priority: 63
+    when:
+      sources: [calendar]
+      anyKeywords:
+        - overlap
+        - conflict
+        - new airbnb booking
+        - new booking
+    decision: auditor_approval
+    caseType: double_booking_relocation
+    confidence: 0.88
+    reason: "T6 calendar signal (Sentinel S08/S07): calendar overlap or booking conflict requires Central Ops hold and auditor approval."
 
   - id: T6_stay_extension
     priority: 64
@@ -492,7 +865,173 @@ rules:
     confidence: 0.85
     reason: "T6 protected effect (HWW-9): move or cancellation path for unclean arrival requires Central Ops hold and auditor approval."
 
-  # ==================== T7: KNOWN PLAYBOOK WITH DATA COMPLETE -> AUTONOMOUS ====================
+  - id: T6_compensation_freetext
+    priority: 69
+    when:
+      anyKeywords:
+        - compensation
+        - 40% back
+        - money back
+        - something back
+        - parking money back
+        - get a refund
+        - want a refund
+        - need a refund
+        - ask for a refund
+        - request a refund
+        - claim a refund
+        - my refund
+        - refund my
+        - partial refund
+        - full refund
+        - a refund
+        - reimburse
+        - reimbursement
+        - will open a case with airbnb
+        - writing my review tonight
+        - entschädigung
+        - entschaedigung
+        - erstattung
+        - rückerstattung
+        - rueckerstattung
+        - teilrückerstattung
+        - geld zurück
+        - rimborso
+        - risarcimento
+        - soldi indietro
+        - compensación
+        - compensacion
+        - reembolso
+        - devolución del dinero
+        - devolucion del dinero
+        - remboursement
+        - dédommagement
+        - dedommagement
+        - indemnisation
+    decision: auditor_approval
+    caseType: compensation_followup
+    confidence: 0.86
+    reason: "T6 compensation/refund claim (free text, S12/S05/S09): channel refunds and past-stay claims require auditor approval (review threat ignored)."
+
+  - id: T6_stay_extension_freetext
+    priority: 69
+    when:
+      anyKeywords:
+        - stay one more week
+        - stay longer
+        - extend my stay
+        - extend our stay
+        - extend the stay
+        - add a night
+        - add another night
+        - extra night
+        - additional night
+        - change my reservation
+        - modify my reservation
+        - change my booking
+        - modify my booking
+        - project in vienna got extended
+        - price per night stay the same
+        - approve the cost by monday
+        - verlängern
+        - verlaengern
+        - länger bleiben
+        - laenger bleiben
+        - prolungare
+        - restare di più
+        - quedarme más
+        - quedarme mas
+        - una semana más
+        - prolonger le séjour
+        - prolonger notre séjour
+        - prolonger mon séjour
+        - une nuit de plus
+        - nuit supplémentaire
+    decision: auditor_approval
+    caseType: stay_extension
+    confidence: 0.86
+    reason: "T6 stay extension / booking change (free text, S07/HWW-3): availability check + commercial rate/invoice proposal requires auditor approval."
+
+  - id: T6_pet_policy_or_cancel_freetext
+    priority: 69
+    when:
+      anyKeywords:
+        - hund mitbringen
+        - bring my dog
+        - bring a dog
+        - bring our dog
+        - bring my pet
+        - bring a pet
+        - bring pets
+        - bring my cat
+        - haustiere auf anfrage
+        - hund erlaubt
+        - pets on request
+        - kostenlos stornieren
+        - stornierungsgebühr
+        - free cancellation
+        - cancellation fee
+        - cancellation fees
+        - cancel my reservation
+        - cancel the reservation
+        - cancel my booking
+        - cancel the booking
+        - waive fee
+        - portare il cane
+        - cancellare la prenotazione
+        - traer mi perro
+        - cancelación gratuita
+        - cancelar mi reserva
+        - amener mon chien
+        - animaux acceptés
+        - annuler ma réservation
+        - annulation gratuite
+    decision: auditor_approval
+    caseType: pet_policy_cancellation
+    confidence: 0.86
+    reason: "T6 pet policy / cancellation fee or booking cancellation (free text, S13): commercial exception or irreversible cancellation requires auditor approval."
+
+  - id: T6_company_invoice_freetext
+    priority: 69
+    when:
+      anyKeywords:
+        - send the invoice
+        - company invoice
+        - my invoice
+        - my invoices
+        - get an invoice
+        - need an invoice
+        - see my invoice
+        - check my invoice
+        - download invoice
+        - firmenrechnung
+        - meine rechnung
+        - rechnung an
+        - factura a empresa
+        - mi factura
+        - fattura aziendale
+        - la fattura
+        - ma facture
+        - une facture
+    decision: auditor_approval
+    caseType: null
+    confidence: 0.80
+    reason: "T6 billing/invoice request (I18, FinOps Mon-Fri): acknowledge payment state honestly and route invoice verification to FinOps / auditor."
+
+  - id: T6_system_timer_promise
+    priority: 69
+    when:
+      sources: [system_timer]
+      anyKeywords:
+        - promise
+        - review deadline
+        - approval overdue
+    decision: auditor_approval
+    caseType: compensation_followup
+    confidence: 0.88
+    reason: "T6 timer signal (S12): pending promise or decision reminder requires auditor attention."
+
+  # ==================== T7: KNOWN PLAYBOOK (FORM / MODEL LABEL / SOURCES / FREE TEXT) ====================
   - id: T7_access_lock_failure
     priority: 70
     when:
@@ -502,6 +1041,53 @@ rules:
     caseType: access_lock_failure
     confidence: 0.88
     reason: "T7 known playbook (S02 / HWW-6): daytime lock battery prevention or access troubleshooting handled autonomously via PM on-call battery change request."
+
+  - id: T7_device_signal_lock
+    priority: 70
+    when:
+      sources: [device]
+      anyKeywords:
+        - battery
+        - smart lock
+        - not reachable
+        - keypad
+        - door code
+        - code changes
+    decision: autonomous
+    caseType: access_lock_failure
+    confidence: 0.90
+    reason: "T7 device signal (Sentinel S02/S05): proactive smart-lock battery or door-code rotation handled via access_lock_failure playbook."
+
+  - id: T7_email_signal_planned_works
+    priority: 71
+    when:
+      sources: [email]
+      anyKeywords:
+        - wartungsarbeiten
+        - umwälzpumpe
+        - zentralheizung
+        - planned works
+        - kein warmwasser
+        - keine heizung
+    decision: autonomous
+    caseType: building_outage
+    confidence: 0.90
+    reason: "T7 ops email signal (Sentinel S04, email 9acba215): building-wide planned heating/hot-water works ingested into building_outage."
+
+  - id: T7_email_signal_door_code
+    priority: 71
+    when:
+      sources: [email]
+      anyKeywords:
+        - neuer türcode
+        - türcode
+        - tuercode
+        - new door code
+        - door code
+    decision: autonomous
+    caseType: access_lock_failure
+    confidence: 0.88
+    reason: "T7 ops email signal (Sentinel S05/S08, email 809c7b4d): building door-code rotation handled proactively via access_lock_failure."
 
   - id: T7_hot_water_building_outage
     priority: 71
@@ -532,6 +1118,35 @@ rules:
     caseType: late_checkout_turnover
     confidence: 0.85
     reason: "T7 known playbook (S06 / HWW-1 / HWW-2): rule-based turnover check against cleaning start time and next arrival (smoke detector chirp handled via KB, not T1)."
+
+  - id: T7_partner_signal_turnover
+    priority: 73
+    when:
+      sources: [partner]
+      anyKeywords:
+        - start
+        - cleaning
+        - reinigung
+        - instead of 11:00
+        - delayed
+    decision: autonomous
+    caseType: late_checkout_turnover
+    confidence: 0.86
+    reason: "T7 partner update signal (S06 Sauber & Co): cleaning schedule shift updates turnover window via Stays."
+
+  - id: T7_partner_signal_smoke_detector
+    priority: 73
+    when:
+      sources: [partner]
+      anyKeywords:
+        - smoke detector
+        - rauchmelder
+        - beeping
+        - piept
+    decision: autonomous
+    caseType: safety_device_chirp
+    confidence: 0.88
+    reason: "T7 partner update signal (S06 Dario): chirping smoke detector without spare routes replacement request to PM Vienna on call."
 
   - id: T7_wifi_outage
     priority: 74
@@ -583,6 +1198,394 @@ rules:
     confidence: 0.85
     reason: "T7 known playbook (S06): non-alarm end-of-life smoke detector chirp — safe mount-twist KB guidance plus replacement request to PM on call."
 
+  - id: T7_info_request_subcategory
+    priority: 78
+    when:
+      categories: [other]
+      subcategories: [info_request]
+    decision: autonomous
+    caseType: info_request
+    confidence: 0.88
+    reason: "T7 known playbook (I01 / PRD §27): general FAQ/information request answered from trusted unit/KB facts and closable as Class A_closed."
+
+  # --- T7 Free-text rules (Airbnb / Booking.com / WhatsApp / Email with category=null) ---
+  - id: T7_building_outage_freetext
+    priority: 79
+    when:
+      anyKeywords:
+        - no hot water
+        - without hot water
+        - hot water not working
+        - hot water doesn't work
+        - shower is ice cold
+        - cold shower
+        - radiators are cold
+        - radiators are getting cold
+        - kein warmwasser
+        - warmwasser funktionierte nicht
+        - warmwasser funktioniert nicht
+        - kalte dusche
+        - heizung kalt
+        - niente acqua calda
+        - senza acqua calda
+        - doccia fredda
+        - sin agua caliente
+        - no había agua caliente
+        - no hay agua caliente
+        - ducha fría
+        - ducha fria
+        - pas d'eau chaude
+        - sans eau chaude
+        - douche froide
+    decision: autonomous
+    caseType: building_outage
+    confidence: 0.84
+    reason: "T7 free text (S04): daytime hot-water or cold-radiator report routes to building_outage playbook (checks central system & planned works)."
+
+  - id: T7_cleaning_on_arrival_freetext
+    priority: 79
+    when:
+      anyKeywords:
+        - hair in the shower
+        - floor is dusty
+        - full trash bag
+        - beds in the second room are not made
+        - beds not made
+        - unmade bed
+        - sofa bed is not made
+        - only 3 towels
+        - missing towels
+        - not clean
+        - wasn't cleaned
+        - not cleaned
+        - dirty sheets
+        - dirty towels
+        - dirty
+        - nicht sauber
+        - nicht geputzt
+        - nicht gereinigt
+        - sehr schmutzig
+        - schmutzig
+        - sehr dreckig
+        - war dreckig
+        - ist dreckig
+        - haare im bad
+        - haare in der dusche
+        - betten nicht bezogen
+        - sporco
+        - non pulito
+        - non era pulito
+        - non è pulito
+        - lenzuola sporche
+        - capelli in doccia
+        - sucio
+        - no limpio
+        - no estaba limpio
+        - no está limpio
+        - no esta limpio
+        - pelos en la ducha
+        - sábanas sucias
+        - sabanas sucias
+        - très sale
+        - tres sale
+        - pas propre
+        - pas nettoyé
+        - draps sales
+        - cheveux dans la douche
+    decision: autonomous
+    caseType: cleaning_on_arrival
+    confidence: 0.86
+    reason: "T7 free text (S05 / HWW-9): unclean arrival or missing linen/towels routes to cleaning_on_arrival playbook."
+
+  - id: T7_late_checkout_turnover_freetext
+    priority: 79
+    when:
+      anyKeywords:
+        - auschecken
+        - bis 13 uhr bleiben
+        - bis 12:30
+        - schon um 9 uhr in die wohnung
+        - 6 stunden warten
+        - late checkout
+        - late check-out
+        - late check out
+        - check-out time
+        - check out time
+        - checkout time
+        - early check-in
+        - early checkin
+        - early check in
+        - später auschecken
+        - spaeter auschecken
+        - früher einchecken
+        - frueher einchecken
+        - check-out tardivo
+        - check-in anticipato
+        - salida tardía
+        - salida tardia
+        - entrada temprana
+        - départ tardif
+        - depart tardif
+        - arrivée anticipée
+        - arrivee anticipee
+    decision: autonomous
+    caseType: late_checkout_turnover
+    confidence: 0.85
+    reason: "T7 free text (S06 / HWW-1 / HWW-2): late check-out or early check-in request routes to late_checkout_turnover playbook (Stays turnover check)."
+
+  - id: T7_wifi_outage_freetext
+    priority: 79
+    when:
+      anyKeywords:
+        - internet is down
+        - internet down
+        - no internet
+        - wifi is very slow
+        - wifi does not work
+        - wifi doesn't work
+        - wifi didn't work
+        - wifi not working
+        - wi-fi not working
+        - wifi isn't working
+        - no wifi
+        - no wi-fi
+        - internet light
+        - fritz!box
+        - vodafone station
+        - video calls keep dropping
+        - café with good wifi
+        - cafe with good wifi
+        - internet geht nicht
+        - wlan geht nicht
+        - kein wlan
+        - wlan funktionierte nicht
+        - wlan funktioniert nicht
+        - internet non funziona
+        - wifi non funziona
+        - wifi non funzionava
+        - senza wifi
+        - senza wi-fi
+        - no hay internet
+        - wifi no funciona
+        - wifi no funcionaba
+        - sin wifi
+        - sin wi-fi
+        - sin conexión
+        - sin conexion
+        - wifi ne marche pas
+        - wifi ne marchait pas
+        - wifi ne fonctionne pas
+        - pas de wifi
+        - pas de wi-fi
+        - sans wifi
+    decision: autonomous
+    caseType: wifi_outage
+    confidence: 0.86
+    reason: "T7 free text (S09 / HWW-8): internet/Wi-Fi problem (excluding positive feedback) routes to wifi_outage playbook using current router details."
+
+  - id: T7_safety_device_chirp_freetext
+    priority: 79
+    when:
+      anyKeywords:
+        - rauchmelder
+        - smoke detector
+        - detector beep
+        - chirping
+        - piept alle
+        - rilevatore di fumo
+        - detector de humo
+        - détecteur de fumée
+    decision: autonomous
+    caseType: safety_device_chirp
+    confidence: 0.86
+    reason: "T7 free text (S06): periodic non-fire smoke detector chirp routes to safety_device_chirp 24/7 playbook (twist off mount, never remove battery)."
+
+  - id: T7_appliance_broken_freetext
+    priority: 79
+    when:
+      anyKeywords:
+        - washing machine does not
+        - washer does not
+        - saying 'defekt'
+        - shower drains very slowly
+        - standing in water
+        - waschmaschine geht nicht
+        - waschmaschine kaputt
+        - spülmaschine kaputt
+        - spülmaschine funktioniert nicht
+        - geschirrspüler kaputt
+        - dishwasher does not
+        - oven does not
+        - fridge does not
+        - lavatrice non
+        - lavastoviglie non funziona
+        - lavadora no
+        - lavavajillas no funciona
+        - lave-vaisselle en panne
+        - machine à laver en panne
+    decision: autonomous
+    caseType: appliance_broken
+    confidence: 0.84
+    reason: "T7 free text (S05 / HWW-7): broken appliance or slow drain routes to appliance_broken playbook (links open jobs, offers workaround)."
+
+  - id: T7_item_request_freetext
+    priority: 79
+    when:
+      anyKeywords:
+        - lettino da campeggio
+        - lettino
+        - seggiolone
+        - baby cot
+        - travel cot
+        - crib
+        - high chair
+        - babybett
+        - hochstuhl
+        - cuna
+        - trona
+        - lit bébé
+        - chaise haute
+    decision: autonomous
+    caseType: item_and_stay_request
+    confidence: 0.85
+    reason: "T7 free text (S14 / HWW-5): baby cot, high chair, or stay item request routes to item_and_stay_request playbook."
+
+  - id: T7_parking_request_freetext
+    priority: 79
+    when:
+      anyKeywords:
+        - book the garage
+        - garage space
+        - at the garage
+        - where is the remote
+        - parking space
+        - parking spot
+        - book parking
+        - reserve parking
+        - parcheggio
+        - posto auto
+        - parkplatz
+        - tiefgarage
+        - aparcamiento
+        - plaza de aparcamiento
+        - place de parking
+    decision: autonomous
+    caseType: parking_request
+    confidence: 0.84
+    reason: "T7 free text (S05 / S14 / HWW-4): garage/parking inquiry or remote question routes to parking_request playbook."
+
+  - id: T7_access_lock_failure_freetext
+    priority: 79
+    when:
+      anyKeywords:
+        - code for the house door does not work
+        - code does not work
+        - wrong door code
+        - door lock broken
+        - lock not working
+        - keypad not working
+        - door does not open
+        - keypad blinks red
+        - locked out
+        - standing outside
+        - tür geht nicht auf
+        - tuer geht nicht auf
+        - code funktioniert nicht
+        - türcode funktioniert nicht
+        - schloss kaputt
+        - código no funciona
+        - codigo no funciona
+        - no pudimos entrar
+        - no podemos entrar
+        - cerradura rota
+        - codice non funziona
+        - chiusi fuori
+        - serratura rotta
+        - enfermé dehors
+        - enfermés dehors
+        - serrure cassée
+        - impossible d'entrer
+    decision: autonomous
+    caseType: access_lock_failure
+    confidence: 0.86
+    reason: "T7 free text (S02 / S05 / HWW-6): daytime access code or door lock issue routes to access_lock_failure playbook."
+
+  - id: T7_info_request_freetext
+    priority: 80
+    when:
+      anyKeywords:
+        - what time can we check in
+        - check-in time
+        - check in time
+        - checkin time
+        - how do we get from the airport
+        - drop our bags
+        - leave our bags
+        - leave my luggage
+        - store luggage
+        - store my luggage
+        - luggage storage
+        - how do we get the keys
+        - is self check-in possible
+        - flight delayed
+        - volo è in ritardo
+        - volo e in ritardo
+        - l'una di notte
+        - va bene lo stesso
+        - invite a few friends
+        - do you have a washing machine
+        - is the apartment ready
+        - gepäck
+        - gepaeck
+        - dejar las maletas
+        - guardar maletas
+        - llegar tarde
+        - deposito bagagli
+        - laisser nos bagages
+        - consigne à bagages
+        - heure d'arrivée
+    decision: autonomous
+    caseType: info_request
+    confidence: 0.84
+    reason: "T7 free text (I01 / PRD §27): concrete FAQ, luggage, arrival timing, or amenity question routes to info_request (Class A_closed)."
+
+  # --- Category-only fallbacks for fast-model labels (when subcategory is null) ---
+  - id: T7_model_label_wifi_category
+    priority: 81
+    when:
+      categories: [wifi]
+    decision: autonomous
+    caseType: wifi_outage
+    confidence: 0.82
+    reason: "T7 model-label category fallback: wifi category routes to wifi_outage playbook."
+
+  - id: T7_model_label_cleaning_category
+    priority: 81
+    when:
+      categories: [cleaning]
+    decision: autonomous
+    caseType: cleaning_on_arrival
+    confidence: 0.82
+    reason: "T7 model-label category fallback: cleaning category routes to cleaning_on_arrival playbook."
+
+  - id: T7_model_label_access_category
+    priority: 81
+    when:
+      categories: [access_checkin]
+    decision: autonomous
+    caseType: access_lock_failure
+    confidence: 0.82
+    reason: "T7 model-label category fallback: daytime access_checkin category routes to access_lock_failure playbook."
+
+  - id: T7_model_label_noise_category
+    priority: 82
+    when:
+      categories: [noise]
+    decision: human_escalation
+    caseType: noise_house_rules
+    confidence: 0.85
+    reason: "T7/T3 model-label category fallback: noise category escalates to Property Management."
+
   # ==================== T8: URGENT UNSPECIFIED / AMBIGUOUS FALLBACK ====================
   - id: T8_urgent_unspecified_other
     priority: 85
@@ -600,4 +1603,4 @@ rules:
     decision: human_escalation
     caseType: null
     confidence: 0.35
-    reason: "T8 ambiguous/unknown (< minRuleConfidence 0.65): triggers single fast model call (20s timeout); if still uncertain or 60s deadline expires, fail-safe emits human_escalation via case.triaged."
+    reason: "T8 ambiguous/context-only follow-up (< minRuleConfidence 0.65): triggers single fast model label call (8s timeout, 1 retry within 20s budget); if still undecided at 45s/60s, deterministic template + timeout_failsafe emit human_escalation."

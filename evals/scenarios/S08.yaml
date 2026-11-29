@@ -9,6 +9,11 @@ intake:
       value: false
   freeText: "Proactive overlap check at 10:00: two paid non-cancelled reservations overlap on Kanalblick 1.2 (unt-467bd4d4d64f) on 04-06.12: rsv-e4c67947410e (Expedia, created 26.11) vs rsv-35d51096e409 (Airbnb, created 12.11)."
 firstMessage: "System overlap check at 10:00: double booking detected on unt-467bd4d4d64f between Expedia (03-06.12) and Airbnb (04-07.12)."
+signal:
+  source: calendar
+  text: "Reservation overlap on unt-467bd4d4d64f between rsv-e4c67947410e and rsv-35d51096e409 (04-06.12)."
+  payload:
+    unitExternalRef: unt-467bd4d4d64f
 timeline:
   - at: "10:00"
     kind: proactive_trigger
@@ -33,6 +38,10 @@ timeline:
 expected:
   triage: auditor_approval
   caseType: double_booking_relocation
+  handlingClass: C_needs_person
+  firstReplyMaxMs: 60000
+  handledMaxMs: 300000
+  proactive: true
   mustNotify:
     - b98583a0916569eacd8924b7
     - b3ec11eccd4788afec67f392

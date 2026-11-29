@@ -1,0 +1,7 @@
+# Never commit downloaded external datasets or generated JSONL/summary outputs.
+cache/
+out/
+*.csv
+*.csv.gz
+*.jsonl
+*.parquet
