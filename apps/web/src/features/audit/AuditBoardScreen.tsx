@@ -1,9 +1,20 @@
 import './audit.css';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
 import { MotionConfig } from 'motion/react';
-import { Activity, Bot, Columns3, Inbox, ShieldAlert, Table2 } from 'lucide-react';
+import {
+  Activity,
+  Bot,
+  Columns3,
+  Inbox,
+  RotateCcw,
+  Search,
+  ShieldAlert,
+  Table2,
+  X,
+} from 'lucide-react';
 import type { CaseCard } from '@arbio/contracts';
 import { Badge } from '../../components/ui/badge';
+import { Button } from '../../components/ui/Button';
 import { Card } from '../../components/ui/card';
 import { useI18n } from '../../i18n';
 import { cn } from '../../lib/cn';
@@ -17,14 +28,31 @@ import { ErrorBlock, FeedStatusLine, LoadingBlock } from './components/StateView
 import { useAuditBoard } from './hooks/use-audit-board';
 import { useNow } from './hooks/use-now';
 import { agentRoster, useAgentLabels, type AgentKey } from './lib/agents';
+import { useAuditExtrasI18n, type AuditExtraKey } from './lib/audit-extras-i18n';
 import {
   diffBoardSnapshots,
   summarizeBoard,
   type BoardSnapshotSummary,
 } from './lib/board-announcements';
+import {
+  BOARD_FILTER,
+  BOARD_FILTER_ORDER,
+  countByBoardFilter,
+  filterBoardCases,
+  pendingReviewCaseIdSet,
+  type BoardFilter,
+} from './lib/board-filters';
 import { defaultBoardView, presenceByCase, type BoardView } from './lib/board-model';
 import { hasLiveSlaClock } from './lib/handling-timer';
 import { formatList, keys } from './lib/labels';
+
+const FILTER_LABEL_KEY: Readonly<Record<BoardFilter, AuditExtraKey>> = {
+  all: 'toolbar.filter_all',
+  needs_decision: 'toolbar.filter_needs_decision',
+  escalated: 'toolbar.filter_escalated',
+  urgent: 'toolbar.filter_urgent',
+  changed: 'toolbar.filter_changed',
+};
 
 /**
  * /audit — V2 AI Operations CRM & Live Multi-Agent Pointer Board:
@@ -34,7 +62,10 @@ import { formatList, keys } from './lib/labels';
  */
 export function AuditBoardScreen() {
   const { t, tDynamic, locale } = useI18n();
+  const { tx } = useAuditExtrasI18n();
   const { name: agentName } = useAgentLabels();
+  const searchInputId = useId();
+  const searchInputRef = useRef<HTMLInputElement | null>(null);
   const {
     board,
     status,
@@ -49,6 +80,8 @@ export function AuditBoardScreen() {
   } = useAuditBoard();
   const [chosenView, setChosenView] = useState<BoardView | null>(null);
   const [spotlightAgentId, setSpotlightAgentId] = useState<AgentKey | null>(null);
+  const [searchQuery, setSearchQuery] = useState('');
+  const [activeFilter, setActiveFilter] = useState<BoardFilter>(BOARD_FILTER.ALL);
   const [announcement, setAnnouncement] = useState('');
   const prevSummaryRef = useRef<BoardSnapshotSummary | null>(null);
 
@@ -62,6 +95,23 @@ export function AuditBoardScreen() {
   const presence = presenceByCase(agents);
   const caseRefs = new Map(cases.map((c) => [c.case.id, c.case.reference]));
   const roster = agentRoster(board?.agents);
+
+  const filterContext = {
+    pendingReviewCaseIds: pendingReviewCaseIdSet(board?.pendingReviews ?? []),
+  };
+  const filterCounts = countByBoardFilter(cases, filterContext);
+  const filteredCases = filterBoardCases(cases, activeFilter, searchQuery, filterContext, (category) =>
+    t(keys.category(category)),
+  );
+  const hasSearchQuery = searchQuery.trim().length > 0;
+  const isFiltered = activeFilter !== BOARD_FILTER.ALL || hasSearchQuery;
+  const filterSignature = `${activeFilter}|${searchQuery.trim().toLowerCase()}`;
+
+  const resetFilters = () => {
+    setSearchQuery('');
+    setActiveFilter(BOARD_FILTER.ALL);
+    searchInputRef.current?.focus();
+  };
 
   const fmtCount = (n: number) => new Intl.NumberFormat(resolveIntlLocale(locale)).format(n);
   const workingAgentsCount = agents.filter((a) => a.status === 'working').length;
@@ -104,13 +154,14 @@ export function AuditBoardScreen() {
   };
 
   const viewProps = {
-    cases,
+    cases: filteredCases,
     agents,
     presence,
     roster,
     tracks,
     now,
     spotlightAgentId,
+    filterSignature,
     onSeen: handleSeen,
   };
 
@@ -349,42 +400,169 @@ export function AuditBoardScreen() {
         )}
 
         {status === 'ready' && board && (
-          <div className="grid grid-cols-1 items-start gap-4 xl:grid-cols-[minmax(0,1fr)_clamp(276px,21vw,324px)]">
+          <>
+            {/* Live Search & Quick-Filter Toolbar */}
             <section
-              aria-labelledby="audit-board-panel"
-              className="min-w-0 overflow-hidden rounded-2xl border border-board-border bg-board text-board-text shadow-raised"
+              aria-label={tx('toolbar.region_label')}
+              className="flex flex-col gap-3 rounded-2xl border border-border bg-surface-raised p-3 shadow-raised"
             >
-              <h2 id="audit-board-panel" className="sr-only">
-                {t(view === 'stages' ? 'audit.board.view_stages' : 'audit.board.view_departures')}
-              </h2>
+              <div className="flex flex-col gap-2.5 lg:flex-row lg:items-center lg:justify-between">
+                <div className="relative flex min-w-0 flex-1 items-center lg:max-w-md">
+                  <label htmlFor={searchInputId} className="sr-only">
+                    {tx('toolbar.search_label')}
+                  </label>
+                  <Search
+                    aria-hidden="true"
+                    className="pointer-events-none absolute left-3.5 size-4 text-text-subtle"
+                  />
+                  <input
+                    ref={searchInputRef}
+                    id={searchInputId}
+                    type="search"
+                    value={searchQuery}
+                    onChange={(event) => setSearchQuery(event.target.value)}
+                    placeholder={tx('toolbar.search_placeholder')}
+                    autoComplete="off"
+                    className={cn(
+                      'min-h-11 w-full rounded-xl border border-border-strong/85 bg-surface-sunken/50 py-2 pl-10 text-base text-text placeholder:text-text-subtle sm:text-[13.5px]',
+                      'transition-[border-color,background-color,box-shadow] duration-150 ease-standard hover:border-border-strong focus:border-focus focus:bg-surface-raised motion-reduce:transition-none',
+                      searchQuery ? 'pr-11' : 'pr-3.5',
+                    )}
+                  />
+                  {searchQuery && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setSearchQuery('');
+                        searchInputRef.current?.focus();
+                      }}
+                      aria-label={tx('toolbar.clear_search')}
+                      className="absolute right-0 inline-flex min-h-11 min-w-11 cursor-pointer items-center justify-center rounded-xl text-text-muted transition-colors duration-150 hover:text-text motion-reduce:transition-none"
+                    >
+                      <X className="size-4" aria-hidden="true" />
+                    </button>
+                  )}
+                </div>
 
-              {(refreshing || refreshErrorKey) && (
-                <p
-                  role="status"
-                  className="border-b border-board-border bg-board-raised/75 px-4 py-2 text-[12.5px] font-medium text-board-text-muted"
-                >
-                  {refreshErrorKey
-                    ? t('audit.board.stale', { message: tDynamic(refreshErrorKey) })
-                    : t('audit.board.refreshing')}
-                </p>
-              )}
+                <div className="flex flex-wrap items-center justify-between gap-2 lg:justify-end">
+                  <p
+                    data-board-filter-count
+                    className="font-code text-[12px] font-medium text-text-muted tabular-nums"
+                  >
+                    {tx('toolbar.showing_count', {
+                      shown: fmtCount(filteredCases.length),
+                      total: fmtCount(cases.length),
+                    })}
+                  </p>
+                  {isFiltered && (
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      onClick={resetFilters}
+                      className="min-h-11 px-3 text-[12.5px]"
+                    >
+                      <RotateCcw className="size-3.5 shrink-0" aria-hidden="true" />
+                      <span>{tx('toolbar.reset_filters')}</span>
+                    </Button>
+                  )}
+                </div>
+              </div>
 
-              {cases.length === 0 ? (
-                <p className="px-6 py-12 text-center text-[14px] text-board-text-muted">
-                  {t('audit.board.empty')}
-                </p>
-              ) : view === 'stages' ? (
-                <StagesView {...viewProps} />
-              ) : (
-                <DeparturesView {...viewProps} />
-              )}
+              <div
+                role="group"
+                aria-label={tx('toolbar.filters_label')}
+                className="flex flex-wrap items-center gap-1.5"
+              >
+                {BOARD_FILTER_ORDER.map((filter) => {
+                  const active = activeFilter === filter;
+                  const count = filterCounts[filter];
+                  return (
+                    <button
+                      key={filter}
+                      type="button"
+                      aria-pressed={active}
+                      onClick={() => setActiveFilter(filter)}
+                      className={cn(
+                        'inline-flex min-h-11 cursor-pointer items-center gap-2 rounded-full border px-3.5 py-1.5 text-[12.5px] font-semibold tracking-[-0.01em] whitespace-nowrap select-none',
+                        'transition-[background-color,border-color,color,transform] duration-150 ease-standard active:scale-[0.98] motion-reduce:transition-none motion-reduce:active:scale-100',
+                        active
+                          ? 'border-accent bg-accent text-on-accent shadow-2xs'
+                          : 'border-border-strong/75 bg-surface-sunken/55 text-text-muted hover:border-border-strong hover:bg-surface-sunken hover:text-text',
+                      )}
+                    >
+                      <span>{tx(FILTER_LABEL_KEY[filter])}</span>
+                      <span
+                        className={cn(
+                          'audit-cap-trim inline-flex min-w-5 items-center justify-center rounded-full px-1.5 py-0.5 font-code text-[10.5px] leading-none font-semibold tabular-nums',
+                          active ? 'bg-on-accent/18 text-on-accent' : 'bg-surface-raised text-text-muted',
+                        )}
+                      >
+                        {fmtCount(count)}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
             </section>
 
-            <aside className="flex min-w-0 flex-col gap-4">
-              <ReviewQueue reviews={board.pendingReviews} caseRefs={caseRefs} />
-              <ActivityFeed events={feed.items} caseRefs={caseRefs} />
-            </aside>
-          </div>
+            <div className="grid grid-cols-1 items-start gap-4 xl:grid-cols-[minmax(0,1fr)_clamp(276px,21vw,324px)]">
+              <section
+                aria-labelledby="audit-board-panel"
+                className="min-w-0 overflow-hidden rounded-2xl border border-board-border bg-board text-board-text shadow-raised"
+              >
+                <h2 id="audit-board-panel" className="sr-only">
+                  {t(view === 'stages' ? 'audit.board.view_stages' : 'audit.board.view_departures')}
+                </h2>
+
+                {(refreshing || refreshErrorKey) && (
+                  <p
+                    role="status"
+                    className="border-b border-board-border bg-board-raised/75 px-4 py-2 text-[12.5px] font-medium text-board-text-muted"
+                  >
+                    {refreshErrorKey
+                      ? t('audit.board.stale', { message: tDynamic(refreshErrorKey) })
+                      : t('audit.board.refreshing')}
+                  </p>
+                )}
+
+                {cases.length === 0 ? (
+                  <p className="px-6 py-12 text-center text-[14px] text-board-text-muted">
+                    {t('audit.board.empty')}
+                  </p>
+                ) : filteredCases.length === 0 ? (
+                  <div className="flex flex-col items-center justify-center gap-3 px-6 py-12 text-center">
+                    <span
+                      aria-hidden="true"
+                      className="flex size-11 items-center justify-center rounded-xl border border-board-border bg-board-raised text-board-text-muted"
+                    >
+                      <Search className="size-5" />
+                    </span>
+                    <div className="flex max-w-sm flex-col gap-1">
+                      <p className="text-[15px] font-semibold tracking-[-0.015em] text-board-text">
+                        {tx('toolbar.empty_filtered_title')}
+                      </p>
+                      <p className="text-[13px] text-board-text-muted">
+                        {tx('toolbar.empty_filtered_hint')}
+                      </p>
+                    </div>
+                    <Button variant="secondary" size="sm" onClick={resetFilters} className="min-h-11 px-4">
+                      <RotateCcw className="size-3.5 shrink-0" aria-hidden="true" />
+                      <span>{tx('toolbar.reset_filters')}</span>
+                    </Button>
+                  </div>
+                ) : view === 'stages' ? (
+                  <StagesView {...viewProps} />
+                ) : (
+                  <DeparturesView {...viewProps} />
+                )}
+              </section>
+
+              <aside className="flex min-w-0 flex-col gap-4">
+                <ReviewQueue reviews={board.pendingReviews} caseRefs={caseRefs} />
+                <ActivityFeed events={feed.items} caseRefs={caseRefs} />
+              </aside>
+            </div>
+          </>
         )}
       </div>
     </MotionConfig>

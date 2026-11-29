@@ -1,4 +1,4 @@
-import { useState, type FormEvent } from 'react';
+import { useRef, useState, type FormEvent } from 'react';
 import {
   ArrowUpRight,
   MessageSquareText,
@@ -6,6 +6,7 @@ import {
   Send,
   Shield,
   ShieldCheck,
+  Sparkles,
   UserCheck,
 } from 'lucide-react';
 import { Badge } from '../../../../components/ui/badge';
@@ -16,6 +17,20 @@ import { Separator } from '../../../../components/ui/separator';
 import { useI18n } from '../../../../i18n';
 import { cn } from '../../../../lib/cn';
 import type { PendingAction } from '../../hooks/use-case-actions';
+import { useAuditExtrasI18n, type AuditExtraKey } from '../../lib/audit-extras-i18n';
+
+interface QuickReplyTemplate {
+  readonly id: string;
+  readonly labelKey: AuditExtraKey;
+  readonly bodyKey: AuditExtraKey;
+}
+
+const QUICK_REPLY_TEMPLATES: readonly QuickReplyTemplate[] = [
+  { id: 'takeover', labelKey: 'quick_reply.takeover.label', bodyKey: 'quick_reply.takeover.body' },
+  { id: 'photo', labelKey: 'quick_reply.photo.label', bodyKey: 'quick_reply.photo.body' },
+  { id: 'technician', labelKey: 'quick_reply.technician.label', bodyKey: 'quick_reply.technician.body' },
+  { id: 'reviewing', labelKey: 'quick_reply.reviewing.label', bodyKey: 'quick_reply.reviewing.body' },
+];
 
 /** Authoritative control CTA for taking human control of a guest conversation. */
 export function TakeControlButton({
@@ -61,6 +76,8 @@ export function ControlBanner({
   readonly onSend: (body: string) => Promise<boolean>;
 }) {
   const { t } = useI18n();
+  const { tx } = useAuditExtrasI18n();
+  const composerFormRef = useRef<HTMLFormElement | null>(null);
   const [handingBack, setHandingBack] = useState(false);
   const [summary, setSummary] = useState('');
   const [summaryError, setSummaryError] = useState(false);
@@ -166,7 +183,7 @@ export function ControlBanner({
       </section>
 
       <Card className="p-5">
-        <form onSubmit={handleSend} className="flex flex-col gap-3.5">
+        <form ref={composerFormRef} onSubmit={handleSend} className="flex flex-col gap-3.5">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <span className="inline-flex items-center gap-2 text-[13px] font-semibold text-text">
               <MessageSquareText className="size-4 shrink-0 text-accent-text" aria-hidden="true" />
@@ -174,6 +191,42 @@ export function ControlBanner({
             </span>
             <Badge variant="accent">{t('audit.transcript.author_guest')}</Badge>
           </div>
+
+          <div role="group" aria-label={tx('quick_reply.label')} className="flex flex-col gap-2">
+            <div className="flex flex-wrap items-baseline justify-between gap-1.5">
+              <span className="text-[12px] font-semibold text-text-muted">{tx('quick_reply.label')}</span>
+              <span className="text-[11.5px] text-text-subtle">{tx('quick_reply.hint')}</span>
+            </div>
+            <div className="flex flex-wrap gap-1.5">
+              {QUICK_REPLY_TEMPLATES.map((tpl) => {
+                const body = tx(tpl.bodyKey);
+                const selected = draft === body;
+                return (
+                  <button
+                    key={tpl.id}
+                    type="button"
+                    disabled={pending !== null}
+                    onClick={() => {
+                      setDraft(body);
+                      composerFormRef.current?.querySelector('textarea')?.focus();
+                    }}
+                    className={cn(
+                      'inline-flex min-h-11 cursor-pointer items-center gap-1.5 rounded-full border px-3.5 py-1.5 text-left text-[12.5px] font-medium tracking-[-0.01em]',
+                      'transition-[background-color,border-color,color,transform] duration-150 ease-standard active:scale-[0.98] motion-reduce:transition-none motion-reduce:active:scale-100',
+                      'disabled:cursor-not-allowed disabled:opacity-45 disabled:active:scale-100',
+                      selected
+                        ? 'border-accent/40 bg-accent/10 text-accent-text'
+                        : 'border-border-strong/80 bg-surface-sunken/55 text-text hover:border-border-strong hover:bg-surface-sunken',
+                    )}
+                  >
+                    <Sparkles className="size-3 shrink-0 text-accent-text" aria-hidden="true" />
+                    <span>{tx(tpl.labelKey)}</span>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
           <TextField
             label={t('audit.composer.label')}
             value={draft}

@@ -331,4 +331,314 @@ describe('typed API client', () => {
     expect('serviceRequestId' in accepted && accepted.serviceRequestId).toBe(serviceRequestId);
     expect(accepted.status).toBe('accepted');
   });
+
+  it('calls POST /api/guest/reservations/:reservationId/messages on startGuestConversation and validates response', async () => {
+    const reservationId = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
+    const conversationId = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb';
+    const caseId = 'cccccccc-cccc-4ccc-8ccc-cccccccccccc';
+    const messageId = 'dddddddd-dddd-4ddd-8ddd-dddddddddddd';
+    const signalId = 'eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee';
+
+    const fetchMock = vi.fn<typeof fetch>().mockResolvedValue(
+      jsonResponse(
+        {
+          conversationId,
+          caseId,
+          caseReference: 'ARB-1099',
+          message: {
+            id: messageId,
+            author: 'guest',
+            channel: 'chat',
+            body: 'The radiator in the bedroom is leaking.',
+            seq: 1,
+            createdAt: '2026-11-28T14:20:00.000Z',
+          },
+          replayed: false,
+          signalId,
+          linkedExistingCase: false,
+          retriageQueued: false,
+        },
+        201,
+      ),
+    );
+
+    const client = createApiClient({
+      baseUrl: 'http://localhost:8787',
+      getAccessToken: () => 'jwt-token-guest',
+      fetchImpl: fetchMock,
+    });
+
+    const result = await client.startGuestConversation(reservationId, {
+      body: 'The radiator in the bedroom is leaking.',
+      channel: 'chat',
+      preferredLanguage: 'en',
+      clientMessageId: 'start-msg-key-1',
+      reportedUrgency: 'urgent',
+    });
+
+    expect(result.caseId).toBe(caseId);
+    expect(result.conversationId).toBe(conversationId);
+    expect(result.caseReference).toBe('ARB-1099');
+    expect(result.signalId).toBe(signalId);
+    expect(result.message.id).toBe(messageId);
+    expect(fetchMock).toHaveBeenCalledWith(
+      `http://localhost:8787/api/guest/reservations/${reservationId}/messages`,
+      expect.objectContaining({
+        method: 'POST',
+        headers: expect.objectContaining({
+          Authorization: 'Bearer jwt-token-guest',
+          'Content-Type': 'application/json',
+          'X-Request-Id': expect.any(String),
+        }),
+      }),
+    );
+  });
+
+  it('sends FormData without overriding Content-Type on uploadGuestMedia and validates MultipartUploadResponse', async () => {
+    const caseId = '11111111-2222-4333-8444-555555555555';
+    const messageId = '22222222-3333-4444-8555-666666666666';
+    const attachmentId1 = '33333333-4444-4555-8666-777777777777';
+    const attachmentId2 = '44444444-5555-4666-8777-888888888888';
+    const evidenceId = '55555555-6666-4777-8888-999999999999';
+    const sha256 = 'a'.repeat(64);
+
+    const fetchMock = vi.fn<typeof fetch>().mockResolvedValue(
+      jsonResponse(
+        {
+          attachments: [
+            {
+              attachmentId: attachmentId1,
+              targetType: 'case',
+              targetId: caseId,
+              messageId,
+              status: 'finalized',
+              mimeType: 'image/jpeg',
+              byteSize: 2048,
+              sha256,
+              exifStripped: true,
+              createdAt: '2026-11-28T14:25:00.000Z',
+            },
+            {
+              attachmentId: attachmentId2,
+              targetType: 'case',
+              targetId: caseId,
+              messageId,
+              status: 'analyzed',
+              mimeType: 'image/png',
+              byteSize: 4096,
+              sha256,
+              exifStripped: true,
+              createdAt: '2026-11-28T14:25:01.000Z',
+            },
+          ],
+          evidenceIds: [evidenceId],
+          replayed: false,
+        },
+        201,
+      ),
+    );
+
+    const client = createApiClient({
+      baseUrl: 'http://localhost:8787',
+      getAccessToken: () => 'jwt-token-media',
+      fetchImpl: fetchMock,
+    });
+
+    const photo1 = new File(['jpeg-bytes'], 'leak-1.jpg', { type: 'image/jpeg' });
+    const photo2 = new File(['png-bytes'], 'leak-2.png', { type: 'image/png' });
+
+    const uploaded = await client.uploadGuestMedia({
+      targetType: 'case',
+      targetId: caseId,
+      messageId,
+      clientUploadId: 'upload-key-0001',
+      files: [photo1, photo2],
+    });
+
+    expect(uploaded.attachments).toHaveLength(2);
+    expect(uploaded.evidenceIds).toEqual([evidenceId]);
+    expect(uploaded.replayed).toBe(false);
+
+    const [calledUrl, init] = fetchMock.mock.calls[0] ?? [];
+    expect(calledUrl).toBe('http://localhost:8787/api/guest/media/upload');
+    expect(init?.method).toBe('POST');
+
+    const headers = init?.headers as Record<string, string>;
+    expect(headers.Authorization).toBe('Bearer jwt-token-media');
+    expect(headers['X-Request-Id']).toMatch(/^[A-Za-z0-9._-]{8,64}$/);
+    expect(headers['Content-Type']).toBeUndefined();
+    expect(headers['content-type']).toBeUndefined();
+
+    expect(init?.body).toBeInstanceOf(FormData);
+    const formData = init?.body as FormData;
+    expect(formData.get('targetType')).toBe('case');
+    expect(formData.get('targetId')).toBe(caseId);
+    expect(formData.get('messageId')).toBe(messageId);
+    expect(formData.get('clientUploadId')).toBe('upload-key-0001');
+    const photos = formData.getAll('photos');
+    expect(photos).toHaveLength(2);
+    expect((photos[0] as File).name).toBe('leak-1.jpg');
+    expect((photos[1] as File).name).toBe('leak-2.png');
+  });
+
+  it('parses 413, 400, and 429 uploadGuestMedia errors cleanly into ApiClientError', async () => {
+    const caseId = '11111111-2222-4333-8444-555555555555';
+    const photo = new File(['bytes'], 'oversize.jpg', { type: 'image/jpeg' });
+
+    const fetchMock = vi
+      .fn<typeof fetch>()
+      .mockResolvedValueOnce(
+        jsonResponse(
+          {
+            error: {
+              code: 'invalid',
+              messageKey: 'errors.media_file_too_large',
+              detail: 'File exceeds maximum allowed size of 8388608 bytes',
+            },
+          },
+          413,
+        ),
+      )
+      .mockResolvedValueOnce(new Response('Payload Too Large', { status: 413 }))
+      .mockResolvedValueOnce(
+        new Response(
+          JSON.stringify({
+            error: {
+              code: 'rate_limited',
+              messageKey: 'errors.rate_limited',
+              detail: 'Too many uploads',
+            },
+          }),
+          {
+            status: 429,
+            headers: {
+              'Content-Type': 'application/json',
+              'Retry-After': '30',
+            },
+          },
+        ),
+      );
+
+    const client = createApiClient({
+      baseUrl: 'http://localhost:8787',
+      getAccessToken: () => 'jwt-token-media',
+      fetchImpl: fetchMock,
+    });
+
+    await expect(
+      client.uploadGuestMedia({
+        targetType: 'case',
+        targetId: caseId,
+        clientUploadId: 'upload-err-413-json',
+        files: [photo],
+      }),
+    ).rejects.toMatchObject({
+      name: 'ApiClientError',
+      status: 413,
+      code: 'invalid',
+      messageKey: 'errors.media_file_too_large',
+    });
+
+    await expect(
+      client.uploadGuestMedia({
+        targetType: 'case',
+        targetId: caseId,
+        clientUploadId: 'upload-err-413-plain',
+        files: [photo],
+      }),
+    ).rejects.toMatchObject({
+      name: 'ApiClientError',
+      status: 413,
+      code: 'invalid',
+      messageKey: 'errors.payload_too_large',
+    });
+
+    await expect(
+      client.uploadGuestMedia({
+        targetType: 'case',
+        targetId: caseId,
+        clientUploadId: 'upload-err-429',
+        files: [photo],
+      }),
+    ).rejects.toMatchObject({
+      name: 'ApiClientError',
+      status: 429,
+      code: 'rate_limited',
+      retryAfterSeconds: 30,
+    });
+  });
+
+  it('calls guest & audit media read endpoints and validates schemas strictly', async () => {
+    const caseId = '11111111-1111-4111-8111-111111111111';
+    const attachmentId = '22222222-2222-4222-8222-222222222222';
+    const fetchMock = vi
+      .fn<typeof fetch>()
+      .mockResolvedValueOnce(
+        jsonResponse({
+          caseId,
+          photos: [
+            {
+              attachmentId,
+              signedUrl: 'https://storage.arbio.test/signed/photo-1.jpg?token=abc',
+              expiresAt: '2026-11-28T15:00:00.000Z',
+              mimeType: 'image/jpeg',
+              byteSize: 125_000,
+              createdAt: '2026-11-28T14:55:00.000Z',
+            },
+          ],
+        }),
+      )
+      .mockResolvedValueOnce(
+        jsonResponse({
+          attachmentId,
+          signedUrl: 'https://storage.arbio.test/signed/guest-refresh.jpg?token=def',
+          expiresAt: '2026-11-28T15:05:00.000Z',
+          expiresInSeconds: 300,
+          mimeType: 'image/jpeg',
+        }),
+      )
+      .mockResolvedValueOnce(
+        jsonResponse({
+          attachmentId,
+          signedUrl: 'https://storage.arbio.test/signed/audit-refresh.jpg?token=ghi',
+          expiresAt: '2026-11-28T15:10:00.000Z',
+          expiresInSeconds: 300,
+          mimeType: 'image/webp',
+        }),
+      );
+
+    const client = createApiClient({
+      baseUrl: 'http://localhost:8787',
+      getAccessToken: () => 'jwt-token-media-read',
+      fetchImpl: fetchMock,
+    });
+
+    const list = await client.listGuestCaseMedia(caseId);
+    expect(list.caseId).toBe(caseId);
+    expect(list.photos).toHaveLength(1);
+    expect(list.photos[0]?.attachmentId).toBe(attachmentId);
+    expect(fetchMock).toHaveBeenNthCalledWith(
+      1,
+      `http://localhost:8787/api/guest/media/cases/${caseId}`,
+      expect.objectContaining({ method: 'GET' }),
+    );
+
+    const guestUrl = await client.getGuestMediaUrl(attachmentId);
+    expect(guestUrl.signedUrl).toContain('guest-refresh.jpg');
+    expect(guestUrl.expiresInSeconds).toBe(300);
+    expect(fetchMock).toHaveBeenNthCalledWith(
+      2,
+      `http://localhost:8787/api/guest/media/${attachmentId}/url`,
+      expect.objectContaining({ method: 'GET' }),
+    );
+
+    const auditUrl = await client.getAuditMediaUrl(attachmentId);
+    expect(auditUrl.signedUrl).toContain('audit-refresh.jpg');
+    expect(auditUrl.mimeType).toBe('image/webp');
+    expect(fetchMock).toHaveBeenNthCalledWith(
+      3,
+      `http://localhost:8787/api/audit/media/${attachmentId}/url`,
+      expect.objectContaining({ method: 'GET' }),
+    );
+  });
 });

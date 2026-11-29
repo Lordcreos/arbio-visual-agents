@@ -17,6 +17,7 @@ import {
   CaseCard,
   CaseSeenMarker,
   ConversationControl,
+  Evidence,
   ROLE_HOME,
   TriageDecision,
   computeCaseSla,
@@ -265,6 +266,34 @@ export function buildControl(
     leaseExpiresAt: null,
     handbackSummary: null,
     updatedAt: c.updatedAt,
+    ...overrides,
+  });
+}
+
+export function buildEvidence(
+  caseId: string,
+  overrides: Partial<z.input<typeof Evidence>> = {},
+) {
+  return Evidence.parse({
+    id: uuid(),
+    organizationId: ORG,
+    caseId,
+    taskId: null,
+    kind: 'photo',
+    source: { type: 'guest', userId: uuid() },
+    summary: 'Guest uploaded photo evidence',
+    storagePath: `${ORG}/cases/${caseId}/photo.jpg`,
+    data: {
+      source: 'guest_photo',
+      observedBy: 'guest',
+      verifiedFact: false,
+      attachmentId: uuid(),
+      mimeType: 'image/jpeg',
+      byteSize: 245_760,
+      signedUrl: 'https://storage.arbio.local/signed/photo-1.jpg',
+    },
+    guestVisible: false,
+    recordedAt: at(90),
     ...overrides,
   });
 }

@@ -7,6 +7,7 @@ import {
   ArrowLeft,
   Building2,
   CalendarClock,
+  Camera,
   CheckCircle2,
   Clock,
   CreditCard,
@@ -37,12 +38,14 @@ import { cn } from '../../lib/cn';
 import { formatDateTime, formatTime } from '../../lib/format';
 import { TakeControlButton, ControlBanner, EscalatePanel } from './components/case/ControlPanels';
 import { TaskList, Timeline, Transcript, TwoTracks } from './components/case/CaseRecords';
+import { PhotoEvidencePanel, countPhotoEvidence } from './components/case/PhotoEvidencePanel';
 import { DecisionPanel, ProposalPass } from './components/case/ProposalPanel';
 import { ErrorBlock, LoadingBlock } from './components/StateViews';
 import { HandlingTimer, TriageInfo } from './components/TriageInfo';
 import { useAuditCase } from './hooks/use-audit-case';
 import { useCaseActions, type Notice } from './hooks/use-case-actions';
 import { useNow } from './hooks/use-now';
+import { useAuditExtrasI18n } from './lib/audit-extras-i18n';
 import { isOverdue, slaDueAt } from './lib/board-model';
 import { formatCountdownMmSs, hasLiveSlaClock, readHandlingWindow } from './lib/handling-timer';
 import { keys } from './lib/labels';
@@ -96,6 +99,7 @@ function BackLink() {
 /** /audit/case/:id — Case Decision & Inspector Workspace (WP-P5). */
 export function AuditCaseScreen({ caseId }: { readonly caseId: string }) {
   const { t, tDynamic, locale } = useI18n();
+  const { tx } = useAuditExtrasI18n();
   const { data, status, errorKey, reload } = useAuditCase(caseId);
   const actions = useCaseActions(data, reload);
   const hasLiveTimer = Boolean(data && hasLiveSlaClock(data.card));
@@ -137,6 +141,8 @@ export function AuditCaseScreen({ caseId }: { readonly caseId: string }) {
   const { card } = data;
   const c = card.case;
   const CategoryIcon = CATEGORY_ICON[c.category];
+  const evidence = data.evidence ?? [];
+  const photoCount = countPhotoEvidence(evidence);
   const pendingReviews = data.reviews
     .filter((r) => r.status === 'pending')
     .sort((a, b) => b.proposalVersion - a.proposalVersion);
@@ -262,6 +268,16 @@ export function AuditCaseScreen({ caseId }: { readonly caseId: string }) {
               </div>
 
               <div className="flex shrink-0 flex-wrap items-center gap-2">
+                {photoCount > 0 && (
+                  <Badge variant="secondary" className="px-2.5 py-1 text-xs font-semibold">
+                    <Camera className="size-3.5 shrink-0 text-accent-text" aria-hidden="true" />
+                    <span>
+                      {tx(photoCount === 1 ? 'photo.header_badge_one' : 'photo.header_badge_many', {
+                        count: photoCount,
+                      })}
+                    </span>
+                  </Badge>
+                )}
                 <Badge variant={priorityBadgeVariant(c.priority)} className="px-2.5 py-1 text-xs font-semibold">
                   {c.priority === 'urgent' ? (
                     <Flame className="size-3.5 shrink-0" aria-hidden="true" />
@@ -369,6 +385,7 @@ export function AuditCaseScreen({ caseId }: { readonly caseId: string }) {
                 </div>
               ))
             )}
+            <PhotoEvidencePanel evidence={evidence} />
             <EscalatePanel pending={actions.pending} onEscalate={actions.escalate} />
             <Transcript messages={data.messages} />
             {pastReviews.length > 0 && (

@@ -16,6 +16,7 @@ import {
   GuestResolutionFeedbackResponse,
   GuestUpdatesResponse,
   HumanTask,
+  IdempotencyKey,
   MarkCaseSeenRequest,
   MarkCaseSeenResponse,
   MeResponse,
@@ -35,9 +36,12 @@ import {
   SendMessageResponse,
   ServiceAcceptanceRequest,
   ServiceRequest,
+  StartGuestConversationRequest,
+  StartGuestConversationResponse,
   SubmitIntakeRequest,
   SubmitIntakeResponse,
   TakeoverRequest,
+  Uuid,
   VoiceSessionResponse,
   type ApiError as ApiErrorPayload,
   type AuditBoardResponse as AuditBoardResponseType,
@@ -54,6 +58,71 @@ import {
   type ReviewDecisionInput as ReviewDecisionInputType,
 } from '@arbio/contracts';
 import { z } from 'zod';
+import {
+  ALLOWED_PHOTO_EXTENSIONS,
+  ALLOWED_PHOTO_MIMES,
+  AllowedPhotoMime,
+  GUEST_PHOTO_STATUS_VALUES,
+  GUEST_PHOTO_STATUSES,
+  GuestCaseMediaItem,
+  GuestCaseMediaListResponse,
+  GuestPhotoStatus,
+  GuestPhotoSummary,
+  MAX_PHOTO_BYTES,
+  MAX_PHOTOS_PER_TARGET,
+  MEDIA_TARGET_TYPE_VALUES,
+  MEDIA_TARGET_TYPES,
+  MediaSignedUrlResponse,
+  MediaTargetType,
+  MultipartUploadResponse,
+  PHOTO_INPUT_ACCEPT,
+  PHOTO_VALIDATION_ERROR_CODES,
+  type AllowedPhotoExtension,
+  type GuestCaseMediaItemType,
+  type GuestCaseMediaListResponseType,
+  type GuestPhotoSummaryType,
+  type MediaPhotoItem,
+  type MediaSignedUrlResponseType,
+  type MultipartUploadResponseType,
+  type PhotoValidationErrorCode,
+  type PhotoValidationOptions,
+  type PhotoValidationRejection,
+  type PhotoValidationResult,
+} from '../features/media/media-types';
+
+export {
+  ALLOWED_PHOTO_EXTENSIONS,
+  ALLOWED_PHOTO_MIMES,
+  AllowedPhotoMime,
+  GUEST_PHOTO_STATUS_VALUES,
+  GUEST_PHOTO_STATUSES,
+  GuestCaseMediaItem,
+  GuestCaseMediaListResponse,
+  GuestPhotoStatus,
+  GuestPhotoSummary,
+  MAX_PHOTO_BYTES,
+  MAX_PHOTOS_PER_TARGET,
+  MEDIA_TARGET_TYPE_VALUES,
+  MEDIA_TARGET_TYPES,
+  MediaSignedUrlResponse,
+  MediaTargetType,
+  MultipartUploadResponse,
+  PHOTO_INPUT_ACCEPT,
+  PHOTO_VALIDATION_ERROR_CODES,
+};
+export type {
+  AllowedPhotoExtension,
+  GuestCaseMediaItemType,
+  GuestCaseMediaListResponseType,
+  GuestPhotoSummaryType,
+  MediaPhotoItem,
+  MediaSignedUrlResponseType,
+  MultipartUploadResponseType,
+  PhotoValidationErrorCode,
+  PhotoValidationOptions,
+  PhotoValidationRejection,
+  PhotoValidationResult,
+};
 
 export type MeResponseType = z.infer<typeof MeResponse>;
 export type GuestReservationsResponseType = z.infer<typeof GuestReservationsResponse>;
@@ -64,6 +133,8 @@ export type SubmitIntakeResponseType = z.infer<typeof SubmitIntakeResponse>;
 export type GuestCaseResponseType = z.infer<typeof GuestCaseResponse>;
 export type SendMessageRequestType = z.infer<typeof SendMessageRequest>;
 export type SendMessageResponseType = z.infer<typeof SendMessageResponse>;
+export type StartGuestConversationRequestType = z.infer<typeof StartGuestConversationRequest>;
+export type StartGuestConversationResponseType = z.infer<typeof StartGuestConversationResponse>;
 export type EventsPageResponseType = z.infer<typeof EventsPageResponse>;
 export type VoiceSessionResponseType = z.infer<typeof VoiceSessionResponse>;
 export type AuditCaseResponseType = z.infer<typeof AuditCaseResponse>;
@@ -73,6 +144,14 @@ export type ReleaseRequestType = z.infer<typeof ReleaseRequest>;
 export type ServiceAcceptanceRequestType = z.infer<typeof ServiceAcceptanceRequest>;
 export type MarkCaseSeenRequestType = z.infer<typeof MarkCaseSeenRequest>;
 export type MarkCaseSeenResponseType = z.infer<typeof MarkCaseSeenResponse>;
+
+export interface UploadGuestMediaInput {
+  readonly targetType: MediaTargetType;
+  readonly targetId: string;
+  readonly files: readonly File[];
+  readonly messageId?: string | null;
+  readonly clientUploadId: string;
+}
 export type {
   GuestRequestHumanRequestType,
   GuestRequestHumanResponseType,
@@ -178,6 +257,7 @@ interface RequestOptions<TResponse> {
   readonly path: string;
   readonly query?: Record<string, string | number | undefined>;
   readonly body?: unknown;
+  readonly formData?: FormData;
   readonly responseSchema: z.ZodType<TResponse, unknown>;
   readonly signal?: AbortSignal;
   /** Defaults to true. Public OTP auth routes set this to false (no bearer token). */
@@ -194,6 +274,8 @@ function mapStatusToError(status: number): { code: ApiErrorCode; messageKey: str
       return { code: 'not_found', messageKey: 'errors.not_found' };
     case 409:
       return { code: 'conflict', messageKey: 'errors.conflict' };
+    case 413:
+      return { code: 'invalid', messageKey: 'errors.payload_too_large' };
     case 429:
       return { code: 'rate_limited', messageKey: 'errors.rate_limited' };
     case 400:
@@ -206,6 +288,13 @@ function mapStatusToError(status: number): { code: ApiErrorCode; messageKey: str
     default:
       return { code: 'internal', messageKey: 'errors.internal' };
   }
+}
+
+function createRequestId(): string {
+  if (typeof globalThis.crypto?.randomUUID === 'function') {
+    return globalThis.crypto.randomUUID();
+  }
+  return `req-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 12)}`;
 }
 
 function parseRetryAfterHeader(response: Response): number | null {
@@ -243,11 +332,28 @@ export interface ApiClient {
   ) => Promise<SubmitIntakeResponseType>;
   getGuestCases: (signal?: AbortSignal) => Promise<GuestCasesResponseType>;
   getGuestCase: (caseId: string, signal?: AbortSignal) => Promise<GuestCaseResponseType>;
+  startGuestConversation: (
+    reservationId: string,
+    body: StartGuestConversationRequestType,
+    signal?: AbortSignal,
+  ) => Promise<StartGuestConversationResponseType>;
   sendGuestMessage: (
     conversationId: string,
     body: SendMessageRequestType,
     signal?: AbortSignal,
   ) => Promise<SendMessageResponseType>;
+  uploadGuestMedia: (
+    input: UploadGuestMediaInput,
+    signal?: AbortSignal,
+  ) => Promise<MultipartUploadResponseType>;
+  listGuestCaseMedia: (
+    caseId: string,
+    signal?: AbortSignal,
+  ) => Promise<GuestCaseMediaListResponseType>;
+  getGuestMediaUrl: (
+    attachmentId: string,
+    signal?: AbortSignal,
+  ) => Promise<MediaSignedUrlResponseType>;
   getGuestUpdates: (
     caseId: string,
     afterSeq: number,
@@ -272,6 +378,10 @@ export interface ApiClient {
   getAuditBoard: (signal?: AbortSignal) => Promise<AuditBoardResponseType>;
   getAuditCase: (caseId: string, signal?: AbortSignal) => Promise<AuditCaseResponseType>;
   getAuditEvents: (afterSeq: number, signal?: AbortSignal) => Promise<EventsPageResponseType>;
+  getAuditMediaUrl: (
+    attachmentId: string,
+    signal?: AbortSignal,
+  ) => Promise<MediaSignedUrlResponseType>;
   markCaseSeen: (
     caseId: string,
     body: MarkCaseSeenRequestType,
@@ -321,6 +431,7 @@ export function createApiClient(config: ApiClientConfig): ApiClient {
     const requiresAuth = options.requiresAuth ?? true;
     const headers: Record<string, string> = {
       Accept: 'application/json',
+      'X-Request-Id': createRequestId(),
     };
 
     if (requiresAuth) {
@@ -345,10 +456,13 @@ export function createApiClient(config: ApiClientConfig): ApiClient {
       }
     }
 
-    let serializedBody: string | undefined;
-    if (options.body !== undefined) {
+    let requestBody: BodyInit | undefined;
+    if (options.formData !== undefined) {
+      // Do not set Content-Type manually for FormData so the browser sets the multipart boundary.
+      requestBody = options.formData;
+    } else if (options.body !== undefined) {
       headers['Content-Type'] = 'application/json';
-      serializedBody = JSON.stringify(options.body);
+      requestBody = JSON.stringify(options.body);
     }
 
     let response: Response;
@@ -356,7 +470,7 @@ export function createApiClient(config: ApiClientConfig): ApiClient {
       response = await fetchFn(url.toString(), {
         method: options.method,
         headers,
-        body: serializedBody,
+        body: requestBody,
         signal: options.signal,
       });
     } catch (err) {
@@ -493,12 +607,66 @@ export function createApiClient(config: ApiClientConfig): ApiClient {
         signal,
       }),
 
+    startGuestConversation: (reservationId, body, signal) =>
+      request({
+        method: HTTP_METHOD.POST,
+        path: `/api/guest/reservations/${encodeSegment(reservationId)}/messages`,
+        body: StartGuestConversationRequest.parse(body),
+        responseSchema: StartGuestConversationResponse,
+        signal,
+      }),
+
     sendGuestMessage: (conversationId, body, signal) =>
       request({
         method: HTTP_METHOD.POST,
         path: `/api/guest/conversations/${encodeSegment(conversationId)}/messages`,
         body: SendMessageRequest.parse(body),
         responseSchema: SendMessageResponse,
+        signal,
+      }),
+
+    uploadGuestMedia: (input, signal) => {
+      const targetType = MediaTargetType.parse(input.targetType);
+      const targetId = Uuid.parse(input.targetId);
+      const clientUploadId = IdempotencyKey.parse(input.clientUploadId);
+      const messageId =
+        typeof input.messageId === 'string' && input.messageId.trim().length > 0
+          ? Uuid.parse(input.messageId.trim())
+          : null;
+
+      const formData = new FormData();
+      formData.append('targetType', targetType);
+      formData.append('targetId', targetId);
+      if (messageId !== null) {
+        formData.append('messageId', messageId);
+      }
+      formData.append('clientUploadId', clientUploadId);
+      for (const file of input.files) {
+        formData.append('photos', file);
+      }
+
+      return request({
+        method: HTTP_METHOD.POST,
+        path: '/api/guest/media/upload',
+        formData,
+        responseSchema: MultipartUploadResponse,
+        signal,
+      });
+    },
+
+    listGuestCaseMedia: (caseId, signal) =>
+      request({
+        method: HTTP_METHOD.GET,
+        path: `/api/guest/media/cases/${encodeSegment(caseId)}`,
+        responseSchema: GuestCaseMediaListResponse,
+        signal,
+      }),
+
+    getGuestMediaUrl: (attachmentId, signal) =>
+      request({
+        method: HTTP_METHOD.GET,
+        path: `/api/guest/media/${encodeSegment(attachmentId)}/url`,
+        responseSchema: MediaSignedUrlResponse,
         signal,
       }),
 
@@ -559,6 +727,14 @@ export function createApiClient(config: ApiClientConfig): ApiClient {
         path: '/api/audit/events',
         query: { afterSeq },
         responseSchema: EventsPageResponse,
+        signal,
+      }),
+
+    getAuditMediaUrl: (attachmentId, signal) =>
+      request({
+        method: HTTP_METHOD.GET,
+        path: `/api/audit/media/${encodeSegment(attachmentId)}/url`,
+        responseSchema: MediaSignedUrlResponse,
         signal,
       }),
 

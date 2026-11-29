@@ -18,7 +18,16 @@ import {
   computeCaseSla,
 } from '@arbio/contracts';
 import { DICTIONARIES, isTranslationKey } from '../../../i18n';
-import { EXTRA_AGENT_IDS, buildAgentRoster, buildAgents, buildCard, buildSeen, at } from '../test/fixtures';
+import {
+  EXTRA_AGENT_IDS,
+  buildAgentRoster,
+  buildAgents,
+  buildCard,
+  buildEvidence,
+  buildSeen,
+  at,
+} from '../test/fixtures';
+import { extractPhotoEvidence } from '../components/case/PhotoEvidencePanel';
 import {
   agentFillStyle,
   agentRoster,
@@ -27,6 +36,7 @@ import {
   deriveAgentCode,
   inRosterOrder,
 } from './agents';
+import { AUDIT_EXTRAS_DICTIONARIES, type AuditExtraKey } from './audit-extras-i18n';
 import {
   DENSITY_THRESHOLD,
   assignedAgents,
@@ -231,5 +241,29 @@ describe('audit i18n coverage', () => {
         expect(DICTIONARIES[locale][key as keyof (typeof DICTIONARIES)['en']].length).toBeGreaterThan(0);
       }
     }
+  });
+
+  it('keeps audit-extras-i18n dictionaries complete across en, es, and de', () => {
+    const keysList = Object.keys(AUDIT_EXTRAS_DICTIONARIES.en) as AuditExtraKey[];
+    expect(keysList.length).toBeGreaterThan(0);
+    for (const locale of UI_LOCALES) {
+      for (const key of keysList) {
+        expect(AUDIT_EXTRAS_DICTIONARIES[locale][key].trim().length, `${locale}:${key}`).toBeGreaterThan(0);
+      }
+    }
+  });
+
+  it('rejects non-image unsafe signedUrl schemes when extracting photo evidence', () => {
+    const card = buildCard();
+    const unsafeEv = buildEvidence(card.case.id, {
+      data: {
+        source: 'guest_photo',
+        signedUrl: 'javascript:alert(1)',
+        mimeType: 'image/jpeg',
+      },
+    });
+    const extracted = extractPhotoEvidence([unsafeEv]);
+    expect(extracted.photos).toHaveLength(1);
+    expect(extracted.photos[0]?.signedUrl).toBeNull();
   });
 });

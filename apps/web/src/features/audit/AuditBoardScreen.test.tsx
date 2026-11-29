@@ -354,5 +354,160 @@ describe('AuditBoardScreen (WP-P4 / WP-P6 / contracts v2)', () => {
     );
     expect(await screen.findByRole('region', { name: /^In Bearbeitung/ })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Abfahrten' })).toBeInTheDocument();
+    expect(screen.getByLabelText('Fälle suchen')).toBeInTheDocument();
+  });
+
+  it('filters both Stages and Departures views by search query, quick filter pills, and resets cleanly', async () => {
+    const user = userEvent.setup();
+    const reviewId = '99999999-9999-4999-8999-999999999991';
+    const decisionCard = buildCard(
+      {
+        reference: 'ARB-4001',
+        priority: 'medium',
+        category: 'apartment_equipment',
+        caseType: 'no_hot_water',
+        operationalStatus: 'in_progress',
+      },
+      {
+        guestName: 'Mara Lindqvist',
+        unitName: 'Balcony 21',
+        pendingReviewIds: [reviewId],
+      },
+    );
+    const review = buildReview(decisionCard.case.id, { id: reviewId });
+
+    const humanCard = buildCard(
+      {
+        reference: 'ARB-4002',
+        priority: 'urgent',
+        category: 'noise',
+        caseType: 'late_night_noise',
+        operationalStatus: 'waiting_human',
+        controlMode: 'human',
+      },
+      {
+        guestName: 'Jonas Weber',
+        unitName: 'Loft Mitte 4',
+      },
+    );
+
+    const changedCard = buildCard(
+      {
+        reference: 'ARB-4003',
+        priority: 'low',
+        category: 'wifi',
+        caseType: 'router_offline',
+        operationalStatus: 'reviewing',
+        version: 5,
+      },
+      {
+        guestName: 'Sofia Navarro',
+        unitName: 'Garden Studio 9',
+        seen: null,
+      },
+    );
+
+    renderAudit(<AuditBoardScreen />, {
+      getAuditBoard: vi.fn().mockResolvedValue(
+        buildBoard({
+          cases: [decisionCard, humanCard, changedCard],
+          pendingReviews: [review],
+        }),
+      ),
+      getAuditEvents: vi.fn().mockResolvedValue({ events: [], nextAfterSeq: 0 }),
+    });
+
+    await screen.findByRole('region', { name: /^In progress/ });
+    const countEl = () => document.querySelector('[data-board-filter-count]');
+    const boardPanel = () => screen.getByRole('region', { name: 'Stages' });
+    expect(countEl()).toHaveTextContent('Showing 3 of 3 cases');
+
+    // Quick filter: Needs decision
+    const filtersGroup = screen.getByRole('group', { name: 'Quick filters' });
+    await user.click(within(filtersGroup).getByRole('button', { name: /Needs decision/ }));
+    expect(countEl()).toHaveTextContent('Showing 1 of 3 cases');
+    expect(within(boardPanel()).getByText('ARB-4001')).toBeInTheDocument();
+    expect(within(boardPanel()).queryByText('ARB-4002')).not.toBeInTheDocument();
+    expect(within(boardPanel()).queryByText('ARB-4003')).not.toBeInTheDocument();
+
+    // Quick filter: Escalated / Human
+    await user.click(within(filtersGroup).getByRole('button', { name: /Escalated \/ Human/ }));
+    expect(countEl()).toHaveTextContent('Showing 1 of 3 cases');
+    expect(within(boardPanel()).getByText('ARB-4002')).toBeInTheDocument();
+    expect(within(boardPanel()).queryByText('ARB-4001')).not.toBeInTheDocument();
+
+    // Quick filter: Urgent / High
+    await user.click(within(filtersGroup).getByRole('button', { name: /Urgent \/ High/ }));
+    expect(countEl()).toHaveTextContent('Showing 1 of 3 cases');
+    expect(within(boardPanel()).getByText('ARB-4002')).toBeInTheDocument();
+
+    // Quick filter: Changed
+    await user.click(within(filtersGroup).getByRole('button', { name: /Changed/ }));
+    expect(countEl()).toHaveTextContent('Showing 1 of 3 cases');
+    expect(within(boardPanel()).getByText('ARB-4003')).toBeInTheDocument();
+
+    // Back to All, then search by guest name / unit / case type (case-insensitive)
+    await user.click(within(filtersGroup).getByRole('button', { name: /^All/ }));
+    expect(countEl()).toHaveTextContent('Showing 3 of 3 cases');
+
+    const search = screen.getByLabelText('Search cases');
+    await user.type(search, 'LOFT MITTE');
+    expect(countEl()).toHaveTextContent('Showing 1 of 3 cases');
+    expect(within(boardPanel()).getByText('ARB-4002')).toBeInTheDocument();
+    expect(within(boardPanel()).queryByText('ARB-4001')).not.toBeInTheDocument();
+
+    // Departures view also uses the filtered cases
+    await user.click(screen.getByRole('button', { name: 'Departures' }));
+    const table = screen.getByRole('table', { name: 'Cases ordered by SLA due time' });
+    const refs = within(table)
+      .getAllByRole('row')
+      .slice(1)
+      .map((row) => within(row).getAllByRole('cell')[1]?.textContent);
+    expect(refs).toEqual(['ARB-4002']);
+
+    // Clear search button restores full list, then search by caseType
+    await user.click(screen.getByRole('button', { name: 'Clear search' }));
+    expect(countEl()).toHaveTextContent('Showing 3 of 3 cases');
+    await user.type(search, 'router_offline');
+    expect(countEl()).toHaveTextContent('Showing 1 of 3 cases');
+    const filteredTable = screen.getByRole('table', { name: 'Cases ordered by SLA due time' });
+    expect(within(filteredTable).getByText('ARB-4003')).toBeInTheDocument();
+
+    // 0 matching results shows empty filtered state with one-click Reset filters
+    await user.clear(search);
+    await user.type(search, 'nonexistent-unit-xyz');
+    expect(countEl()).toHaveTextContent('Showing 0 of 3 cases');
+    expect(screen.getByText('No cases match your current filters')).toBeInTheDocument();
+    const resetButtons = screen.getAllByRole('button', { name: 'Reset filters' });
+    await user.click(resetButtons.at(-1)!);
+    expect(countEl()).toHaveTextContent('Showing 3 of 3 cases');
+    expect(search).toHaveValue('');
+  });
+
+  it('renders all 7 agents in a responsive wrapping grid without horizontal overflow clipping', async () => {
+    const card = buildCard({ reference: 'ARB-5010' });
+    renderAudit(<AuditBoardScreen />, {
+      getAuditBoard: vi.fn().mockResolvedValue(
+        buildBoard({
+          cases: [card],
+          agents: buildAgents({
+            sentinel: { status: 'working', currentCaseId: card.case.id, currentAction: 'Monitoring sensor' },
+          }),
+        }),
+      ),
+      getAuditEvents: vi.fn().mockResolvedValue({ events: [], nextAfterSeq: 0 }),
+    });
+
+    const strip = await screen.findByRole('region', { name: 'Agents' });
+    await within(strip).findByText('Monitoring sensor');
+    const list = strip.querySelector('ul')!;
+    expect(list.className).toContain('grid');
+    expect(list.className).toContain('xl:grid-cols-7');
+    expect(list.className).not.toContain('overflow-x-auto');
+    expect(within(strip).getByRole('heading', { name: 'Stays' })).toBeInTheDocument();
+    expect(within(strip).getByRole('heading', { name: 'Compensation' })).toBeInTheDocument();
+    expect(within(strip).getByRole('heading', { name: 'Verifier' })).toBeInTheDocument();
+    expect(within(strip).getByRole('heading', { name: 'Sentinel' })).toBeInTheDocument();
+    expect(within(strip).getByText('ARB-5010')).toBeInTheDocument();
   });
 });

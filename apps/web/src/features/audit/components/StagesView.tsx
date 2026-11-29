@@ -23,6 +23,8 @@ export interface BoardViewProps {
   readonly now: number;
   /** Optional agent currently hovered/focused in AgentStrip to spotlight on the board. */
   readonly spotlightAgentId?: AgentKey | null;
+  /** Local filter/search signature: changing it skips ghost exit cards for filtered-out items. */
+  readonly filterSignature?: string;
   readonly onSeen: (card: CaseCard) => void;
 }
 
@@ -57,6 +59,7 @@ export function StagesView({
   tracks,
   now,
   spotlightAgentId = null,
+  filterSignature = '',
   onSeen,
 }: BoardViewProps) {
   const { t, locale } = useI18n();
@@ -68,12 +71,14 @@ export function StagesView({
 
   // Track previous snapshot to distinguish initial paint vs entering vs moved vs truly removed cards.
   const prevCardsRef = useRef<Map<string, CaseCard> | null>(null);
+  const prevFilterRef = useRef<string>(filterSignature);
+  const filterChanged = prevFilterRef.current !== filterSignature;
   const isFirstPaint = prevCardsRef.current === null;
   const prevCards = prevCardsRef.current ?? new Map<string, CaseCard>();
 
   const enteringIds = new Set<string>();
   const movedIds = new Set<string>();
-  if (!isFirstPaint) {
+  if (!isFirstPaint && !filterChanged) {
     for (const c of cases) {
       const prev = prevCards.get(c.case.id);
       if (!prev) enteringIds.add(c.case.id);
@@ -83,8 +88,15 @@ export function StagesView({
 
   useEffect(() => {
     const prev = prevCardsRef.current;
+    const wasFilterChange = prevFilterRef.current !== filterSignature;
     const nextMap = new Map(cases.map((c) => [c.case.id, c]));
     prevCardsRef.current = nextMap;
+    prevFilterRef.current = filterSignature;
+
+    if (wasFilterChange) {
+      setExiting([]);
+      return;
+    }
 
     if (!prev || reduceMotion) return;
     const removed: ExitingCard[] = [];
@@ -101,7 +113,7 @@ export function StagesView({
     if (removed.length > 0) {
       setExiting((curr) => [...curr.filter((e) => !removed.some((r) => r.id === e.id)), ...removed]);
     }
-  }, [cases, reduceMotion]);
+  }, [cases, filterSignature, reduceMotion]);
 
   const layoutVersion = [
     ...cases.map((c) => `${c.case.id}:${c.column}:${c.case.version}`),

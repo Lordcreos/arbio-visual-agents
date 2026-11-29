@@ -1,25 +1,174 @@
 import { useState } from 'react';
 import { Link, useNavigate } from 'react-router';
 import { MotionConfig } from 'motion/react';
+import type { IntakeCategory, PublicCase, PublicCaseStatus } from '@arbio/contracts';
 import { useAuth } from '../../auth/AuthProvider';
-import { Badge } from '../../components/ui/badge';
+import { Badge, type BadgeProps } from '../../components/ui/badge';
 import { Button } from '../../components/ui/Button';
 import { Card, CardContent } from '../../components/ui/card';
 import { OptionPill } from '../../components/ui/OptionPill';
 import { StatePanel } from '../../components/ui/StatePanel';
 import { useI18n } from '../../i18n';
-import { ArrowUpRightIcon, TicketIcon } from './intake/CategoryIcon';
-import { IntakeFlow } from './intake/IntakeFlow';
+import { formatDateTime } from '../../lib/format';
+import { categoryLabel, subcategoryLabel } from './guest-labels';
+import { getHelpCenterCopy } from './help-guides';
+import {
+  HelpAssistantSheet,
+  HelpLauncherButton,
+  type HelpAssistantTab,
+} from './HelpAssistantSheet';
+import { HelpCenterHub } from './HelpCenterHub';
+import {
+  ArrowUpRightIcon,
+  CategoryIcon,
+  ClockIcon,
+  TicketIcon,
+  UserCheckIcon,
+} from './intake/CategoryIcon';
+import { createIntakeReducer, INITIAL_INTAKE_STATE } from './intake/intake-model';
+import { writeStoredDraft } from './intake/use-intake-submission';
 import { StayBand, formatStay } from './StayBand';
 import { useGuestPortalData } from './use-guest-portal-data';
 
-/** /guest — active residence banner, open cases pass list, guided luxury intake (WP-P2). */
+function statusBadgeVariant(status: PublicCaseStatus): BadgeProps['variant'] {
+  switch (status) {
+    case 'resolved':
+    case 'service_confirmed':
+      return 'success';
+    case 'human_agent':
+      return 'solid';
+    case 'reopened':
+      return 'changed';
+    case 'waiting_on_you':
+    case 'being_handled':
+    case 'verifying':
+      return 'accent';
+    case 'received':
+    case 'triaging':
+    case 'service_requested':
+    case 'awaiting_staff_review':
+    case 'escalated_to_team':
+      return 'waiting';
+  }
+}
+
+function OpenCaseCard({
+  caseId,
+  publicCase,
+}: {
+  readonly caseId: string;
+  readonly publicCase: PublicCase | null;
+}) {
+  const i18n = useI18n();
+  const { t, locale } = i18n;
+  const copy = getHelpCenterCopy(locale);
+
+  const reference = publicCase?.reference ?? caseId.slice(0, 8);
+  const categoryTitle = publicCase ? categoryLabel(i18n, publicCase.category) : null;
+  const subTitle = publicCase ? subcategoryLabel(i18n, publicCase.category, publicCase.subcategory) : null;
+  const primaryTitle = subTitle ?? categoryTitle ?? t('guest.portal.open_case_link', { ref: reference });
+
+  const statusLabel = publicCase
+    ? publicCase.humanInControl
+      ? copy.humanActiveBadge
+      : t(`guest.status.${publicCase.status}`)
+    : null;
+  const badgeVariant: BadgeProps['variant'] = publicCase
+    ? publicCase.humanInControl
+      ? 'solid'
+      : statusBadgeVariant(publicCase.status)
+    : 'default';
+
+  const handlerLabel = publicCase
+    ? publicCase.humanInControl
+      ? t('guest.status.human_agent')
+      : publicCase.triage.handledBy
+        ? t(`guest.triage.${publicCase.triage.handledBy}`)
+        : t('guest.triage.pending')
+    : null;
+
+  return (
+    <Link
+      to={`/guest/case/${encodeURIComponent(caseId)}`}
+      className="group flex min-h-[126px] flex-col justify-between gap-3 rounded-2xl border border-border bg-surface-raised p-4 text-text shadow-raised transition-[border-color,background-color,box-shadow,transform] duration-150 ease-standard hover:-translate-y-0.5 hover:border-border-strong hover:bg-surface-sunken/30 hover:shadow-lift motion-reduce:transition-none motion-reduce:hover:translate-y-0 sm:p-4.5"
+    >
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="flex min-w-0 items-center gap-2.5">
+          <span
+            aria-hidden="true"
+            className="inline-flex size-9 shrink-0 items-center justify-center rounded-xl border border-border bg-surface-sunken text-accent-text"
+          >
+            {publicCase ? (
+              <CategoryIcon category={publicCase.category} className="size-4.5" />
+            ) : (
+              <TicketIcon className="size-4.5" />
+            )}
+          </span>
+          <span className="font-code text-[13px] font-semibold tracking-[-0.01em] text-text tabular-nums">
+            {reference}
+          </span>
+        </div>
+
+        {statusLabel && (
+          <Badge variant={badgeVariant} className="gap-1.5 px-2.5 py-0.5 text-[11.5px] font-semibold">
+            {publicCase?.humanInControl && <UserCheckIcon className="size-3.5 shrink-0" />}
+            <span>{statusLabel}</span>
+          </Badge>
+        )}
+      </div>
+
+      <div className="flex min-w-0 flex-col gap-1">
+        <p className="truncate text-[15.5px] leading-snug font-semibold tracking-[-0.015em] text-text">
+          {primaryTitle}
+        </p>
+        {subTitle && categoryTitle && (
+          <p className="truncate text-[13px] font-medium text-text-muted">{categoryTitle}</p>
+        )}
+        {handlerLabel && (
+          <p className="truncate text-[12.5px] text-text-subtle">{handlerLabel}</p>
+        )}
+      </div>
+
+      <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border/80 pt-2.5">
+        {publicCase ? (
+          <span className="inline-flex items-center gap-1.5 font-code text-xs text-text-muted tabular-nums">
+            <ClockIcon className="size-3.5 shrink-0 text-text-subtle" />
+            <time dateTime={publicCase.updatedAt}>
+              {t('guest.pass.updated', { time: formatDateTime(publicCase.updatedAt, locale) })}
+            </time>
+          </span>
+        ) : (
+          <span className="text-xs text-text-muted">{t('guest.portal.open_case_link', { ref: reference })}</span>
+        )}
+
+        <span className="inline-flex items-center gap-1 text-xs font-semibold text-accent-text">
+          <span>{copy.viewCaseCta}</span>
+          <ArrowUpRightIcon className="size-3.5 transition-transform duration-150 ease-standard group-hover:translate-x-0.5 group-hover:-translate-y-0.5 motion-reduce:transition-none" />
+        </span>
+      </div>
+    </Link>
+  );
+}
+
+/**
+ * /guest — Guest Stay & Help Center:
+ * Active stay hero with primary/urgent CTAs, rich open case cards, searchable self-service
+ * stay guides & topics, floating persistent Help launcher, and interactive Help Assistant
+ * sheet (Guided Assistant + Direct Quick Chat).
+ */
 export function GuestPortal() {
   const { apiClient, me } = useAuth();
   const { t, tDynamic, locale } = useI18n();
   const navigate = useNavigate();
   const data = useGuestPortalData(apiClient);
+  const copy = getHelpCenterCopy(locale);
+
   const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [assistantOpen, setAssistantOpen] = useState(false);
+  const [assistantTab, setAssistantTab] = useState<HelpAssistantTab>('guided');
+  const [intakeFlowKey, setIntakeFlowKey] = useState(0);
+  const [quickChatPrefill, setQuickChatPrefill] = useState('');
+  const [quickChatUrgent, setQuickChatUrgent] = useState(false);
 
   if (data.reservations.status === 'loading') {
     return (
@@ -65,100 +214,163 @@ export function GuestPortal() {
 
   const openCases = reservation.openCaseIds.map((caseId) => ({
     caseId,
-    reference: data.cases.find((c) => c.id === caseId)?.reference ?? null,
+    publicCase: data.cases.find((c) => c.id === caseId) ?? null,
   }));
   const catalog = data.catalog.status === 'ready' ? data.catalog.data : null;
-
   const guestDisplayName = reservation.guestFirstName ?? me?.displayName ?? null;
+
+  const openAssistant = (options?: {
+    readonly tab?: HelpAssistantTab;
+    readonly category?: IntakeCategory;
+    readonly urgent?: boolean;
+    readonly quickChatText?: string;
+  }) => {
+    const nextTab: HelpAssistantTab = options?.tab ?? 'guided';
+    setAssistantTab(nextTab);
+    setQuickChatPrefill(options?.quickChatText ?? '');
+    setQuickChatUrgent(Boolean(options?.urgent));
+
+    if (nextTab === 'guided' && (options?.urgent || (options?.category && catalog))) {
+      const reducer = createIntakeReducer(catalog);
+      const nextState = options.urgent
+        ? reducer(INITIAL_INTAKE_STATE, { type: 'urgent' })
+        : options.category
+          ? reducer(INITIAL_INTAKE_STATE, { type: 'select_category', category: options.category })
+          : INITIAL_INTAKE_STATE;
+      writeStoredDraft(reservation.reservationId, {
+        meta: {
+          intakeId: globalThis.crypto.randomUUID(),
+          intakeVersion: 0,
+          savedSignature: null,
+          clientRequestId: null,
+        },
+        state: nextState,
+      });
+      setIntakeFlowKey((k) => k + 1);
+    }
+
+    setAssistantOpen(true);
+  };
 
   return (
     <MotionConfig reducedMotion="user">
-      <div className="mx-auto flex w-full max-w-[1160px] flex-col gap-5 sm:gap-6">
-        <StayBand guestName={guestDisplayName} reservation={reservation} />
+      <div className="mx-auto flex w-full max-w-[1160px] flex-col gap-6 pb-24 sm:gap-7">
+        <StayBand
+          guestName={guestDisplayName}
+          reservation={reservation}
+          openCaseCount={openCases.length}
+          onGetHelp={() => openAssistant({ tab: 'guided' })}
+          onUrgentHelp={() => openAssistant({ tab: 'guided', urgent: true })}
+        />
 
-        {(reservations.length > 1 || openCases.length > 0) && (
-          <div className="flex flex-col gap-4">
-            {reservations.length > 1 && (
-              <Card>
-                <CardContent className="p-4 sm:p-5">
-                  <fieldset className="flex flex-col gap-3">
-                    <legend className="text-xs font-semibold tracking-[0.02em] text-text-muted">
-                      {t('guest.portal.choose_stay')}
-                    </legend>
-                    <div className="flex flex-wrap gap-2">
-                      {reservations.map((r) => (
-                        <OptionPill
-                          key={r.reservationId}
-                          pressed={r.reservationId === reservation.reservationId}
-                          onClick={() => setSelectedId(r.reservationId)}
-                        >
-                          {r.unitName} · {formatStay(r, locale, t)}
-                        </OptionPill>
-                      ))}
-                    </div>
-                  </fieldset>
-                </CardContent>
-              </Card>
-            )}
-
-            {openCases.length > 0 && (
-              <Card>
-                <section aria-labelledby="open-cases-title" className="flex flex-col gap-3.5 p-4 sm:p-5">
-                  <div className="flex items-center justify-between gap-3">
-                    <div className="flex min-w-0 items-center gap-2.5">
-                      <span
-                        aria-hidden="true"
-                        className="inline-flex size-8 shrink-0 items-center justify-center rounded-xl bg-surface-sunken text-accent-text"
-                      >
-                        <TicketIcon className="size-4" />
-                      </span>
-                      <h2
-                        id="open-cases-title"
-                        className="truncate text-[15px] font-semibold tracking-[-0.015em] text-text"
-                      >
-                        {t('guest.portal.open_cases_title')}
-                      </h2>
-                    </div>
-                    <Badge variant="success" className="font-code tabular-nums">
-                      {openCases.length}
-                    </Badge>
-                  </div>
-
-                  <ul className="flex flex-wrap gap-2.5">
-                    {openCases.map((c) => (
-                      <li key={c.caseId}>
-                        <Link
-                          to={`/guest/case/${encodeURIComponent(c.caseId)}`}
-                          className="group inline-flex min-h-11 items-center gap-2.5 rounded-xl border border-border/90 bg-surface-sunken/60 px-3.5 py-2 text-sm font-medium text-text shadow-2xs transition-[border-color,background-color,box-shadow,transform] duration-150 ease-standard hover:-translate-y-px hover:border-border-strong hover:bg-surface-raised hover:shadow-raised motion-reduce:transition-none motion-reduce:hover:translate-y-0"
-                        >
-                          <span aria-hidden="true" className="size-2 shrink-0 rounded-full bg-success" />
-                          <span className="font-code text-[13px] font-semibold tracking-[-0.01em] tabular-nums">
-                            {t('guest.portal.open_case_link', { ref: c.reference ?? c.caseId.slice(0, 8) })}
-                          </span>
-                          <ArrowUpRightIcon className="size-4 text-text-muted transition-transform duration-150 ease-standard group-hover:translate-x-0.5 group-hover:-translate-y-0.5 group-hover:text-accent-text motion-reduce:transition-none" />
-                        </Link>
-                      </li>
-                    ))}
-                  </ul>
-                </section>
-              </Card>
-            )}
-          </div>
+        {reservations.length > 1 && (
+          <Card>
+            <CardContent className="p-4 sm:p-5">
+              <fieldset className="flex flex-col gap-3">
+                <legend className="text-xs font-semibold tracking-[0.02em] text-text-muted">
+                  {t('guest.portal.choose_stay')}
+                </legend>
+                <div className="flex flex-wrap gap-2">
+                  {reservations.map((r) => (
+                    <OptionPill
+                      key={r.reservationId}
+                      pressed={r.reservationId === reservation.reservationId}
+                      onClick={() => {
+                        setSelectedId(r.reservationId);
+                        setAssistantOpen(false);
+                      }}
+                    >
+                      {r.unitName} · {formatStay(r, locale, t)}
+                    </OptionPill>
+                  ))}
+                </div>
+              </fieldset>
+            </CardContent>
+          </Card>
         )}
 
-        <IntakeFlow
-          key={reservation.reservationId}
-          api={apiClient}
+        {openCases.length > 0 && (
+          <section aria-labelledby="open-cases-title" className="flex flex-col gap-3.5">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div className="flex min-w-0 items-center gap-2.5">
+                <span
+                  aria-hidden="true"
+                  className="inline-flex size-9 shrink-0 items-center justify-center rounded-xl border border-border bg-surface-raised text-accent-text shadow-2xs"
+                >
+                  <TicketIcon className="size-4.5" />
+                </span>
+                <div className="flex min-w-0 flex-col">
+                  <h2
+                    id="open-cases-title"
+                    className="truncate text-[16px] font-semibold tracking-[-0.015em] text-text sm:text-[17px]"
+                  >
+                    {t('guest.portal.open_cases_title')}
+                  </h2>
+                  <p className="text-[13px] text-text-muted">{copy.openCasesSubtitle}</p>
+                </div>
+              </div>
+              <Badge variant="success" className="font-code text-xs font-semibold tabular-nums">
+                {openCases.length}
+              </Badge>
+            </div>
+
+            <ul className="grid grid-cols-1 gap-3.5 md:grid-cols-2">
+              {openCases.map((c) => (
+                <li key={c.caseId} className="min-w-0">
+                  <OpenCaseCard caseId={c.caseId} publicCase={c.publicCase} />
+                </li>
+              ))}
+            </ul>
+          </section>
+        )}
+
+        <HelpCenterHub
           catalog={catalog}
-          catalogFailed={data.catalog.status === 'error'}
-          onRetryCatalog={data.reloadCatalog}
-          reservation={reservation}
-          guestName={guestDisplayName}
-          onSubmitted={(response, channel) => {
-            void navigate(`/guest/case/${encodeURIComponent(response.caseId)}${channel === 'voice' ? '?channel=voice' : ''}`);
-          }}
+          onOpenGuideSupport={(guide) =>
+            openAssistant({
+              tab: 'guided',
+              category: guide.urgent ? undefined : guide.category,
+              urgent: guide.urgent,
+            })
+          }
+          onOpenTopic={(category) => openAssistant({ tab: 'guided', category })}
+          onOpenQuickChat={(prefill, urgent) =>
+            openAssistant({ tab: 'quick-chat', quickChatText: prefill, urgent })
+          }
+          onOpenAssistant={() => openAssistant({ tab: 'guided' })}
         />
       </div>
+
+      <HelpLauncherButton
+        open={assistantOpen}
+        onClick={() => openAssistant({ tab: 'guided' })}
+      />
+
+      <HelpAssistantSheet
+        open={assistantOpen}
+        onClose={() => setAssistantOpen(false)}
+        activeTab={assistantTab}
+        onTabChange={setAssistantTab}
+        api={apiClient}
+        catalog={catalog}
+        catalogFailed={data.catalog.status === 'error'}
+        onRetryCatalog={data.reloadCatalog}
+        reservation={reservation}
+        guestName={guestDisplayName}
+        intakeFlowKey={intakeFlowKey}
+        initialQuickChatText={quickChatPrefill}
+        initialQuickChatUrgent={quickChatUrgent}
+        onIntakeSubmitted={(response, channel) => {
+          setAssistantOpen(false);
+          void navigate(
+            `/guest/case/${encodeURIComponent(response.caseId)}${channel === 'voice' ? '?channel=voice' : ''}`,
+          );
+        }}
+        onQuickChatStarted={(caseId) => {
+          setAssistantOpen(false);
+          void navigate(`/guest/case/${encodeURIComponent(caseId)}`);
+        }}
+      />
     </MotionConfig>
   );
 }

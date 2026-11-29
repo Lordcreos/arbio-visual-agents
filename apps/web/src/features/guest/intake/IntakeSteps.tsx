@@ -70,7 +70,7 @@ export function StepHeading({ title, lead, headingRef }: StepHeadingProps) {
   );
 }
 
-/** Luxury Bento category tile for the 4-col desktop / 2-col mobile grid. */
+/** Luxury Bento category tile for the 4-col desktop / 2-col mobile grid with high-contrast dark & light edges. */
 function CategoryCard({
   title,
   hint,
@@ -90,21 +90,21 @@ function CategoryCard({
       onClick={onClick}
       aria-current={selected ? 'true' : undefined}
       className={cn(
-        'group relative flex min-h-[136px] w-full cursor-pointer flex-col justify-between rounded-2xl p-4 text-left sm:p-5',
+        'group relative flex min-h-[140px] w-full cursor-pointer flex-col justify-between rounded-2xl p-4 text-left sm:p-5',
         'transition-[border-color,background-color,box-shadow,transform] duration-150 ease-standard',
         'hover:-translate-y-0.5 active:scale-[0.985] motion-reduce:transition-none motion-reduce:hover:translate-y-0 motion-reduce:active:scale-100',
         selected
-          ? 'border border-accent bg-surface-raised shadow-raised ring-2 ring-accent/20'
-          : 'border border-border/90 bg-surface-raised shadow-raised hover:border-border-strong hover:shadow-lift',
+          ? 'border border-accent bg-surface-raised shadow-raised ring-2 ring-accent/25'
+          : 'border border-border bg-surface-raised shadow-raised hover:border-border-strong hover:bg-surface-sunken/35 hover:shadow-lift',
       )}
     >
       <div className="flex w-full items-start justify-between gap-2">
         <span
           className={cn(
-            'inline-flex size-10 shrink-0 items-center justify-center rounded-xl transition-colors duration-150 ease-standard motion-reduce:transition-none',
+            'inline-flex size-10 shrink-0 items-center justify-center rounded-xl border transition-colors duration-150 ease-standard motion-reduce:transition-none',
             selected
-              ? 'bg-accent text-on-accent shadow-2xs'
-              : 'bg-surface-sunken text-accent-text group-hover:bg-accent/12',
+              ? 'border-transparent bg-accent text-on-accent shadow-2xs'
+              : 'border-border bg-surface-sunken text-accent-text group-hover:border-accent/40 group-hover:bg-accent/15',
           )}
         >
           {icon}
@@ -117,15 +117,15 @@ function CategoryCard({
             <CheckIcon className="size-3" />
           </span>
         ) : (
-          <ArrowUpRightIcon className="size-4 shrink-0 text-text-subtle/70 opacity-0 transition-[opacity,transform] duration-150 ease-standard group-hover:translate-x-0.5 group-hover:-translate-y-0.5 group-hover:text-accent-text group-hover:opacity-100 motion-reduce:transition-none" />
+          <ArrowUpRightIcon className="size-4 shrink-0 text-text-muted opacity-65 transition-[opacity,transform,color] duration-150 ease-standard group-hover:translate-x-0.5 group-hover:-translate-y-0.5 group-hover:text-accent-text group-hover:opacity-100 motion-reduce:transition-none" />
         )}
       </div>
 
-      <span className="mt-4 flex min-w-0 flex-col gap-1">
-        <span className="text-[15px] leading-snug font-semibold tracking-[-0.015em] break-words text-text">
+      <span className="mt-4 flex min-w-0 flex-col gap-1.5">
+        <span className="text-[15.5px] leading-snug font-semibold tracking-[-0.015em] break-words text-text">
           {title}
         </span>
-        {hint && <span className="line-clamp-2 text-[12.5px] leading-snug text-text-muted">{hint}</span>}
+        {hint && <span className="line-clamp-2 text-[13px] leading-snug text-text-muted">{hint}</span>}
       </span>
     </button>
   );
@@ -151,8 +151,8 @@ function ChoiceCard({
         'transition-[border-color,background-color,box-shadow,transform] duration-150 ease-standard',
         'active:scale-[0.99] motion-reduce:transition-none motion-reduce:active:scale-100',
         selected
-          ? 'border border-accent bg-accent/[0.06] text-text ring-2 ring-accent/20'
-          : 'border border-border/90 bg-surface-raised text-text hover:border-border-strong hover:bg-surface-sunken/55',
+          ? 'border border-accent bg-accent/10 text-text ring-2 ring-accent/25'
+          : 'border border-border bg-surface-raised text-text hover:border-border-strong hover:bg-surface-sunken/70',
       )}
     >
       <span className="flex min-w-0 items-center gap-3">
@@ -521,7 +521,7 @@ export function ChannelStep({
               'motion-reduce:transition-none motion-reduce:hover:translate-y-0 motion-reduce:active:scale-100 disabled:cursor-not-allowed disabled:opacity-45 disabled:hover:translate-y-0',
               option.primary
                 ? 'border border-transparent bg-accent text-on-accent hover:bg-accent-hover'
-                : 'border border-border/90 bg-surface-raised text-text hover:border-border-strong',
+                : 'border border-border bg-surface-raised text-text hover:border-border-strong hover:bg-surface-sunken/35',
               pending && 'disabled:opacity-100',
             )}
           >
@@ -530,8 +530,10 @@ export function ChannelStep({
                 <span
                   aria-hidden="true"
                   className={cn(
-                    'inline-flex size-11 items-center justify-center rounded-xl',
-                    option.primary ? 'bg-on-accent/18 text-on-accent' : 'bg-surface-sunken text-accent-text',
+                    'inline-flex size-11 items-center justify-center rounded-xl border',
+                    option.primary
+                      ? 'border-transparent bg-on-accent/18 text-on-accent'
+                      : 'border-border bg-surface-sunken text-accent-text',
                   )}
                 >
                   {option.icon}
@@ -547,7 +549,7 @@ export function ChannelStep({
               <span
                 className={cn(
                   'mt-2 block text-sm leading-relaxed',
-                  option.primary ? 'text-on-accent/85' : 'text-text-muted',
+                  option.primary ? 'text-on-accent/90' : 'text-text-muted',
                 )}
               >
                 {pending ? t('guest.intake.submitting') : option.hint}
@@ -558,7 +560,7 @@ export function ChannelStep({
               aria-hidden="true"
               className={cn(
                 'mt-5 flex items-center justify-end border-t pt-3.5',
-                option.primary ? 'border-on-accent/20 text-on-accent' : 'border-border/80 text-accent-text',
+                option.primary ? 'border-on-accent/20 text-on-accent' : 'border-border text-accent-text',
               )}
             >
               <ArrowRightIcon className="size-4 transition-transform duration-150 group-hover:translate-x-1 motion-reduce:transition-none" />
@@ -576,12 +578,12 @@ export function UrgentPanel({ onUrgent }: { readonly onUrgent: () => void }) {
   return (
     <aside
       aria-labelledby="urgent-title"
-      className="flex flex-col gap-4 rounded-2xl border border-changed/30 bg-changed-tint/70 p-4 shadow-raised sm:flex-row sm:items-center sm:justify-between sm:p-5"
+      className="flex flex-col gap-4 rounded-2xl border border-changed/40 bg-changed-tint p-4 shadow-raised sm:flex-row sm:items-center sm:justify-between sm:p-5"
     >
       <div className="flex min-w-0 items-start gap-3.5">
         <span
           aria-hidden="true"
-          className="mt-0.5 inline-flex size-10 shrink-0 items-center justify-center rounded-xl border border-changed/25 bg-surface-raised/90 text-changed-text shadow-2xs"
+          className="mt-0.5 inline-flex size-10 shrink-0 items-center justify-center rounded-xl border border-changed/35 bg-surface-raised text-changed-text shadow-2xs"
         >
           <ShieldAlertIcon className="size-4.5" />
         </span>

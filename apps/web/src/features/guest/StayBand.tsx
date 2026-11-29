@@ -1,8 +1,11 @@
+import { LifeBuoy, MapPin } from 'lucide-react';
 import type { UiLocale } from '@arbio/contracts';
 import { Badge } from '../../components/ui/badge';
+import { Button } from '../../components/ui/Button';
 import { useI18n } from '../../i18n';
 import type { GuestReservationsResponseType } from '../../lib/api-client';
 import { formatDate } from '../../lib/format';
+import { getHelpCenterCopy, interpolateCopy } from './help-guides';
 import { AlertIcon } from './intake/CategoryIcon';
 
 export type GuestReservation = GuestReservationsResponseType['reservations'][number];
@@ -19,71 +22,141 @@ export function formatStay(
   });
 }
 
+function lifecycleLabel(
+  lifecycleState: string,
+  copy: ReturnType<typeof getHelpCenterCopy>,
+): { readonly label: string; readonly live: boolean } {
+  if (lifecycleState === 'in_house') {
+    return { label: copy.activeStayBadge, live: true };
+  }
+  if (lifecycleState === 'pre_arrival' || lifecycleState === 'confirmed') {
+    return { label: copy.upcomingStayBadge, live: false };
+  }
+  return { label: copy.completedStayBadge, live: false };
+}
+
 export interface StayBandProps {
   readonly guestName: string | null;
   readonly reservation: GuestReservation;
-  /** Optional anchor link to the calm urgent-escape section on the page. */
+  /** Primary action: opens the interactive Help Assistant. */
+  readonly onGetHelp?: () => void;
+  /** Secondary calm amber action: opens priority/urgent help directly. */
+  readonly onUrgentHelp?: () => void;
+  /** Optional count of open cases on this reservation for scannable context. */
+  readonly openCaseCount?: number;
+  /** Optional anchor fallback when onUrgentHelp is not provided. */
   readonly urgentHref?: string;
 }
 
 /**
- * Architectural Active Residence Banner displaying verified stay facts, editorial residence
- * typography, live emerald stay-dates pill, and a calm amber urgent-help escape button.
+ * Active Stay Hero Banner displaying verified residence facts, live dates pill,
+ * prominent "Get help" Concierge CTA, and calm amber "Urgent or unsafe?" escape button.
  */
-export function StayBand({ guestName, reservation, urgentHref = '#urgent-title' }: StayBandProps) {
+export function StayBand({
+  guestName,
+  reservation,
+  onGetHelp,
+  onUrgentHelp,
+  openCaseCount = 0,
+  urgentHref = '#urgent-title',
+}: StayBandProps) {
   const { t, locale } = useI18n();
+  const copy = getHelpCenterCopy(locale);
   const stayDates = formatStay(reservation, locale, t);
+  const lifecycle = lifecycleLabel(reservation.lifecycleState, copy);
+  const openCasesLabel =
+    openCaseCount === 1
+      ? copy.openCasesBadgeSingular
+      : interpolateCopy(copy.openCasesBadgePlural, { count: openCaseCount });
 
   return (
     <section
       aria-label={t('guest.pass.stay')}
-      className="relative overflow-hidden rounded-2xl border border-border/90 bg-surface-raised py-4 pr-4 pl-5 text-text shadow-raised sm:py-4.5 sm:pr-5 sm:pl-6"
+      className="relative overflow-hidden rounded-2xl border border-border bg-surface-raised py-5 pr-5 pl-6 text-text shadow-raised sm:py-6 sm:pr-6 sm:pl-7"
     >
-      {/* Warm architectural vertical accent bar on the left edge */}
+      {/* Crisp vertical architectural accent bar on the left edge */}
       <span
         aria-hidden="true"
-        className="pointer-events-none absolute inset-y-3 left-0 w-1 rounded-r-full bg-changed"
+        className="pointer-events-none absolute inset-y-4 left-0 w-1 rounded-r-full bg-accent"
       />
 
-      <div className="flex flex-col gap-3.5 sm:flex-row sm:items-center sm:justify-between sm:gap-5">
-        <div className="flex min-w-0 flex-col gap-1.5">
-          <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1.5">
+      <div className="flex flex-col gap-5 lg:flex-row lg:items-center lg:justify-between lg:gap-6">
+        <div className="flex min-w-0 flex-col gap-2">
+          <div className="flex flex-wrap items-center gap-2">
             {guestName && (
-              <span className="truncate text-[13px] font-semibold tracking-[-0.01em] text-text-muted">
+              <span className="truncate text-[13.5px] font-semibold tracking-[-0.01em] text-text-muted">
                 {guestName}
               </span>
             )}
-            <Badge variant="success" className="gap-1.5 px-2.5 py-0.5 font-code text-[11.5px] font-medium tabular-nums">
-              <span className="relative flex size-1.5 shrink-0" aria-hidden="true">
-                <span className="absolute inline-flex size-full animate-ping rounded-full bg-success opacity-60 motion-reduce:hidden" />
-                <span className="relative inline-flex size-1.5 rounded-full bg-success" />
+
+            <Badge
+              variant={lifecycle.live ? 'success' : 'default'}
+              className="gap-1.5 px-2.5 py-0.5 font-code text-[11.5px] font-medium tabular-nums"
+            >
+              {lifecycle.live && (
+                <span className="relative flex size-1.5 shrink-0" aria-hidden="true">
+                  <span className="absolute inline-flex size-full animate-ping rounded-full bg-success opacity-60 motion-reduce:hidden" />
+                  <span className="relative inline-flex size-1.5 rounded-full bg-success" />
+                </span>
+              )}
+              <span>{lifecycle.label}</span>
+              <span aria-hidden="true" className="opacity-60">
+                ·
               </span>
               <span>{stayDates}</span>
             </Badge>
+
+            {openCaseCount > 0 && (
+              <Badge variant="accent" className="px-2.5 py-0.5 font-code text-[11.5px] font-semibold tabular-nums">
+                {openCasesLabel}
+              </Badge>
+            )}
           </div>
 
-          <div className="flex min-w-0 flex-wrap items-baseline gap-x-2.5 gap-y-0.5">
-            <p className="font-display text-[24px] leading-[1.12] font-normal tracking-[-0.01em] text-text sm:text-[28px]">
+          <div className="flex min-w-0 flex-wrap items-baseline gap-x-3 gap-y-1">
+            <h1 className="font-display text-[30px] leading-[1.08] font-normal tracking-[-0.015em] text-text sm:text-[38px]">
               {reservation.unitName}
-            </p>
+            </h1>
             {reservation.city && (
-              <span className="text-[13.5px] font-medium text-text-muted">
-                <span aria-hidden="true" className="mr-2 text-text-subtle">
-                  ·
-                </span>
-                {reservation.city}
+              <span className="inline-flex items-center gap-1.5 text-[14px] font-medium text-text-muted">
+                <MapPin aria-hidden="true" className="size-3.5 shrink-0 text-accent-text" />
+                <span>{reservation.city}</span>
               </span>
             )}
           </div>
         </div>
 
-        <a
-          href={urgentHref}
-          className="inline-flex min-h-11 shrink-0 items-center justify-center gap-2 self-start rounded-xl border border-changed/30 bg-changed-tint px-3.5 py-2 text-[13px] font-semibold tracking-[-0.01em] text-changed-text transition-[border-color,background-color] duration-150 ease-standard hover:border-changed/50 hover:bg-changed/18 motion-reduce:transition-none sm:self-center"
-        >
-          <AlertIcon className="size-4 shrink-0" />
-          <span>{t('guest.intake.urgent_title')}</span>
-        </a>
+        <div className="flex flex-wrap items-center gap-2.5 sm:gap-3">
+          {onGetHelp && (
+            <Button
+              variant="primary"
+              className="min-h-12 flex-1 px-5 text-[14.5px] sm:flex-initial"
+              onClick={onGetHelp}
+            >
+              <LifeBuoy aria-hidden="true" className="size-4.5 shrink-0" />
+              <span>{copy.getHelpCta}</span>
+            </Button>
+          )}
+
+          {onUrgentHelp ? (
+            <Button
+              variant="urgent"
+              className="min-h-12 flex-1 px-4 text-[13.5px] sm:flex-initial"
+              onClick={onUrgentHelp}
+            >
+              <AlertIcon className="size-4 shrink-0" />
+              <span>{t('guest.intake.urgent_title')}</span>
+            </Button>
+          ) : (
+            <a
+              href={urgentHref}
+              className="inline-flex min-h-12 shrink-0 items-center justify-center gap-2 rounded-xl border border-changed/35 bg-changed-tint px-4 py-2 text-[13.5px] font-semibold tracking-[-0.01em] text-changed-text transition-[border-color,background-color] duration-150 ease-standard hover:border-changed/55 hover:bg-changed/18 motion-reduce:transition-none"
+            >
+              <AlertIcon className="size-4 shrink-0" />
+              <span>{t('guest.intake.urgent_title')}</span>
+            </a>
+          )}
+        </div>
       </div>
     </section>
   );

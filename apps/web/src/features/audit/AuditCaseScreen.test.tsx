@@ -11,6 +11,7 @@ import {
   T0,
   buildCard,
   buildCaseResponse,
+  buildEvidence,
   buildReview,
   renderAudit,
   uuid,
@@ -354,5 +355,228 @@ describe('AuditCaseScreen (WP-P5)', () => {
     );
     expect(await screen.findByRole('alert')).toHaveTextContent('The requested resource could not be found.');
     expect(screen.getByRole('heading', { name: `Audit case ${id}` })).toBeInTheDocument();
+  });
+
+  it('renders PhotoEvidencePanel with thumbnails, lightbox navigation, AI vision summary, and unverified provenance', async () => {
+    const user = userEvent.setup();
+    const card = buildCard({ reference: 'ARB-6001' });
+    const photoOne = buildEvidence(card.case.id, {
+      data: {
+        source: 'guest_photo',
+        observedBy: 'model',
+        verifiedFact: false,
+        attachmentId: uuid(),
+        mimeType: 'image/jpeg',
+        byteSize: 312_000,
+        analysisStatus: 'completed',
+        analysisModel: 'gemini-3.8-flash',
+        signedUrl: 'https://storage.arbio.local/signed/leak-1.jpg',
+        caseSummary: 'Water pooling under bathroom sink matches reported pipe leak.',
+        observation: {
+          photoIndex: 0,
+          sceneType: 'bathroom',
+          observations: ['Visible water pooling beneath the basin trap'],
+          issuesDetected: [
+            {
+              type: 'water_leak',
+              severity: 'high',
+              description: 'Active drip from cold-water supply valve',
+            },
+          ],
+          consistentWithGuestClaim: 'yes',
+          safetyHazard: true,
+          peopleVisible: false,
+          textInImage: null,
+          confidence: 0.91,
+        },
+      },
+    });
+    const photoTwo = buildEvidence(card.case.id, {
+      data: {
+        source: 'guest_photo',
+        observedBy: 'guest',
+        verifiedFact: false,
+        attachmentId: uuid(),
+        mimeType: 'image/png',
+        byteSize: 180_000,
+        analysisStatus: 'completed',
+        signedUrl: 'https://storage.arbio.local/signed/leak-2.png',
+      },
+    });
+
+    await renderCase(
+      {
+        getAuditCase: vi.fn().mockResolvedValue(
+          buildCaseResponse({ card, evidence: [photoOne, photoTwo] }),
+        ),
+      },
+      card.case.id,
+    );
+
+    const panel = await screen.findByRole('region', { name: 'Photo evidence' });
+    expect(screen.getAllByText('2 photos').length).toBeGreaterThanOrEqual(1);
+
+    // Thumbnails render with signedUrl
+    const firstImg = within(panel).getByAltText('Guest photo 1');
+    expect(firstImg).toHaveAttribute('src', 'https://storage.arbio.local/signed/leak-1.jpg');
+    expect(within(panel).getByAltText('Guest photo 2')).toHaveAttribute(
+      'src',
+      'https://storage.arbio.local/signed/leak-2.png',
+    );
+
+    // Unmistakable AI provenance callout + structured vision findings
+    const provenance = panel.querySelector('[data-vision-provenance="unverified"]');
+    expect(provenance).not.toBeNull();
+    expect(provenance).toHaveTextContent('AI observation from guest photo — unverified fact');
+    expect(within(panel).getByText('Water pooling under bathroom sink matches reported pipe leak.')).toBeInTheDocument();
+    expect(within(panel).getByText('Visible water pooling beneath the basin trap')).toBeInTheDocument();
+    expect(within(panel).getByText('Active drip from cold-water supply valve')).toBeInTheDocument();
+    expect(within(panel).getByText('High')).toBeInTheDocument();
+    expect(within(panel).getByText('Consistent')).toBeInTheDocument();
+    expect(within(panel).getByText('Potential safety hazard flagged')).toBeInTheDocument();
+
+    // Open lightbox, navigate to next photo, close with Escape
+    await user.click(within(panel).getByRole('button', { name: 'Open photo 1 of 2 in full view' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Guest photo evidence' });
+    expect(within(dialog).getByText('Photo 1 of 2')).toBeInTheDocument();
+    expect(within(dialog).getByAltText('Guest photo 1')).toHaveAttribute(
+      'src',
+      'https://storage.arbio.local/signed/leak-1.jpg',
+    );
+
+    await user.click(within(dialog).getByRole('button', { name: 'Next photo' }));
+    expect(within(dialog).getByText('Photo 2 of 2')).toBeInTheDocument();
+    expect(within(dialog).getByAltText('Guest photo 2')).toHaveAttribute(
+      'src',
+      'https://storage.arbio.local/signed/leak-2.png',
+    );
+
+    await user.keyboard('{Escape}');
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+  });
+
+  it('omits PhotoEvidencePanel when no photo or vision evidence exists and supports flat vision evidence payloads', async () => {
+    const card = buildCard({ reference: 'ARB-6002' });
+    const { unmount } = await renderCase(
+      { getAuditCase: vi.fn().mockResolvedValue(buildCaseResponse({ card, evidence: [] })) },
+      card.case.id,
+    );
+    await screen.findByText('ARB-6002');
+    expect(screen.queryByRole('region', { name: 'Photo evidence' })).not.toBeInTheDocument();
+    unmount();
+
+    const flatVision = buildEvidence(card.case.id, {
+      kind: 'operator_report',
+      storagePath: null,
+      data: {
+        source: 'guest_photo',
+        observedBy: 'model',
+        verifiedFact: false,
+        observations: ['Stained duvet cover visible on bed'],
+        issuesDetected: [{ type: 'cleanliness', severity: 'medium', description: 'Needs fresh linen set' }],
+        consistentWithGuestClaim: 'partly',
+        caseSummary: 'Bed linen shows localized stain.',
+      },
+    });
+    await renderCase(
+      { getAuditCase: vi.fn().mockResolvedValue(buildCaseResponse({ card, evidence: [flatVision] })) },
+      card.case.id,
+    );
+    const panel = await screen.findByRole('region', { name: 'Photo evidence' });
+    expect(within(panel).getByText('AI observation from guest photo — unverified fact')).toBeInTheDocument();
+    expect(within(panel).getByText('Stained duvet cover visible on bed')).toBeInTheDocument();
+    expect(within(panel).getByText('Partly consistent')).toBeInTheDocument();
+    expect(within(panel).getByText('Medium')).toBeInTheDocument();
+  });
+
+  it('shows auditor quick-reply chips only in human control and populates textarea without auto-sending', async () => {
+    const user = userEvent.setup();
+    const card = buildCard({ reference: 'ARB-7001', controlMode: 'human' });
+    const sendAuditorMessage = vi.fn().mockResolvedValue({
+      message: {
+        id: uuid(),
+        organizationId: ORG,
+        conversationId: card.case.conversationId,
+        caseId: card.case.id,
+        seq: 2,
+        authorType: 'auditor',
+        authorUserId: AUDITOR.userId,
+        agentId: null,
+        channel: 'web',
+        visibility: 'guest_visible',
+        body: "I've taken over your case and am reviewing everything now.",
+        language: 'en',
+        deliveryStatus: 'sent',
+        createdAt: T0,
+      },
+      replayed: false,
+    });
+
+    await renderCase(
+      {
+        getAuditCase: vi.fn().mockResolvedValue(buildCaseResponse({ card })),
+        sendAuditorMessage,
+      },
+      card.case.id,
+    );
+
+    const group = await screen.findByRole('group', { name: 'Quick replies' });
+    const textarea = screen.getByLabelText('Message to the guest');
+    expect(textarea).toHaveValue('');
+
+    // Clicking a chip populates textarea without auto-sending
+    await user.click(within(group).getByRole('button', { name: 'Taken over' }));
+    expect(textarea).toHaveValue("I've taken over your case and am reviewing everything now.");
+    expect(sendAuditorMessage).not.toHaveBeenCalled();
+
+    // Clicking another chip replaces draft cleanly, still without sending
+    await user.click(within(group).getByRole('button', { name: 'Request photo' }));
+    expect(textarea).toHaveValue(
+      'Could you share a photo of the issue so our technician brings the right parts?',
+    );
+    expect(sendAuditorMessage).not.toHaveBeenCalled();
+
+    // Auditor stays in full control and sends explicitly
+    await user.click(screen.getByRole('button', { name: 'Send' }));
+    expect(sendAuditorMessage).toHaveBeenCalledTimes(1);
+    expect(sendAuditorMessage).toHaveBeenCalledWith(
+      card.case.conversationId,
+      expect.objectContaining({
+        body: 'Could you share a photo of the issue so our technician brings the right parts?',
+      }),
+    );
+  });
+
+  it('localizes PhotoEvidencePanel provenance and quick-reply chips in Spanish', async () => {
+    const user = userEvent.setup();
+    const card = buildCard({ reference: 'ARB-7002', controlMode: 'human' });
+    const ev = buildEvidence(card.case.id, {
+      data: {
+        source: 'guest_photo',
+        observedBy: 'model',
+        verifiedFact: false,
+        mimeType: 'image/jpeg',
+        byteSize: 120_000,
+        signedUrl: 'https://storage.arbio.local/signed/es-1.jpg',
+        observations: ['Humedad visible bajo el fregadero'],
+        consistentWithGuestClaim: 'yes',
+      },
+    });
+    renderAudit(
+      <AuditCaseScreen caseId={card.case.id} />,
+      { getAuditCase: vi.fn().mockResolvedValue(buildCaseResponse({ card, evidence: [ev] })) },
+      { path: `/audit/case/${card.case.id}`, route: '/audit/case/:id', locale: 'es' },
+    );
+
+    const panel = await screen.findByRole('region', { name: 'Evidencia fotográfica' });
+    expect(
+      within(panel).getByText('Observación de IA a partir de foto del huésped — hecho no verificado'),
+    ).toBeInTheDocument();
+
+    const quickGroup = screen.getByRole('group', { name: 'Respuestas rápidas' });
+    await user.click(within(quickGroup).getByRole('button', { name: 'Asumí el caso' }));
+    expect(screen.getByLabelText('Mensaje al huésped')).toHaveValue(
+      'He asumido tu caso personalmente y estoy revisando todos los detalles ahora mismo.',
+    );
   });
 });
