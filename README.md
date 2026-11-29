@@ -6,6 +6,7 @@
 
 **Glass-box visual multi-agent orchestration for serviced apartments — from guest problem to verified fix.**
 
+[![Watch 2-Min Demo](https://img.shields.io/badge/Watch%20Demo-YouTube%20(1:59)-FF0000?style=for-the-badge&logo=youtube&logoColor=white)](https://www.youtube.com/watch?v=mIPxsF9kW_M)
 [![BIG BERLIN HACK 2026](https://img.shields.io/badge/BIG%20BERLIN%20HACK-2026-0B1220?style=for-the-badge&logoColor=white)](https://github.com/Lordcreos/arbio-visual-agents)
 [![Track](https://img.shields.io/badge/Track-From%20Guest%20Problem%20to%20Fixed-2563EB?style=for-the-badge)](https://github.com/Lordcreos/arbio-visual-agents)
 [![Tests](https://img.shields.io/badge/Unit%20Tests-494%20Passing-16A34A?style=for-the-badge)](https://github.com/Lordcreos/arbio-visual-agents)
@@ -22,7 +23,7 @@
 
 Arcova replaces opaque single-bot hospitality chat with a **live, observable 7-agent operating system**: specialized agents triage incoming guest issues under a hard **≤60s SLA**, coordinate on-site repairs, analyze photo evidence, hold real-time voice calls, and draft policy-bounded compensation proposals while gliding visibly across an auditor's 6-stage Kanban console. Operational repair and financial compensation run on **two strictly independent tracks** — so a goodwill credit never closes an unresolved repair, and a human auditor can step in with a single click.
 
-> 🎬 **Watch the 2-Minute Split-Screen Demo:** *[Link coming shortly — Mobile Guest Portal (Chat · Photo · Gradium Voice) + Live 7-Agent Auditor Console]*
+> 🎬 **Watch the 2-Minute Split-Screen Demo:** **[Watch on YouTube (1:59)](https://www.youtube.com/watch?v=mIPxsF9kW_M)** — *Mobile Guest Portal (Chat · Photo Upload · Gemini Vision Anti-Fraud · Gradium Voice) + Live 7-Agent Auditor Console + ClickHouse SLA*
 
 <div align="center">
   <img src="assets/showcase/01-landing-hero.png" alt="Arcova landing page in Obsidian Atelier dark theme showing SLA guarantees and dual-track resolution architecture" width="100%" />

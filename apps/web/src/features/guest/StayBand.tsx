@@ -22,6 +22,17 @@ export function formatStay(
   });
 }
 
+function apartmentPhotoForUnit(unitName: string): string {
+  const lower = unitName.toLowerCase();
+  if (lower.includes('loft') || lower.includes('attic') || lower.includes('penthouse')) {
+    return '/apartments/loft.jpg';
+  }
+  if (lower.includes('kanal') || lower.includes('canal') || lower.includes('studio')) {
+    return '/apartments/canal.jpg';
+  }
+  return '/apartments/balcony.jpg';
+}
+
 function lifecycleLabel(
   lifecycleState: string,
   copy: ReturnType<typeof getHelpCenterCopy>,
@@ -82,53 +93,65 @@ export function StayBand({
       />
 
       <div className="flex flex-col gap-5 lg:flex-row lg:items-center lg:justify-between lg:gap-8">
-        <div className="flex min-w-0 flex-col gap-2.5">
-          {/* Verified stay metadata & badges */}
-          <div className="flex flex-wrap items-center gap-2">
-            <Badge
-              variant={lifecycle.live ? 'success' : 'default'}
-              className="gap-1.5 px-2.5 py-1 font-code text-[11.5px] font-medium tabular-nums"
-            >
-              {lifecycle.live && (
-                <span className="relative flex size-1.5 shrink-0" aria-hidden="true">
-                  <span className="absolute inline-flex size-full animate-ping rounded-full bg-success opacity-60 motion-reduce:hidden" />
-                  <span className="relative inline-flex size-1.5 rounded-full bg-success" />
+        <div className="flex min-w-0 items-center gap-3.5 sm:gap-4.5">
+          <div className="relative size-16 shrink-0 overflow-hidden rounded-xl border border-border/80 bg-surface-sunken shadow-2xs sm:h-[76px] sm:w-[112px] lg:h-[84px] lg:w-[128px]">
+            <img
+              src={apartmentPhotoForUnit(reservation.unitName)}
+              alt=""
+              aria-hidden="true"
+              loading="eager"
+              decoding="async"
+              className="size-full object-cover"
+            />
+          </div>
+          <div className="flex min-w-0 flex-1 flex-col gap-2">
+            {/* Verified stay metadata & badges */}
+            <div className="flex flex-wrap items-center gap-2">
+              <Badge
+                variant={lifecycle.live ? 'success' : 'default'}
+                className="gap-1.5 px-2.5 py-1 font-code text-[11.5px] font-medium tabular-nums"
+              >
+                {lifecycle.live && (
+                  <span className="relative flex size-1.5 shrink-0" aria-hidden="true">
+                    <span className="absolute inline-flex size-full animate-ping rounded-full bg-success opacity-60 motion-reduce:hidden" />
+                    <span className="relative inline-flex size-1.5 rounded-full bg-success" />
+                  </span>
+                )}
+                <span>{lifecycle.label}</span>
+                <span aria-hidden="true" className="opacity-55">
+                  ·
+                </span>
+                <span>{stayDates}</span>
+              </Badge>
+
+              {openCaseCount > 0 && (
+                <Badge
+                  variant="accent"
+                  className="px-2.5 py-1 font-code text-[11.5px] font-semibold tabular-nums"
+                >
+                  {openCasesLabel}
+                </Badge>
+              )}
+
+              {guestName && (
+                <span className="inline-flex min-w-0 items-center truncate rounded-full border border-border bg-surface-sunken/70 px-2.5 py-0.5 text-[12px] font-medium text-text-muted">
+                  {guestName}
                 </span>
               )}
-              <span>{lifecycle.label}</span>
-              <span aria-hidden="true" className="opacity-55">
-                ·
-              </span>
-              <span>{stayDates}</span>
-            </Badge>
+            </div>
 
-            {openCaseCount > 0 && (
-              <Badge
-                variant="accent"
-                className="px-2.5 py-1 font-code text-[11.5px] font-semibold tabular-nums"
-              >
-                {openCasesLabel}
-              </Badge>
-            )}
-
-            {guestName && (
-              <span className="inline-flex min-w-0 items-center truncate rounded-full border border-border bg-surface-sunken/70 px-2.5 py-0.5 text-[12px] font-medium text-text-muted">
-                {guestName}
-              </span>
-            )}
-          </div>
-
-          {/* Architectural Plus Jakarta Sans residence title + verified city */}
-          <div className="flex min-w-0 flex-wrap items-baseline gap-x-3.5 gap-y-1">
-            <h1 className="font-display text-[28px] leading-[1.1] font-bold tracking-[-0.03em] text-text sm:text-[36px]">
-              {reservation.unitName}
-            </h1>
-            {reservation.city && (
-              <span className="inline-flex items-center gap-1.5 text-[14px] font-medium text-text-muted">
-                <MapPin aria-hidden="true" className="size-3.5 shrink-0 text-accent-text" />
-                <span>{reservation.city}</span>
-              </span>
-            )}
+            {/* Architectural Plus Jakarta Sans residence title + verified city */}
+            <div className="flex min-w-0 flex-wrap items-baseline gap-x-3.5 gap-y-1">
+              <h1 className="font-display text-[26px] leading-[1.1] font-bold tracking-[-0.03em] text-text sm:text-[34px]">
+                {reservation.unitName}
+              </h1>
+              {reservation.city && (
+                <span className="inline-flex items-center gap-1.5 text-[14px] font-medium text-text-muted">
+                  <MapPin aria-hidden="true" className="size-3.5 shrink-0 text-accent-text" />
+                  <span>{reservation.city}</span>
+                </span>
+              )}
+            </div>
           </div>
         </div>
 
