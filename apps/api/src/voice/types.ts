@@ -8,6 +8,14 @@ import { z } from 'zod';
 
 export type VoiceProviderName = 'gradium';
 
+/** Dedicated WebSocket close code sent when a voice call reaches its hard maximum duration. */
+export const VOICE_WS_CLOSE_MAX_DURATION = 4008;
+export const DEFAULT_VOICE_MAX_CALL_DURATION_MS = 15 * 60 * 1000; // 15 minutes
+export const DEFAULT_VOICE_MAX_CONCURRENT_PER_USER = 2;
+export const DEFAULT_VOICE_MAX_CONCURRENT_GLOBAL = 100;
+export const DEFAULT_VOICE_MAX_FALLBACK_BUFFER_BYTES = 4 * 1024 * 1024; // 4 MiB (~87 s @ 24kHz PCM16)
+export const DEFAULT_VOICE_MAX_TRANSCRIPT_CHARS = 4_000;
+
 export interface AudioFormatSpec {
   encoding: 'pcm_s16le';
   sampleRate: number;
@@ -226,7 +234,7 @@ export type ServerVoiceMessage =
     }
   | {
       type: 'ended';
-      reason: 'hangup' | 'error' | 'takeover' | 'timeout';
+      reason: 'hangup' | 'error' | 'takeover' | 'timeout' | 'max_duration';
       message?: string;
     }
   | {

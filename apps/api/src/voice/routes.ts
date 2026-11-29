@@ -75,7 +75,7 @@ export function createVoiceRoutes(deps: VoiceRouteDeps): Hono<{ Variables: AppVa
         code: 'config_missing',
         messageKey: 'errors.voice_not_configured',
         status: 503,
-        detail: 'Voice provider is not configured on this server (missing GRADIUM_API_KEY).',
+        detail: 'Voice service is currently unavailable on this server.',
       });
     }
     return deps.provider;

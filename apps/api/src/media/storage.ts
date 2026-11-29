@@ -9,7 +9,10 @@
  */
 import { randomBytes } from 'node:crypto';
 import { createClient, type SupabaseClient } from '@supabase/supabase-js';
-import { DEFAULT_SIGNED_URL_TTL_SECONDS } from './schemas.js';
+import {
+  DEFAULT_SIGNED_URL_TTL_SECONDS,
+  SIGNED_UPLOAD_URL_TTL_SECONDS,
+} from './schemas.js';
 
 export const GUEST_EVIDENCE_BUCKET = 'guest-evidence';
 
@@ -27,7 +30,7 @@ export interface SignedReadTarget {
 
 export interface MediaStorageAdapter {
   readonly bucket: string;
-  createSignedUploadUrl(path: string): Promise<SignedUploadTarget>;
+  createSignedUploadUrl(path: string, expiresInSeconds?: number): Promise<SignedUploadTarget>;
   uploadObject(path: string, bytes: Uint8Array, contentType: string): Promise<void>;
   downloadObject(path: string): Promise<Uint8Array | null>;
   deleteObject(path: string): Promise<void>;
@@ -57,9 +60,16 @@ export function createSupabaseMediaStorage(config: SupabaseMediaStorageConfig): 
   return {
     bucket,
 
-    async createSignedUploadUrl(path: string): Promise<SignedUploadTarget> {
+    async createSignedUploadUrl(
+      path: string,
+      expiresInSeconds: number = SIGNED_UPLOAD_URL_TTL_SECONDS,
+    ): Promise<SignedUploadTarget> {
+      const ttl = Math.max(60, Math.min(expiresInSeconds, 3600));
+      // upsert: false prevents overwriting an already uploaded object at this path.
+      // Note: Supabase Storage's upload JWT has a fixed upstream TTL; `finalizeMediaUpload`
+      // additionally enforces this `ttl` (default 10 min) server-side against `created_at`.
       const { data, error } = await client.storage.from(bucket).createSignedUploadUrl(path, {
-        upsert: true,
+        upsert: false,
       });
       if (error || !data?.signedUrl) {
         throw new Error(`Failed to create signed upload URL: ${error?.message ?? 'unknown error'}`);
@@ -67,7 +77,7 @@ export function createSupabaseMediaStorage(config: SupabaseMediaStorageConfig): 
       return {
         uploadUrl: data.signedUrl,
         token: data.token ?? null,
-        expiresInSeconds: 7200, // Supabase signed upload URLs default to 2h
+        expiresInSeconds: ttl,
       };
     },
 
@@ -128,6 +138,12 @@ export function createSupabaseMediaStorage(config: SupabaseMediaStorageConfig): 
 export interface InMemoryMediaStorage extends MediaStorageAdapter {
   /** Reads bytes via a signed URL token, enforcing expiry (returns null if expired/invalid). */
   fetchSignedUrl(signedUrl: string): { bytes: Uint8Array; contentType: string } | null;
+  /** Uploads bytes via a signed upload URL, enforcing expiry and upsert: false. */
+  uploadToSignedUrl(
+    uploadUrl: string,
+    bytes: Uint8Array,
+    contentType: string,
+  ): 'ok' | 'expired' | 'conflict' | 'invalid';
   hasObject(path: string): boolean;
   getObject(path: string): { bytes: Uint8Array; contentType: string } | undefined;
 }
@@ -143,16 +159,26 @@ export function createInMemoryMediaStorage(options?: {
   const baseUrl = (options?.baseUrl ?? 'https://storage.local.test').replace(/\/$/, '');
   const objects = new Map<string, { bytes: Uint8Array; contentType: string }>();
   const readTokens = new Map<string, { path: string; expiresAtMs: number }>();
+  const uploadTokens = new Map<string, { path: string; expiresAtMs: number; upsert: boolean }>();
 
   return {
     bucket: GUEST_EVIDENCE_BUCKET,
 
-    async createSignedUploadUrl(path: string): Promise<SignedUploadTarget> {
+    async createSignedUploadUrl(
+      path: string,
+      expiresInSeconds: number = SIGNED_UPLOAD_URL_TTL_SECONDS,
+    ): Promise<SignedUploadTarget> {
+      const ttl = Math.max(60, Math.min(expiresInSeconds, 3600));
       const token = randomBytes(16).toString('hex');
+      uploadTokens.set(token, {
+        path,
+        expiresAtMs: now() + ttl * 1000,
+        upsert: false,
+      });
       return {
         uploadUrl: `${baseUrl}/storage/v1/object/upload/sign/${GUEST_EVIDENCE_BUCKET}/${path}?token=${token}`,
         token,
-        expiresInSeconds: 7200,
+        expiresInSeconds: ttl,
       };
     },
 
@@ -196,6 +222,26 @@ export function createInMemoryMediaStorage(options?: {
         return obj ? { bytes: new Uint8Array(obj.bytes), contentType: obj.contentType } : null;
       } catch {
         return null;
+      }
+    },
+
+    uploadToSignedUrl(
+      uploadUrl: string,
+      bytes: Uint8Array,
+      contentType: string,
+    ): 'ok' | 'expired' | 'conflict' | 'invalid' {
+      try {
+        const parsed = new URL(uploadUrl);
+        const token = parsed.searchParams.get('token');
+        if (!token) return 'invalid';
+        const grant = uploadTokens.get(token);
+        if (!grant) return 'invalid';
+        if (now() > grant.expiresAtMs) return 'expired';
+        if (!grant.upsert && objects.has(grant.path)) return 'conflict';
+        objects.set(grant.path, { bytes: new Uint8Array(bytes), contentType });
+        return 'ok';
+      } catch {
+        return 'invalid';
       }
     },
 

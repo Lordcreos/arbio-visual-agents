@@ -20,8 +20,10 @@ import { RateLimiter, rateLimitByUser } from '../rate-limit.js';
 import {
   CreateMediaUploadRequest,
   CreateMediaUploadResponse,
+  DEFAULT_MAX_IN_FLIGHT_UPLOADS_PER_USER,
   FinalizeMediaUploadResponse,
   GuestCaseMediaListResponse,
+  MAX_MULTIPART_UPLOAD_BYTES,
   MAX_PHOTO_BYTES,
   MAX_PHOTOS_PER_TARGET,
   MediaSignedUrlResponse,
@@ -43,6 +45,10 @@ export interface MediaRouteDeps {
   storage: MediaStorageAdapter;
   /** Per-user upload rate limiter (default 20 req/min). */
   uploadLimiter?: RateLimiter;
+  /** Maximum Content-Length accepted for direct multipart upload before buffering (default 42 MiB). */
+  maxMultipartBytes?: number;
+  /** Maximum concurrent in-flight multipart uploads per user (default 2). */
+  maxInFlightUploadsPerUser?: number;
   /** Default signed read URL TTL in seconds (default 300s). */
   signedUrlTtlSeconds?: number;
   /** Optional callback after case photo evidence is queued in outbox. */
@@ -67,6 +73,10 @@ function guestScopeOf(c: MediaContext) {
 
 export function createGuestMediaRoutes(deps: MediaRouteDeps): Hono<{ Variables: AppVariables }> {
   const routes = new Hono<{ Variables: AppVariables }>();
+  const maxMultipartBytes = deps.maxMultipartBytes ?? MAX_MULTIPART_UPLOAD_BYTES;
+  const maxInFlightUploadsPerUser =
+    deps.maxInFlightUploadsPerUser ?? DEFAULT_MAX_IN_FLIGHT_UPLOADS_PER_USER;
+  const inFlightUploadsByUser = new Map<string, number>();
   const uploadLimit = rateLimitByUser({
     limiter: deps.uploadLimiter ?? new RateLimiter({ maxRequests: 20, windowMs: 60_000 }),
     keyPrefix: 'guest-media-upload',
@@ -108,64 +118,107 @@ export function createGuestMediaRoutes(deps: MediaRouteDeps): Hono<{ Variables: 
       });
     }
 
-    const form = await c.req.formData();
-    const targetType = MediaTargetType.parse(form.get('targetType'));
-    const targetId = Uuid.parse(form.get('targetId'));
-    const rawMsgId = form.get('messageId');
-    const messageId =
-      typeof rawMsgId === 'string' && rawMsgId.trim().length > 0
-        ? Uuid.parse(rawMsgId.trim())
-        : null;
-    const clientUploadId = IdempotencyKey.parse(form.get('clientUploadId'));
-
-    const rawEntries = [
-      ...form.getAll('photos'),
-      ...form.getAll('files'),
-      ...form.getAll('file'),
-    ];
-    const fileEntries = rawEntries.filter((entry): entry is File => entry instanceof File);
-
-    if (fileEntries.length === 0) {
-      throw new AppError({
-        code: 'invalid',
-        messageKey: 'errors.media_empty_file',
-        detail: 'No photo files found in multipart field "photos", "files", or "file"',
-      });
-    }
-    if (fileEntries.length > MAX_PHOTOS_PER_TARGET) {
-      throw new AppError({
-        code: 'invalid',
-        messageKey: 'errors.media_too_many_files',
-        detail: `Maximum ${MAX_PHOTOS_PER_TARGET} photos allowed per upload`,
-      });
-    }
-
-    const files: Array<{ bytes: Uint8Array }> = [];
-    for (const file of fileEntries) {
-      if (file.size > MAX_PHOTO_BYTES) {
+    // Reject oversized payloads BEFORE buffering multipart form data into memory.
+    const rawContentLength = c.req.header('content-length');
+    if (rawContentLength !== undefined) {
+      const contentLength = Number(rawContentLength);
+      if (!Number.isFinite(contentLength) || contentLength < 0) {
+        throw new AppError({
+          code: 'invalid',
+          messageKey: 'errors.invalid',
+          detail: 'Invalid Content-Length header',
+        });
+      }
+      if (contentLength > maxMultipartBytes) {
         throw new AppError({
           code: 'invalid',
           messageKey: 'errors.media_file_too_large',
           status: 413,
-          detail: `File exceeds maximum allowed size of ${MAX_PHOTO_BYTES} bytes`,
+          detail: `Multipart photo upload exceeds maximum allowed size of ${maxMultipartBytes} bytes`,
         });
       }
-      const ab = await file.arrayBuffer();
-      files.push({ bytes: new Uint8Array(ab) });
     }
 
-    const result = await uploadMultipartMedia({
-      sql: deps.sql,
-      storage: deps.storage,
-      scope: guestScopeOf(c),
-      targetType,
-      targetId,
-      messageId,
-      clientUploadId,
-      files,
-      onCaseMediaQueued: deps.onCaseMediaQueued,
-    });
-    return c.json(MultipartUploadResponse.parse(result), result.replayed ? 200 : 201);
+    // Bound concurrent in-flight multipart uploads per user before buffering.
+    const scope = guestScopeOf(c);
+    const inFlight = inFlightUploadsByUser.get(scope.userId) ?? 0;
+    if (inFlight >= maxInFlightUploadsPerUser) {
+      throw new AppError({
+        code: 'rate_limited',
+        messageKey: 'errors.media_upload_in_flight_limit',
+        status: 429,
+        detail: `Maximum ${maxInFlightUploadsPerUser} concurrent photo uploads in flight per user`,
+      });
+    }
+    inFlightUploadsByUser.set(scope.userId, inFlight + 1);
+
+    try {
+      const form = await c.req.formData();
+      const targetType = MediaTargetType.parse(form.get('targetType'));
+      const targetId = Uuid.parse(form.get('targetId'));
+      const rawMsgId = form.get('messageId');
+      const messageId =
+        typeof rawMsgId === 'string' && rawMsgId.trim().length > 0
+          ? Uuid.parse(rawMsgId.trim())
+          : null;
+      const clientUploadId = IdempotencyKey.parse(form.get('clientUploadId'));
+
+      const rawEntries = [
+        ...form.getAll('photos'),
+        ...form.getAll('files'),
+        ...form.getAll('file'),
+      ];
+      const fileEntries = rawEntries.filter((entry): entry is File => entry instanceof File);
+
+      if (fileEntries.length === 0) {
+        throw new AppError({
+          code: 'invalid',
+          messageKey: 'errors.media_empty_file',
+          detail: 'No photo files found in multipart field "photos", "files", or "file"',
+        });
+      }
+      if (fileEntries.length > MAX_PHOTOS_PER_TARGET) {
+        throw new AppError({
+          code: 'invalid',
+          messageKey: 'errors.media_too_many_files',
+          detail: `Maximum ${MAX_PHOTOS_PER_TARGET} photos allowed per upload`,
+        });
+      }
+
+      const files: Array<{ bytes: Uint8Array }> = [];
+      for (const file of fileEntries) {
+        if (file.size > MAX_PHOTO_BYTES) {
+          throw new AppError({
+            code: 'invalid',
+            messageKey: 'errors.media_file_too_large',
+            status: 413,
+            detail: `File exceeds maximum allowed size of ${MAX_PHOTO_BYTES} bytes`,
+          });
+        }
+        const ab = await file.arrayBuffer();
+        files.push({ bytes: new Uint8Array(ab) });
+      }
+
+      const result = await uploadMultipartMedia({
+        sql: deps.sql,
+        storage: deps.storage,
+        scope,
+        targetType,
+        targetId,
+        messageId,
+        clientUploadId,
+        files,
+        onCaseMediaQueued: deps.onCaseMediaQueued,
+      });
+      return c.json(MultipartUploadResponse.parse(result), result.replayed ? 200 : 201);
+    } finally {
+      const next = (inFlightUploadsByUser.get(scope.userId) ?? 1) - 1;
+      if (next <= 0) {
+        inFlightUploadsByUser.delete(scope.userId);
+      } else {
+        inFlightUploadsByUser.set(scope.userId, next);
+      }
+    }
   });
 
   // 4. Short-lived signed read URL (guest's OWN attachment only; foreign guest => 404)

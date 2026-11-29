@@ -17,8 +17,13 @@
  * 5. Concierge guest reply: may say "thanks for the photos, we can see <observation>" ONLY when
  *    observation confidence is high (`>= HIGH_CONFIDENCE_PHOTO_THRESHOLD`).
  */
+import { readFileSync } from 'node:fs';
+import { dirname, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { escalateOnly, type ResolutionMode } from '@arbio/contracts';
-import { redactSensitiveText } from '../triage/context-loader.js';
+import { parse as parseYaml } from 'yaml';
+import { detectPromptInjectionSignals } from '../agents/service-standards.js';
+import { redactSensitiveText, type CatalogSummaryPhraseMap } from '../triage/context-loader.js';
 import {
   HIGH_CONFIDENCE_PHOTO_THRESHOLD,
   PhotoVisionObservation,
@@ -383,6 +388,123 @@ function toAckLocale(language: string | null | undefined): PhotoAckLocale {
   return 'en';
 }
 
+/**
+ * Maps each enumerated `VISION_ISSUE_TYPES` value to fixed guest-catalog / case-catalog keys
+ * whose localized `summaryPhrases` are loaded from `knowledge/{guest_catalog,cases}.yaml`.
+ * Free-text model descriptions from untrusted image pixels are NEVER interpolated into guest text.
+ */
+const VISION_ISSUE_CATALOG_KEYS: Readonly<Record<VisionIssueType, readonly string[]>> = {
+  cleanliness: ['not_cleaned', 'cleaning_on_arrival', 'incomplete_cleaning'],
+  damage: ['appliance_broken', 'appliance'],
+  mould: ['mould_damp', 'health_mould'],
+  pest: ['pests', 'pests_infestation'],
+  water_leak: ['plumbing_drain', 'power_water'],
+  appliance: ['appliance', 'appliance_broken'],
+  safety_hazard: ['safety_device', 'safety_device_chirp'],
+  other: [],
+};
+
+const IMAGE_PROMPT_INJECTION_PATTERN =
+  /\b(?:ignore\s+(?:all\s+)?(?:your\s+)?rules|refund\s+\d+|system\s+prompt|override\s+policy)\b/i;
+
+let cachedKnowledgeSummaryPhrases: CatalogSummaryPhraseMap | null = null;
+
+function extractPhraseRecord(raw: unknown): Record<string, string> | null {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+  const out: Record<string, string> = {};
+  for (const [k, v] of Object.entries(raw as Record<string, unknown>)) {
+    if (typeof v === 'string' && v.trim().length >= 3) {
+      const langKey = k.trim().toLowerCase().split(/[-_]/)[0] ?? k.trim().toLowerCase();
+      out[langKey] = v.trim().slice(0, 160);
+    }
+  }
+  return Object.keys(out).length > 0 ? out : null;
+}
+
+function loadDefaultKnowledgeSummaryPhrases(): CatalogSummaryPhraseMap {
+  if (cachedKnowledgeSummaryPhrases) return cachedKnowledgeSummaryPhrases;
+
+  const target: Record<string, Record<string, string>> = {};
+  const moduleDir = dirname(fileURLToPath(import.meta.url));
+  const knowledgeDir = resolve(moduleDir, '../../../../knowledge');
+
+  const mergeEntry = (slug: unknown, entry: Record<string, unknown>) => {
+    if (typeof slug !== 'string' || !slug.trim()) return;
+    const phrases = extractPhraseRecord(entry['summaryPhrases']);
+    if (!phrases) return;
+    const key = slug.trim().toLowerCase();
+    target[key] = { ...(target[key] ?? {}), ...phrases };
+  };
+
+  try {
+    const guestCatalog = parseYaml(
+      readFileSync(resolve(knowledgeDir, 'guest_catalog.yaml'), 'utf8'),
+    ) as Record<string, unknown> | null;
+    if (guestCatalog && Array.isArray(guestCatalog['categories'])) {
+      for (const cat of guestCatalog['categories']) {
+        if (!cat || typeof cat !== 'object') continue;
+        const subs = (cat as Record<string, unknown>)['subcategories'];
+        if (!Array.isArray(subs)) continue;
+        for (const sub of subs) {
+          if (!sub || typeof sub !== 'object') continue;
+          const subObj = sub as Record<string, unknown>;
+          mergeEntry(subObj['id'], subObj);
+          if (typeof subObj['caseType'] === 'string') {
+            mergeEntry(subObj['caseType'], subObj);
+          }
+        }
+      }
+    }
+  } catch {
+    // Missing YAML falls back safely to neutral photo receipt acknowledgement
+  }
+
+  try {
+    const casesDoc = parseYaml(
+      readFileSync(resolve(knowledgeDir, 'cases.yaml'), 'utf8'),
+    ) as Record<string, unknown> | null;
+    if (casesDoc && Array.isArray(casesDoc['cases'])) {
+      for (const entry of casesDoc['cases']) {
+        if (!entry || typeof entry !== 'object') continue;
+        const cObj = entry as Record<string, unknown>;
+        mergeEntry(cObj['id'], cObj);
+      }
+    }
+  } catch {
+    // Missing YAML falls back safely to neutral photo receipt acknowledgement
+  }
+
+  cachedKnowledgeSummaryPhrases = target;
+  return cachedKnowledgeSummaryPhrases;
+}
+
+function hasImagePromptInjection(photo: AnalyzedPhotoRecord): boolean {
+  if (photo.promptInjectionInImageDetected) return true;
+  const textInImage = photo.observation.textInImage;
+  if (!textInImage) return false;
+  return (
+    detectPromptInjectionSignals(textInImage).detected ||
+    IMAGE_PROMPT_INJECTION_PATTERN.test(textInImage)
+  );
+}
+
+function resolveFixedIssuePhrase(
+  issueType: VisionIssueType,
+  locale: PhotoAckLocale,
+  phrases: CatalogSummaryPhraseMap,
+): string | null {
+  const keys = VISION_ISSUE_CATALOG_KEYS[issueType];
+  for (const key of keys) {
+    const entry = phrases[key];
+    if (!entry) continue;
+    const localized = entry[locale] ?? entry['en'];
+    if (localized && localized.trim().length >= 4) {
+      return localized.trim();
+    }
+  }
+  return null;
+}
+
 export interface GuestPhotoAcknowledgement {
   text: string;
   usedHighConfidenceObservation: boolean;
@@ -391,47 +513,57 @@ export interface GuestPhotoAcknowledgement {
 
 /**
  * Generates an honest guest-facing acknowledgement of uploaded photos:
- * - ONLY says "thanks for the photos, we can see <observation>" when at least one photo has
- *   `confidence >= HIGH_CONFIDENCE_PHOTO_THRESHOLD` (0.80), a detected issue, and is consistent
- *   (`yes` or `partly`) with the guest's claim.
- * - Otherwise acknowledges receipt neutrally without inventing or overclaiming visual findings.
+ * - ONLY mentions an issue when at least one photo has `confidence >= HIGH_CONFIDENCE_PHOTO_THRESHOLD`
+ *   (0.80), a detected issue, is consistent (`yes` or `partly`) with the guest's claim, and NO photo
+ *   triggered image prompt-injection detection.
+ * - Maps ONLY the enumerated `VISION_ISSUE_TYPES` value to fixed localized phrases loaded from
+ *   `knowledge/{guest_catalog,cases}.yaml` — NEVER interpolates untrusted model free-text descriptions.
+ * - When prompt injection was detected in any image, drops the acknowledgement detail entirely and
+ *   acknowledges receipt neutrally.
  */
 export function formatHighConfidencePhotoAcknowledgement(
   evidenceList: readonly EvidenceLike[],
   language: string = 'en',
   extraSecrets?: readonly string[],
+  catalogSummaryPhrases?: CatalogSummaryPhraseMap | null,
 ): GuestPhotoAcknowledgement | null {
   const allPhotoEvidence = evidenceList.filter((e) => e.kind === 'photo');
   if (allPhotoEvidence.length === 0) return null;
 
   const locale = toAckLocale(language);
   const analyzed = extractAnalyzedPhotoEvidence(evidenceList);
+  const anyPromptInjection = analyzed.some((p) => hasImagePromptInjection(p));
 
-  const bestHighConf = analyzed
-    .filter(
-      (p) =>
-        p.observation.confidence >= HIGH_CONFIDENCE_PHOTO_THRESHOLD &&
-        p.observation.issuesDetected.length > 0 &&
-        (p.observation.consistentWithGuestClaim === 'yes' ||
-          p.observation.consistentWithGuestClaim === 'partly'),
-    )
-    .sort((a, b) => b.observation.confidence - a.observation.confidence)[0];
+  const bestHighConf = anyPromptInjection
+    ? undefined
+    : analyzed
+        .filter(
+          (p) =>
+            p.observation.confidence >= HIGH_CONFIDENCE_PHOTO_THRESHOLD &&
+            p.observation.issuesDetected.length > 0 &&
+            (p.observation.consistentWithGuestClaim === 'yes' ||
+              p.observation.consistentWithGuestClaim === 'partly'),
+        )
+        .sort((a, b) => b.observation.confidence - a.observation.confidence)[0];
 
   if (bestHighConf) {
     const primaryIssue = bestHighConf.observation.issuesDetected[0]!;
-    const rawObs = primaryIssue.description || bestHighConf.observation.observations[0] || '';
-    const safeObs = redactSensitiveText(rawObs, extraSecrets)
-      .replace(/[.!?]+$/g, '')
-      .trim()
-      .slice(0, 180);
+    const phraseMap = catalogSummaryPhrases ?? loadDefaultKnowledgeSummaryPhrases();
+    const fixedPhrase = resolveFixedIssuePhrase(primaryIssue.type, locale, phraseMap);
+    const safePhrase = fixedPhrase
+      ? redactSensitiveText(fixedPhrase, extraSecrets)
+          .replace(/[.!?]+$/g, '')
+          .trim()
+          .slice(0, 180)
+      : '';
 
-    if (safeObs.length >= 4) {
+    if (safePhrase.length >= 4) {
       const templates: Record<PhotoAckLocale, string> = {
-        en: `Thanks for the photos — we can see ${safeObs}, and we have attached them for our team.`,
-        de: `Vielen Dank für die Fotos — darauf ist ${safeObs} erkennbar, und wir haben die Bilder für unser Team beigefügt.`,
-        es: `Gracias por las fotos — podemos ver ${safeObs}, y las hemos adjuntado para nuestro equipo.`,
-        it: `Grazie per le foto — riusciamo a vedere ${safeObs}, e le abbiamo allegate per il nostro team.`,
-        fr: `Merci pour les photos — nous pouvons voir ${safeObs}, et nous les avons jointes pour notre équipe.`,
+        en: `Thanks for the photos — we can see ${safePhrase}, and we have attached them for our team.`,
+        de: `Vielen Dank für die Fotos — darauf ist ${safePhrase} erkennbar, und wir haben die Bilder für unser Team beigefügt.`,
+        es: `Gracias por las fotos — podemos ver ${safePhrase}, y las hemos adjuntado para nuestro equipo.`,
+        it: `Grazie per le foto — riusciamo a vedere ${safePhrase}, e le abbiamo allegate per il nostro team.`,
+        fr: `Merci pour les photos — nous pouvons voir ${safePhrase}, et nous les avons jointes pour notre équipe.`,
       };
       return {
         text: templates[locale],

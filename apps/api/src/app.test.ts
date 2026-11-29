@@ -142,4 +142,60 @@ describe('api core, config, CORS, error handling, and log redaction', () => {
     expect(serialized).not.toContain('654321');
     expect(serialized).toContain('ARB-1001');
   });
+
+  it('caps loopback (127.0.0.1) at 300/min by default and enables 5000/min only when opted in', async () => {
+    const baseEnv = {
+      WEB_ORIGIN: 'http://localhost:5173',
+      SUPABASE_URL: 'http://127.0.0.1:56321',
+      SUPABASE_ANON_KEY: 'anon-key',
+      SUPABASE_SERVICE_ROLE_KEY: 'service-key',
+      DATABASE_URL: 'postgresql://postgres:postgres@127.0.0.1:56322/postgres',
+      GOOGLE_GENERATIVE_AI_API_KEY: 'test-key',
+      AGENT_MODEL: 'gemini-3.8-flash',
+      TRIAGE_MODEL: 'gemini-3.5-flash-lite',
+      GRADIUM_API_KEY: 'gradium-key',
+    };
+
+    // Unset and empty env values keep the loopback tier disabled
+    expect(loadEnv(baseEnv).ALLOW_LOOPBACK_RATE_LIMIT_TIER).toBe(false);
+    expect(
+      loadEnv({ ...baseEnv, ALLOW_LOOPBACK_RATE_LIMIT_TIER: '' }).ALLOW_LOOPBACK_RATE_LIMIT_TIER,
+    ).toBe(false);
+    expect(
+      loadEnv({ ...baseEnv, ALLOW_LOOPBACK_RATE_LIMIT_TIER: 'true' }).ALLOW_LOOPBACK_RATE_LIMIT_TIER,
+    ).toBe(true);
+
+    // Default app: 127.0.0.1 hits 429 on request #301 (not 5001)
+    const defaultApp = createApp({
+      webOrigin: TEST_ORIGIN,
+      getClientIp: () => '127.0.0.1',
+      authClient: createStubAuthClient(),
+      loadProfile: emptyProfileLoader,
+      logger: createLogger(() => undefined),
+    });
+
+    for (let i = 0; i < 300; i += 1) {
+      const res = await defaultApp.request('/api/me');
+      expect(res.status).toBe(401);
+    }
+    const blockedRes = await defaultApp.request('/api/me');
+    expect(blockedRes.status).toBe(429);
+    const blockedJson = ApiError.parse(await blockedRes.json());
+    expect(blockedJson.error.code).toBe('rate_limited');
+
+    // Opt-in app: 127.0.0.1 gets the elevated tier (exceeds 300/min)
+    const optedInApp = createApp({
+      webOrigin: TEST_ORIGIN,
+      getClientIp: () => '127.0.0.1',
+      authClient: createStubAuthClient(),
+      loadProfile: emptyProfileLoader,
+      logger: createLogger(() => undefined),
+      allowLoopbackRateLimitTier: true,
+    });
+
+    for (let i = 0; i < 305; i += 1) {
+      const res = await optedInApp.request('/api/me');
+      expect(res.status).toBe(401);
+    }
+  });
 });

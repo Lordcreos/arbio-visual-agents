@@ -31,6 +31,12 @@ export {
 export { prepareConciergeTextForSpeech, type PrepareSpeechOptions } from './speech-format.js';
 export {
   ClientVoiceControlMessage,
+  DEFAULT_VOICE_MAX_CALL_DURATION_MS,
+  DEFAULT_VOICE_MAX_CONCURRENT_GLOBAL,
+  DEFAULT_VOICE_MAX_CONCURRENT_PER_USER,
+  DEFAULT_VOICE_MAX_FALLBACK_BUFFER_BYTES,
+  DEFAULT_VOICE_MAX_TRANSCRIPT_CHARS,
+  VOICE_WS_CLOSE_MAX_DURATION,
   type AudioFormatSpec,
   type LiveSttCallbacks,
   type LiveSttSession,

@@ -23,6 +23,7 @@ import {
   DEFAULT_SIGNED_URL_TTL_SECONDS,
   MAX_PHOTO_BYTES,
   MAX_PHOTOS_PER_TARGET,
+  SIGNED_UPLOAD_URL_TTL_SECONDS,
   type AllowedPhotoMime,
   type CreateMediaUploadRequest,
   type CreateMediaUploadResponse,
@@ -43,6 +44,12 @@ import {
 } from './validation.js';
 
 export const MEDIA_VISION_OUTBOX_DESTINATION = 'media_vision_analysis';
+export const STALE_PENDING_UPLOAD_MAX_AGE_MS = 60 * 60 * 1000; // 1 hour
+
+/** Escapes SQL LIKE wildcards (`\`, `%`, `_`) so caller-supplied prefixes match literally. */
+export function escapeSqlLikePattern(value: string): string {
+  return value.replace(/[\\%_]/g, (ch) => `\\${ch}`);
+}
 
 type Queryable = postgres.Sql | postgres.TransactionSql;
 
@@ -129,20 +136,32 @@ async function verifyGuestTargetOwnership(
   targetType: MediaTargetType,
   targetId: string,
   messageId?: string | null,
+  options?: { forUpdate?: boolean },
 ): Promise<{
   conversationId: string | null;
   caseVersion: number | null;
   existingCount: number;
 }> {
+  const lockRow = options?.forUpdate === true;
   if (targetType === 'intake') {
-    const intakeRows = await tx<{ id: string; status: string }[]>`
-      select id, status
-      from public.guest_intakes
-      where id = ${targetId}::uuid
-        and organization_id = ${scope.organizationId}::uuid
-        and customer_user_id = ${scope.userId}::uuid
-      limit 1
-    `;
+    const intakeRows = lockRow
+      ? await tx<{ id: string; status: string }[]>`
+          select id, status
+          from public.guest_intakes
+          where id = ${targetId}::uuid
+            and organization_id = ${scope.organizationId}::uuid
+            and customer_user_id = ${scope.userId}::uuid
+          limit 1
+          for update
+        `
+      : await tx<{ id: string; status: string }[]>`
+          select id, status
+          from public.guest_intakes
+          where id = ${targetId}::uuid
+            and organization_id = ${scope.organizationId}::uuid
+            and customer_user_id = ${scope.userId}::uuid
+          limit 1
+        `;
     if (!intakeRows[0]) throw notFound();
     if (intakeRows[0].status === 'submitted') {
       throw new AppError({
@@ -172,17 +191,29 @@ async function verifyGuestTargetOwnership(
     };
   }
 
-  // targetType === 'case'
-  const caseRows = await tx<{ id: string; conversation_id: string; version: number }[]>`
-    select c.id, c.conversation_id, c.version
-    from public.cases c
-    join public.conversations v
-      on v.id = c.conversation_id and v.organization_id = c.organization_id
-    where c.id = ${targetId}::uuid
-      and c.organization_id = ${scope.organizationId}::uuid
-      and v.customer_user_id = ${scope.userId}::uuid
-    limit 1
-  `;
+  // targetType === 'case' (lock ONLY `cases` with `for update of c`, preserving lock order)
+  const caseRows = lockRow
+    ? await tx<{ id: string; conversation_id: string; version: number }[]>`
+        select c.id, c.conversation_id, c.version
+        from public.cases c
+        join public.conversations v
+          on v.id = c.conversation_id and v.organization_id = c.organization_id
+        where c.id = ${targetId}::uuid
+          and c.organization_id = ${scope.organizationId}::uuid
+          and v.customer_user_id = ${scope.userId}::uuid
+        limit 1
+        for update of c
+      `
+    : await tx<{ id: string; conversation_id: string; version: number }[]>`
+        select c.id, c.conversation_id, c.version
+        from public.cases c
+        join public.conversations v
+          on v.id = c.conversation_id and v.organization_id = c.organization_id
+        where c.id = ${targetId}::uuid
+          and c.organization_id = ${scope.organizationId}::uuid
+          and v.customer_user_id = ${scope.userId}::uuid
+        limit 1
+      `;
   const ownedCase = caseRows[0];
   if (!ownedCase) throw notFound();
 
@@ -372,12 +403,14 @@ export async function createSignedMediaUpload(params: {
       return { row: prior, replayed: true };
     }
 
+    // Lock target row (`for update`) so parallel uploads serialize on the 5-photo count check + insert
     const { existingCount } = await verifyGuestTargetOwnership(
       tx,
       scope,
       input.targetType,
       input.targetId,
       input.messageId,
+      { forUpdate: true },
     );
 
     try {
@@ -447,8 +480,13 @@ export async function finalizeMediaUpload(params: {
   scope: GuestMediaScope;
   attachmentId: string;
   onCaseMediaQueued?: (organizationId: string, caseId: string) => void;
+  /** Maximum lifetime of a signed upload URL before finalization is rejected (default 600s / 10 min). */
+  maxUploadAgeSeconds?: number;
+  now?: () => number;
 }): Promise<FinalizeMediaUploadResponse> {
   const { sql, storage, scope, attachmentId } = params;
+  const maxUploadAgeMs = (params.maxUploadAgeSeconds ?? SIGNED_UPLOAD_URL_TTL_SECONDS) * 1000;
+  const nowMs = params.now ?? (() => Date.now());
 
   const rows = await sql<RawMediaAttachmentRow[]>`
     select
@@ -476,6 +514,24 @@ export async function finalizeMediaUpload(params: {
       code: 'invalid',
       messageKey: 'errors.media_unsupported_mime',
       detail: 'Attachment was previously rejected during validation',
+    });
+  }
+
+  const createdMs = new Date(row.created_at).getTime();
+  if (Number.isFinite(createdMs) && nowMs() - createdMs > maxUploadAgeMs) {
+    await storage.deleteObject(row.storage_path).catch(() => undefined);
+    await sql`
+      update public.media_attachments
+      set status = 'rejected'
+      where id = ${row.id}::uuid
+        and organization_id = ${scope.organizationId}::uuid
+        and status = 'pending_upload'
+    `;
+    throw new AppError({
+      code: 'invalid',
+      messageKey: 'errors.media_upload_expired',
+      status: 410,
+      detail: 'Signed upload URL has expired; request a new upload URL',
     });
   }
 
@@ -641,7 +697,10 @@ export async function uploadMultipartMedia(params: {
     from public.media_attachments
     where organization_id = ${scope.organizationId}::uuid
       and uploader_user_id = ${scope.userId}::uuid
-      and (client_upload_id = ${clientUploadId} or client_upload_id like ${`${clientUploadId}:%`})
+      and (
+        client_upload_id = ${clientUploadId}
+        or client_upload_id like ${`${escapeSqlLikePattern(clientUploadId)}:%`} escape '\\'
+      )
       and status in ('finalized', 'analyzed', 'analysis_failed')
     order by client_upload_id asc
   `;
@@ -723,7 +782,15 @@ export async function uploadMultipartMedia(params: {
   // Commit all rows + evidence + guest-visible event + outbox atomically
   try {
     const committed = await inTx(sql, async (tx) => {
-      const ownership = await verifyGuestTargetOwnership(tx, scope, targetType, targetId, messageId);
+      // Lock target row (`for update`) so parallel uploads serialize on the 5-photo count check + insert
+      const ownership = await verifyGuestTargetOwnership(
+        tx,
+        scope,
+        targetType,
+        targetId,
+        messageId,
+        { forUpdate: true },
+      );
       try {
         assertBatchCountWithinLimit(ownership.existingCount, sanitizedBatch.length);
       } catch (err) {
@@ -1359,5 +1426,86 @@ export async function analyzePendingCasePhotos(params: {
     escalatedRetriageQueued: persisted.escalatedRetriageQueued,
     observations: Array.from(visionResult.byAttachmentId.values()),
     caseSummary: visionResult.analysis.caseSummary,
+  };
+}
+
+// ---------- Stale pending_upload cleanup sweeper ----------
+
+export interface CleanupStalePendingUploadsParams {
+  sql: DatabaseSql;
+  storage: MediaStorageAdapter;
+  logger?: Logger;
+  /** Maximum age for pending_upload rows before cleanup (default 1 hour). */
+  maxAgeMs?: number;
+  /** Reference clock for deterministic testing (default new Date()). */
+  now?: Date;
+  /** Maximum rows removed per sweep batch (default 100). */
+  batchSize?: number;
+}
+
+export interface CleanupStalePendingUploadsResult {
+  deletedCount: number;
+  deletedAttachmentIds: string[];
+  storageDeleteFailures: number;
+}
+
+/**
+ * Deletes abandoned `pending_upload` rows and their storage objects older than `maxAgeMs` (default 1 hour).
+ * Uses `FOR UPDATE SKIP LOCKED` + `status = 'pending_upload'` predicate so concurrent finalizations
+ * are never disrupted. Intended to be invoked periodically from the resolution worker timer sweep
+ * (`apps/api/src/engine/worker.ts`) or server startup/scheduler (`apps/api/src/index.ts`).
+ */
+export async function cleanupStalePendingUploads(
+  params: CleanupStalePendingUploadsParams,
+): Promise<CleanupStalePendingUploadsResult> {
+  const maxAgeMs = Math.max(60_000, params.maxAgeMs ?? STALE_PENDING_UPLOAD_MAX_AGE_MS);
+  const now = params.now ?? new Date();
+  const batchSize = Math.max(1, Math.min(params.batchSize ?? 100, 1000));
+  const cutoffIso = new Date(now.getTime() - maxAgeMs).toISOString();
+
+  const deletedRows = await params.sql<{ id: string; storage_path: string }[]>`
+    with stale as (
+      select id, organization_id, storage_path
+      from public.media_attachments
+      where status = 'pending_upload'
+        and created_at < ${cutoffIso}::timestamptz
+      order by created_at asc
+      limit ${batchSize}
+      for update skip locked
+    )
+    delete from public.media_attachments ma
+    using stale
+    where ma.id = stale.id
+      and ma.organization_id = stale.organization_id
+      and ma.status = 'pending_upload'
+    returning ma.id, ma.storage_path
+  `;
+
+  let storageDeleteFailures = 0;
+  for (const row of deletedRows) {
+    try {
+      await params.storage.deleteObject(row.storage_path);
+    } catch (err) {
+      storageDeleteFailures += 1;
+      params.logger?.warn('media.stale_pending_storage_delete_failed', {
+        attachmentId: row.id,
+        storagePath: row.storage_path,
+        error: err instanceof Error ? err.message : String(err),
+      });
+    }
+  }
+
+  if (deletedRows.length > 0) {
+    params.logger?.info('media.stale_pending_uploads_cleaned', {
+      deletedCount: deletedRows.length,
+      storageDeleteFailures,
+      cutoffIso,
+    });
+  }
+
+  return {
+    deletedCount: deletedRows.length,
+    deletedAttachmentIds: deletedRows.map((r) => r.id),
+    storageDeleteFailures,
   };
 }
