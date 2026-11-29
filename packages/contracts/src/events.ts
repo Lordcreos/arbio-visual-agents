@@ -358,6 +358,7 @@ export const GuestResolutionFeedbackPayload = z.object({
   outcome: z.enum(['confirmed', 'still_broken']),
   evidenceId: Uuid.nullable(),
   reopened: z.boolean(),
+  rating: z.number().int().min(1).max(5).nullable().optional(),
 });
 export type GuestResolutionFeedbackPayload = z.infer<typeof GuestResolutionFeedbackPayload>;
 

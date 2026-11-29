@@ -2,6 +2,7 @@
 AGENTS.md
 CLAUDE.md
 .claude/
+.agents/
 .impeccable/
 # Planes, PRD, handoff y docs internas: nunca al repo
 docs/
