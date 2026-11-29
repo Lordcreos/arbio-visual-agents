@@ -3,7 +3,7 @@
 
 id: appliance_broken
 version: 2
-title: In-unit broken appliance diagnosis, repair tracking, workaround, and L1 assessment
+title: In-unit broken appliance or minor plumbing/drain repair tracking, workaround, and L1 assessment
 caseTypes: [appliance_broken]
 sourceRefs: [S05, HWW-7]
 handlingClass: B_handled_fix_pending
@@ -13,7 +13,8 @@ dispatchPolicy: auto
 checkRelocation: false
 compensationEnabled: true
 safety:
-  - "T1 safety first: if gas smell, electrical sparks/shock, or water leaking from a ceiling is reported, instruct the guest to stay safe and call local emergency services (from emergencyNumbersByCountry) FIRST and escalate immediately."
+  - "T1 safety first: if gas smell, electrical sparks/shock, active flooding, or water leaking from a ceiling is reported, instruct the guest to stay safe and call local emergency services (from emergencyNumbersByCountry) FIRST and escalate immediately."
+  - "Covers both in-unit broken appliances (washer, dishwasher, stove/oven, fridge, AC) and minor in-unit plumbing/drain issues (slow/clogged shower or sink drain, dripping tap, toilet flush) — route plumbing/drain issues to the plumbing contractor in routing.yaml."
   - "Check live unit equipment state and open jobs via get_unit_status FIRST — NEVER claim an out_of_order appliance works, and ignore superseded/stale facilities descriptions."
   - "NEVER duplicate an already-open repair job for the same appliance; link it and surface its honest status instead."
   - "Never promise a technician visit time or repair ETA before service.accepted is recorded. Respect contractor working hours in routing.yaml (non-urgent weekend repairs wait until the next working day)."

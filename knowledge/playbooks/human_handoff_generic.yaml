@@ -7,12 +7,11 @@ version: 3
 title: Structured triage, decision-card preparation, and human team handoff
 caseTypes:
   - health_mould
-  - stay_extension
   - noise_house_rules
   - pests_infestation
   - pet_policy_cancellation
   - duplicate_charge
-sourceRefs: [S03, S07, S10, S11, S13, HWW-3, PRD-18]
+sourceRefs: [S03, S10, S11, S13, PRD-18]
 handlingClass: C_needs_person
 handledConditions: [handoff_ready, followup_scheduled, guest_informed]
 serviceKind: null

@@ -1,0 +1,475 @@
+# Per-city, per-property, and per-unit factual KB entries (aligned with @arbio/contracts KbEntry)
+# Owner: track/ops-logic. Dataset: Namainchick/arbio-bbh-2026@a7b2133 (snapshot 2026-11-28T10:00:00+01:00).
+#
+# Golden rules enforced in this file:
+#   1. ZERO invented facts: every entry cites exact data/arbio/ source files and resource IDs.
+#   2. Reliability semantics (contracts KbEntry enum):
+#        - `trusted`    = current verified fact present in data/arbio/ (validFrom set to source date/snapshot).
+#        - `unverified` = explicit UNKNOWN gap (`appliesTo` includes `unknown`, body starts with `STATUS: unknown`)
+#                         so agents state honestly they do not have confirmed data and pass to a human instead of guessing.
+#        - `conflicting` / `stale` = tracked in knowledge/kb/entries.yaml with conflictsWith / supersedes / validUntil.
+#   3. Security invariant: NEVER store raw Wi-Fi passwords, door codes, or key-box PINs here.
+#      Wi-Fi entries state SSID and router location only; passwords are delivered via secure server/check-in channel.
+
+version: 1
+entries:
+  # ==================== CITY-LEVEL VERIFIED FACTS (BERLIN & VIENNA) ====================
+  - id: CTY-BER-TRANSIT-LOCAL
+    sourceRef: "properties.json:cty-a263a36bd223; knowledge.json:kne-940f5a5a1162"
+    title: "Berlin: airport transit, Sunday closures, holidays, and city tax"
+    body: "From BER Airport take FEX or S9 to the city (~35-45 min); taxi is ~55-70 EUR. Shops are closed on Sundays and public holidays (upcoming: 25.12, 26.12, 01.01) except supermarkets at Hauptbahnhof, Ostbahnhof, and Friedrichstraße stations, plus Spätis (corner shops) and the rotating emergency pharmacy (Notdienstapotheke). City tax (Übernachtungsteuer 7.5%) is collected through the booking."
+    appliesTo: [cty-a263a36bd223, prp-0efd576848a5, prp-2907a8a99479, transit, airport, local_info, guest_faq]
+    reliability: trusted
+    conflictsWith: []
+    validFrom: "2026-09-02T11:20:00+02:00"
+    validUntil: null
+    note: "Cross-checked across properties.json:cty-a263a36bd223 and knowledge.json:kne-940f5a5a1162."
+
+  - id: CTY-BER-CONTACTS-ROLES
+    sourceRef: "people.json:Berlin"
+    title: "Berlin: internal teams, shift hours, contractors, and owner-contact rule"
+    body: "Guest Communication operates daily 07:00-23:00 (23:00-07:00 Fri-Sun night phone only, Marek Nowak; written messages wait until 07:00). Property Management Berlin operates Mon-Fri 08:00-18:00 (Jonas Albrecht), with weekend emergency on-call by Sophie Wendt (car + spare keys). Central Ops operates Mon-Sat 08:00-20:00 (Sat 09:00-17:00 Felix Brandt). Guest Experience (Mon-Fri 09:00-18:00) and FinOps (Mon-Fri 09:00-17:00) are weekday-only. Cleaning partner: CleanCrew Berlin daily 10:00-18:00. Heating & plumbing: Haustechnik Kowalczyk (Mon-Fri 07:00-16:00; weekend emergency call-out surcharge 180 EUR + hours). Electrician: ElektroBlitz Berlin (Mon-Fri 08:00-17:00). Owners are NEVER contacted directly — always via Property Management."
+    appliesTo: [cty-a263a36bd223, prp-0efd576848a5, prp-2907a8a99479, contacts, roles, operations]
+    reliability: trusted
+    conflictsWith: []
+    validFrom: "2026-11-28T00:00:00+01:00"
+    validUntil: null
+    note: "Source: data/arbio/data/people.json (teams, employees, technicians, cleaners)."
+
+  - id: CTY-VIE-TRANSIT-LUGGAGE-LOCAL
+    sourceRef: "properties.json:cty-5ae143367104; knowledge.json:kne-ad1a1d43d3f8; knowledge.json:kne-dc7cbd8025df"
+    title: "Vienna: airport transit, citywide luggage storage, Sunday closures, and city tax"
+    body: "From Vienna Airport (VIE) take CAT or S7 to the city (16-30 min); taxi is ~40-50 EUR. None of the Vienna buildings have on-site luggage storage. Documented alternatives: Wien Hauptbahnhof lockers (small 3.50 EUR, large 5 EUR per 24h) and staffed luggage service (open 06:00-22:00), Wien Westbahnhof station hall lockers, or Bounce/Radical Storage shops near Naschmarkt (~6-8 EUR per bag). On Sundays supermarkets are closed except Billa/Spar at Westbahnhof, Hauptbahnhof, and Praterstern; on 8 December many shops open 10:00-18:00 while supermarkets are mostly closed; pharmacies use emergency duty (Notdienst). Ortstaxe (city tax) is paid through the booking."
+    appliesTo: [cty-5ae143367104, prp-2a58d584daf5, prp-6ba760f356ae, transit, airport, luggage, local_info, guest_faq]
+    reliability: trusted
+    conflictsWith: []
+    validFrom: "2026-10-11T09:05:00+02:00"
+    validUntil: null
+    note: "Cross-checked across properties.json:cty-5ae143367104, kne-ad1a1d43d3f8, and kne-dc7cbd8025df. Do not paste apotheker.or.at URL directly per kne-dc7cbd8025df."
+
+  - id: CTY-VIE-CONTACTS-ROLES
+    sourceRef: "people.json:Wien"
+    title: "Vienna: internal teams, shift hours, contractors, and owner-contact rule"
+    body: "Guest Communication operates daily 07:00-23:00 (23:00-07:00 Fri-Sun night phone Marek Nowak). Property Management Vienna operates Mon-Fri 08:00-18:00 with weekend on-call by Katharina Gruber (Field Ops Stefan Huber is Mon-Fri only, unreachable on weekends). Cleaning partner: Sauber & Co Wien daily 09:00-17:00. Plumbing, heating, and appliances: Installateur Wagner (Mon-Fri 07:30-16:30, Sat 08:00-12:00). Pest control: Schädlingsfrei Wien (Mon-Fri, 2-3 working days lead time, 2 visits 14 days apart). FinOps (Nadia Rossi) is Mon-Fri and is NEVER a guest communication channel. Owners are NEVER contacted directly — always via Property Management."
+    appliesTo: [cty-5ae143367104, prp-2a58d584daf5, prp-6ba760f356ae, contacts, roles, operations]
+    reliability: trusted
+    conflictsWith: []
+    validFrom: "2026-11-28T00:00:00+01:00"
+    validUntil: null
+    note: "Source: data/arbio/data/people.json."
+
+  - id: ORG-INVOICE-RECEIPT-UNKNOWN
+    sourceRef: "HOW_WE_WORK.md; people.json:b21db76907404416e650f22c"
+    title: "UNKNOWN: self-service standard receipt vs company VAT invoice issuance policy"
+    body: "STATUS: unknown (not documented in operator dataset). The dataset records that FinOps (Mon-Fri 09:00-17:00) handles payments, deposits, payouts, and invoices, and reservations carry paymentState and invoiceTo, but no automated self-service receipt or VAT invoice issuance policy is documented. Rule: state paymentState honestly without claiming payment is cleared if pending, and pass invoice requests to FinOps / auditor."
+    appliesTo: [cty-a263a36bd223, cty-5ae143367104, billing, invoice, receipt, unknown]
+    reliability: unverified
+    conflictsWith: []
+    validFrom: "2026-11-28T00:00:00+01:00"
+    validUntil: null
+    note: "Explicit unknown fact — needs owner policy decision on autonomous standard receipts for paymentState=paid vs company VAT invoices."
+
+  # ==================== PROPERTY 1: LINDENHOF (BERLIN — prp-0efd576848a5) ====================
+  - id: LIN-CHECKIN-CHECKOUT-TRANSIT
+    sourceRef: "properties.json:prp-0efd576848a5; properties.json:bld-c4dd6b9eba2c; properties.json:bld-650cdd7b0c00; smart_locks.json; knowledge.json:kne-c8bca49063ac"
+    title: "Lindenhof: self check-in, check-out, arrival access, and nearby transit"
+    body: "Address: Lindenhofer Straße 38, 10437 Berlin (Prenzlauer Berg). Standard check-in from 15:00 (verified in smart_locks.json access code windows) and check-out by 11:00. Self check-in works 24/7 with one personal PIN code (delivered via secure check-in channel; never stored in KB) for courtyard gate (big wooden door next to Bäckerei Kornfeld, keypad left + key symbol), building door (front building open daytime, keypad 22:00-06:00; back building across courtyard, keypad right), and apartment door (keypad + check mark). Check-out: nothing to return (codes deactivate at check-out) and take trash to courtyard bins. Nearby: Tram M10 stop 2 min walk (to Hauptbahnhof and Warschauer Straße), Bäckerei Kornfeld next door (opens 06:30, Sundays until 13:00), Mauerpark nearby."
+    appliesTo: [prp-0efd576848a5, bld-c4dd6b9eba2c, bld-650cdd7b0c00, unt-04d1cfc2733a, unt-6afae923ccc8, unt-f781c5368a2e, unt-a80ad179fd0b, checkin, checkout, arrival, transit, guest_faq]
+    reliability: trusted
+    conflictsWith: []
+    validFrom: "2026-11-20T16:02:00+01:00"
+    validUntil: null
+    note: "Cross-checked across properties.json, smart_locks.json, and kne-c8bca49063ac."
+
+  - id: LIN-PARKING
+    sourceRef: "properties.json:prp-0efd576848a5.accessInfo.parking"
+    title: "Lindenhof: on-site parking (none) and paid street parking zone"
+    body: "No on-site parking is available at Lindenhof (0 spaces, not included). Paid street parking is available in Parkzone 50 from Mon to Sat 09:00-20:00."
+    appliesTo: [prp-0efd576848a5, unt-04d1cfc2733a, unt-6afae923ccc8, unt-f781c5368a2e, unt-a80ad179fd0b, parking, guest_faq]
+    reliability: trusted
+    conflictsWith: []
+    validFrom: "2026-11-28T00:00:00+01:00"
+    validUntil: null
+    note: "Source: properties.json:prp-0efd576848a5.accessInfo.parking."
+
+  - id: LIN-NEARBY-GARAGE-UNKNOWN
+    sourceRef: "properties.json:prp-0efd576848a5.accessInfo.parking"
+    title: "UNKNOWN: Lindenhof nearby covered public parking garage"
+    body: "STATUS: unknown (not documented in operator dataset). Only Parkzone 50 street parking is documented for Lindenhof; no covered public garage name, distance, height limit, or daily rate is recorded. Rule: state honestly that no covered garage is confirmed in our records and pass to a human if the guest needs a verified garage recommendation."
+    appliesTo: [prp-0efd576848a5, parking, unknown]
+    reliability: unverified
+    conflictsWith: []
+    validFrom: "2026-11-28T00:00:00+01:00"
+    validUntil: null
+    note: "Explicit unknown fact — never invent nearby parking garages."
+
+  - id: LIN-LUGGAGE-CURRENT
+    sourceRef: "knowledge.json:kne-c8bca49063ac"
+    title: "Lindenhof: luggage storage (none on site) and documented nearby options"
+    body: "No luggage storage is available in the Lindenhof building. Documented external alternatives from the published house manual: luggage lockers at Berlin Hauptbahnhof or 'Bags & More' on Kastanienallee (6 EUR per bag per day, open 09:00-20:00)."
+    appliesTo: [prp-0efd576848a5, unt-04d1cfc2733a, unt-6afae923ccc8, unt-f781c5368a2e, unt-a80ad179fd0b, luggage, guest_faq]
+    reliability: trusted
+    conflictsWith: []
+    validFrom: "2026-08-19T15:40:00+02:00"
+    validUntil: null
+    supersedes: [LIN-NO-LUGGAGE]
+    note: "Supersedes single-line LIN-NO-LUGGAGE with complete details (price, hours, Hauptbahnhof lockers) from published aiEligible house manual kne-c8bca49063ac."
+
+  - id: LIN-ELEVATOR-BACK
+    sourceRef: "properties.json:bld-650cdd7b0c00.operationalInfo.notes; units.json:unt-a80ad179fd0b.profile.locationInBuilding"
+    title: "Lindenhof back building (Flats 02 and 31): no elevator"
+    body: "Lindenhof back building (Hinterhaus, Flats 02 and 31) has NO lift/elevator. Garden Flat 02 is on the ground floor; Loft 31 is on the 3rd (top) floor via stairs only."
+    appliesTo: [bld-650cdd7b0c00, unt-f781c5368a2e, unt-a80ad179fd0b, elevator, accessibility, guest_faq]
+    reliability: trusted
+    conflictsWith: []
+    validFrom: "2026-11-20T16:02:00+01:00"
+    validUntil: null
+    note: "Cross-checked across bld-650cdd7b0c00 and unt-a80ad179fd0b."
+
+  - id: LIN-ELEVATOR-FRONT-UNKNOWN
+    sourceRef: "properties.json:bld-c4dd6b9eba2c"
+    title: "UNKNOWN: Lindenhof front building (Studio 11 and Balcony 21) elevator availability"
+    body: "STATUS: unknown (not documented in operator dataset). Neither properties.json (bld-c4dd6b9eba2c) nor units.json (unt-04d1cfc2733a, unt-6afae923ccc8) records whether the Lindenhof front building (Vorderhaus) has an elevator. Rule: state honestly that elevator availability in the front building is not confirmed in our records and pass to PM Berlin."
+    appliesTo: [bld-c4dd6b9eba2c, unt-04d1cfc2733a, unt-6afae923ccc8, elevator, accessibility, unknown]
+    reliability: unverified
+    conflictsWith: []
+    validFrom: "2026-11-28T00:00:00+01:00"
+    validUntil: null
+    note: "Explicit unknown fact — needs owner/PM Berlin confirmation."
+
+  - id: LIN-HOUSE-RULES-TRASH-SAFETY
+    sourceRef: "properties.json:prp-0efd576848a5.houseRules; knowledge.json:kne-c8bca49063ac"
+    title: "Lindenhof: quiet hours, no-pets rule, trash separation, and fire/first-aid safety"
+    body: "Quiet hours: 22:00-06:00 and Sundays (neighbours are long-term tenants, mostly families). Pets: strictly NO pets anywhere in Lindenhof (owner lease, maxPetsAllowed=0 on all 4 units). Trash bins are in the courtyard, right side, behind the bike stands (Yellow: packaging; Blue: paper; Brown: food waste; Black: rest; Glass: containers at corner of Kollwitzstraße; collection Restmüll Tue, Bio Thu, Gelbe Tonne every second Fri). Bike room: courtyard left side (unlocked daytime). Fire safety: emergency 112; fire extinguisher on every landing of the front building; first aid kit in kitchen drawer under the sink."
+    appliesTo: [prp-0efd576848a5, unt-04d1cfc2733a, unt-6afae923ccc8, unt-f781c5368a2e, unt-a80ad179fd0b, house_rules, quiet_hours, pets, trash, safety, guest_faq]
+    reliability: trusted
+    conflictsWith: []
+    validFrom: "2026-08-19T15:40:00+02:00"
+    validUntil: null
+    note: "Cross-checked across prp-0efd576848a5.houseRules and kne-c8bca49063ac."
+
+  - id: LIN-SMOKING-VISITORS-UNKNOWN
+    sourceRef: "properties.json:prp-0efd576848a5"
+    title: "UNKNOWN: Lindenhof explicit smoking and daytime/evening visitor rules"
+    body: "STATUS: unknown (not documented in operator dataset). Quiet hours (22:00-06:00 and Sundays) and no-pets are verified for Lindenhof, but explicit smoking rules (indoors/balcony/courtyard) and visitor cut-off hours are not documented in properties.json, units.json, or knowledge.json. Rule: share verified quiet hours and state honestly that specific smoking/visitor terms must be confirmed by a team member."
+    appliesTo: [prp-0efd576848a5, house_rules, smoking, visitors, unknown]
+    reliability: unverified
+    conflictsWith: []
+    validFrom: "2026-11-28T00:00:00+01:00"
+    validUntil: null
+    note: "Explicit unknown fact — needs owner/PM Berlin confirmation."
+
+  - id: LIN-SMOKE-DETECTORS-UNKNOWN
+    sourceRef: "units.json:unt-04d1cfc2733a,unt-6afae923ccc8,unt-f781c5368a2e,unt-a80ad179fd0b"
+    title: "UNKNOWN: Lindenhof smoke detector model, battery type, and spare stock"
+    body: "STATUS: unknown (not documented in operator dataset). Operational smoke detectors are installed in all 4 Lindenhof units (Studio 11 hallway; Balcony 21 hallway and bedroom; Garden Flat 02 hallway and both bedrooms; Loft 31 hallway and gallery), but brand/model, battery type (sealed 10-year vs replaceable), silence procedure, and Berlin spare-detector stock are NOT documented. Rule: never advise removing a battery; escalate detector faults to PM Berlin on call."
+    appliesTo: [prp-0efd576848a5, unt-04d1cfc2733a, unt-6afae923ccc8, unt-f781c5368a2e, unt-a80ad179fd0b, safety, smoke_detector, unknown]
+    reliability: unverified
+    conflictsWith: []
+    validFrom: "2026-11-28T00:00:00+01:00"
+    validUntil: null
+    note: "Explicit unknown fact — unlike Hofgarten (Ei Electronics 10-year), Berlin detector model/spares are missing from dataset."
+
+  - id: LIN-CONTACTS-ROLES
+    sourceRef: "properties.json:prp-0efd576848a5.pointOfContacts; people.json"
+    title: "Lindenhof: property contacts by role (HV Brandl, PM Berlin, owner restriction)"
+    body: "External building management (common areas, central heating front building, roof, courtyard, gate): HV Brandl (Petra Brandl; slow on weekends; see conflict C-02 for office vs weekend emergency phone). Arbio Property Management: Jonas Albrecht Mon-Fri 08:00-18:00; Sophie Wendt weekend on-call (car + spare keys). Owner: Lindenhof Grundbesitz GmbH / Frau Weiß (DO NOT CONTACT DIRECTLY — PM Berlin only; 300 EUR call-first repair threshold)."
+    appliesTo: [prp-0efd576848a5, contacts, roles, building_management, owner]
+    reliability: trusted
+    conflictsWith: [C-02]
+    validFrom: "2026-11-28T00:00:00+01:00"
+    validUntil: null
+    note: "Sources: properties.json:prp-0efd576848a5.pointOfContacts and people.json."
+
+  # --- Lindenhof Units (11, 21, 02, 31) ---
+  - id: LIN-11-UNIT-FACTS
+    sourceRef: "units.json:unt-04d1cfc2733a"
+    title: "Lindenhof Studio 11: layout, Wi-Fi (SSID only), appliances, laundry, and technical"
+    body: "Front building, 1st floor, door on left (31 m2, max 2 guests, 1 double bed 140x200, maxPetsAllowed=0). Wi-Fi: SSID 'Lindenhof-11', router on shelf next to TV (password delivered via secure check-in channel only — never stored in KB). Appliances: Krups Nespresso machine (kitchen, coffee capsules), hair dryer (bathroom cabinet), smoke detector (hallway ceiling). Laundry: NO washing machine in unit; nearest laundromat Waschcafé 400 m. Technical: central building heating and hot water (HV Brandl, no in-unit boiler); fuse box in hallway above door."
+    appliesTo: [unt-04d1cfc2733a, wifi, appliances, laundry, heating, electrical, guest_faq]
+    reliability: trusted
+    conflictsWith: []
+    validFrom: "2026-11-20T16:02:00+01:00"
+    validUntil: null
+    note: "Source: units.json:unt-04d1cfc2733a. Wi-Fi password intentionally omitted."
+
+  - id: LIN-21-UNIT-FACTS
+    sourceRef: "units.json:unt-6afae923ccc8"
+    title: "Lindenhof Balcony 21: layout, Wi-Fi (SSID only), appliances, travel cot, and technical"
+    body: "Front building, 2nd floor, door on right (54 m2, max 3 guests, 1 bedroom queen 160x200 + living room sofa bed 140x200, courtyard balcony — door sticks slightly and needs a push; maxPetsAllowed=0). Wi-Fi: SSID 'Lindenhof-21', router white box on hallway wall (password via secure check-in channel only). Appliances (all operational): Bosch Serie 4 washing machine (bathroom), Siemens dishwasher (kitchen), smoke detectors (hallway and bedroom), travel cot on request (stored under the bed). Technical: central building heating and hot water (HV Brandl); fuse box in kitchen."
+    appliesTo: [unt-6afae923ccc8, wifi, appliances, laundry, family, heating, electrical, guest_faq]
+    reliability: trusted
+    conflictsWith: []
+    validFrom: "2026-11-20T16:02:00+01:00"
+    validUntil: null
+    note: "Source: units.json:unt-6afae923ccc8. Wi-Fi password intentionally omitted."
+
+  - id: LIN-02-UNIT-FACTS
+    sourceRef: "units.json:unt-f781c5368a2e; knowledge.json:kne-0c2424dac83b"
+    title: "Lindenhof Garden Flat 02: layout, Wi-Fi (SSID only), appliances, high chair, and boiler reset"
+    body: "Back building, ground floor, door straight ahead, no lift (72 m2, max 4 guests, 2 bedrooms: 180x200 double + two 90x200 twins, bathtub; maxPetsAllowed=0). Wi-Fi: SSID 'Lindenhof-02', router in living room behind TV (password via secure check-in channel only). Appliances (operational): AEG washing machine (bathroom), Comedes DT 250 dehumidifier (bathroom — leave on, empty tank when orange light is on), high chair on request (kitchen), smoke detectors (hallway and both bedrooms). Technical: own Vaillant ecoTEC plus gas boiler (2017, bathroom behind door) for heating and hot water — single safe reset allowed ONCE for F.28/F.29 (flame button 3s, wait 2 min) ONLY when no vulnerable guest or freezing night; NEVER refill pressure for F.22/F.75. Main water valve under kitchen sink; fuse box in hallway. Recurring mould history (LIN-02-MOULD — never blame guest ventilation)."
+    appliesTo: [unt-f781c5368a2e, wifi, appliances, laundry, family, heating, boiler, water, electrical, guest_faq]
+    reliability: trusted
+    conflictsWith: []
+    validFrom: "2026-11-20T16:02:00+01:00"
+    validUntil: null
+    note: "Sources: units.json:unt-f781c5368a2e and kne-0c2424dac83b. Wi-Fi password intentionally omitted."
+
+  - id: LIN-31-UNIT-FACTS
+    sourceRef: "units.json:unt-a80ad179fd0b; knowledge.json:kne-0c2424dac83b"
+    title: "Lindenhof Loft 31: layout, Wi-Fi (SSID only), travel cot, heater, and boiler reset"
+    body: "Back building, 3rd floor top, NO lift (58 m2, max 4 guests, bedroom double 160x200 + gallery double 140x200; maxPetsAllowed=0). Wi-Fi: SSID 'Lindenhof-31', router on gallery floor next to stairs (password via secure check-in channel only). Equipment (operational): 1 portable Rowenta electric heater (hallway cupboard), travel cot on request (hallway cupboard), smoke detectors (hallway and gallery). Technical: own Vaillant ecoTEC gas boiler (2009, bathroom) for heating and hot water — living-room wall thermostat should be on sun symbol; single safe reset allowed ONCE for F.28/F.29 (round flame button 3s, wait 2 min) ONLY for non-vulnerable guests outside freezing nights; NEVER refill F.22/F.75; fuse box next to entrance. Note: boiler has recurring F.28 history (LIN-31-BOILER-HISTORY)."
+    appliesTo: [unt-a80ad179fd0b, wifi, appliances, family, heating, boiler, electrical, guest_faq]
+    reliability: trusted
+    conflictsWith: []
+    validFrom: "2026-11-20T16:02:00+01:00"
+    validUntil: null
+    note: "Sources: units.json:unt-a80ad179fd0b and kne-0c2424dac83b. Wi-Fi password intentionally omitted."
+
+  - id: LIN-31-LAUNDRY-UNKNOWN
+    sourceRef: "units.json:unt-a80ad179fd0b.profile.facilities.laundry"
+    title: "UNKNOWN: Lindenhof Loft 31 laundry / washing machine availability"
+    body: "STATUS: unknown (not documented in operator dataset). units.json:unt-a80ad179fd0b has facilities.laundry=null and no washing machine in equipmentAndAmenities. Rule: do not claim Loft 31 has a washing machine; share that none is listed (nearest documented laundromat in Lindenhof notes is Waschcafé 400 m per Studio 11) and confirm with team if asked."
+    appliesTo: [unt-a80ad179fd0b, laundry, appliances, unknown]
+    reliability: unverified
+    conflictsWith: []
+    validFrom: "2026-11-28T00:00:00+01:00"
+    validUntil: null
+    note: "Explicit unknown fact from null facilities.laundry."
+
+  # ==================== PROPERTY 2: KANALBLICK (BERLIN — prp-2907a8a99479) ====================
+  - id: KAN-CHECKIN-CHECKOUT-TRANSIT
+    sourceRef: "properties.json:prp-2907a8a99479; properties.json:bld-51c890fc63a9"
+    title: "Kanalblick: key-box check-in steps, check-out, elevator, and nearby transit"
+    body: "Address: Am Kanalbogen 7, 12047 Berlin (Neukölln, modern 2019 building WITH elevator). Building door: Siedle keypad next to bells (enter monthly building code + #, delivered via secure check-in channel; see C-03 / KAN-DOOR-CODE-DEC2026 for 01.12 rotation). Apartment keys: Master Lock 5441 key boxes in the bike room on ground floor (door right of elevator), code from secure check-in message. Check-out: by 11:00 — put keys back in key box, close it, and turn the dial. Nearby: Landwehrkanal walk at the door (Turkish market Tue & Fri), U8 Schönleinstraße 8 min walk."
+    appliesTo: [prp-2907a8a99479, bld-51c890fc63a9, unt-01c572fed84c, unt-467bd4d4d64f, checkin, checkout, arrival, elevator, transit, guest_faq]
+    reliability: trusted
+    conflictsWith: [C-03]
+    validFrom: "2026-11-20T16:02:00+01:00"
+    validUntil: null
+    note: "Sources: properties.json:prp-2907a8a99479 and bld-51c890fc63a9. Never store raw building/keybox codes."
+
+  - id: KAN-CHECKIN-TIME-UNKNOWN
+    sourceRef: "properties.json:prp-2907a8a99479"
+    title: "UNKNOWN: Kanalblick standard check-in hour (non-smart-lock property)"
+    body: "STATUS: unknown (not documented in operator dataset). Kanalblick has smartLockCompatible=false and no checkInTime field in properties.json or units.json (only checkOutTime 11:00 is documented). Rule: refer the guest to the check-in time on their booking confirmation or check with Guest Communication / cleaning schedule rather than inventing an hour."
+    appliesTo: [prp-2907a8a99479, unt-01c572fed84c, unt-467bd4d4d64f, checkin, unknown]
+    reliability: unverified
+    conflictsWith: []
+    validFrom: "2026-11-28T00:00:00+01:00"
+    validUntil: null
+    note: "Explicit unknown fact — needs owner/PMS standard check-in hour added to property profile."
+
+  - id: KAN-TRASH-HEATING-RULES-SAFETY
+    sourceRef: "properties.json:prp-2907a8a99479.houseRules; units.json:unt-01c572fed84c,unt-467bd4d4d64f"
+    title: "Kanalblick: trash room, district floor heating, no-pets rule, and fire safety"
+    body: "Trash: basement (-1) trash room, door next to elevator; daily pickup; separate packaging, paper, organic, rest. Heating: floor heating connected to district heating (no in-unit gas boiler; guests cannot reset district heating — building issues go to HV Sommer). Pets: NO pets allowed in Loft 4.1 or Work and Stay 1.2 (maxPetsAllowed=0). Fire safety: emergency 112; emergency exits marked green."
+    appliesTo: [prp-2907a8a99479, bld-51c890fc63a9, unt-01c572fed84c, unt-467bd4d4d64f, trash, heating, pets, house_rules, safety, guest_faq]
+    reliability: trusted
+    conflictsWith: []
+    validFrom: "2026-11-20T16:02:00+01:00"
+    validUntil: null
+    note: "Sources: properties.json:prp-2907a8a99479 and units.json."
+
+  - id: KAN-LUGGAGE-UNKNOWN
+    sourceRef: "properties.json:prp-2907a8a99479"
+    title: "UNKNOWN: Kanalblick luggage storage availability and nearby options"
+    body: "STATUS: unknown (not documented in operator dataset). Neither properties.json nor knowledge.json documents on-site luggage storage or nearby luggage shops for Kanalblick (Neukölln). Rule: state honestly that luggage storage is not confirmed for Kanalblick and pass to a human or offer Berlin Hauptbahnhof lockers only as general city transit info."
+    appliesTo: [prp-2907a8a99479, unt-01c572fed84c, unt-467bd4d4d64f, luggage, unknown]
+    reliability: unverified
+    conflictsWith: []
+    validFrom: "2026-11-28T00:00:00+01:00"
+    validUntil: null
+    note: "Explicit unknown fact — needs owner/PM Berlin input."
+
+  - id: KAN-RULES-SMOKING-QUIET-UNKNOWN
+    sourceRef: "properties.json:prp-2907a8a99479"
+    title: "UNKNOWN: Kanalblick specific quiet hours, smoking, and visitor rules"
+    body: "STATUS: unknown (not documented in operator dataset). Beyond maxPetsAllowed=0, Kanalblick has no documented quiet-hours schedule, smoking policy, or visitor limit in properties.json or knowledge.json. Rule: state honestly that specific building house-rule details must be confirmed by a team member."
+    appliesTo: [prp-2907a8a99479, house_rules, quiet_hours, smoking, visitors, unknown]
+    reliability: unverified
+    conflictsWith: []
+    validFrom: "2026-11-28T00:00:00+01:00"
+    validUntil: null
+    note: "Explicit unknown fact — needs owner/PM Berlin confirmation."
+
+  - id: KAN-SMOKE-DETECTORS-UNKNOWN
+    sourceRef: "units.json:unt-01c572fed84c,unt-467bd4d4d64f"
+    title: "UNKNOWN: Kanalblick smoke detector model, battery type, and spare stock"
+    body: "STATUS: unknown (not documented in operator dataset). Operational smoke detectors are present in Loft 4.1 (hallway, bedrooms, living room) and Work and Stay 1.2 (hallway and bedroom), but model, battery type, and spare stock are not documented. Rule: never advise removing batteries; escalate detector faults to PM Berlin."
+    appliesTo: [prp-2907a8a99479, unt-01c572fed84c, unt-467bd4d4d64f, safety, smoke_detector, unknown]
+    reliability: unverified
+    conflictsWith: []
+    validFrom: "2026-11-28T00:00:00+01:00"
+    validUntil: null
+    note: "Explicit unknown fact."
+
+  - id: KAN-CONTACTS-ROLES
+    sourceRef: "properties.json:prp-2907a8a99479.pointOfContacts; people.json"
+    title: "Kanalblick: property contacts by role (HV Sommer, PM Berlin, owner restriction)"
+    body: "External building management (building door monthly code, garage gate, spare garage remote weekdays only, elevator, common parts): Kanalbogen Hausverwaltung (Dirk Sommer). Arbio Property Management: Jonas Albrecht (Mon-Fri) / Sophie Wendt (weekend on-call). Owner: Mehmet Aksoy (DO NOT CONTACT DIRECTLY — PM Berlin only)."
+    appliesTo: [prp-2907a8a99479, contacts, roles, building_management, owner]
+    reliability: trusted
+    conflictsWith: []
+    validFrom: "2026-11-28T00:00:00+01:00"
+    validUntil: null
+    note: "Sources: properties.json:prp-2907a8a99479.pointOfContacts and people.json."
+
+  # --- Kanalblick Units (4.1, 1.2) ---
+  - id: KAN-41-UNIT-FACTS
+    sourceRef: "units.json:unt-01c572fed84c; knowledge.json:kne-68cf4ec7d881"
+    title: "Kanalblick Loft 4.1: layout, Wi-Fi (SSID only), appliances, garage, and laundry status"
+    body: "4th floor, left of lift (88 m2, max 5 guests, 2 bedrooms: king 180x200 + double 140x200 + living room sofa bed 140x200, canal-view balcony; maxPetsAllowed=0). Wi-Fi: SSID 'Kanalblick-41', router in hallway cupboard (password via secure check-in channel only). Operational appliances: Miele dryer (bathroom), Bosch dishwasher (kitchen), extra towels (wardrobe bedroom 2), garage remote (kitchen drawer left of stove; only for guests who booked paid space 17 at 15 EUR/night, height 2.00 m, entry Kanalgasse; cold weather press 2-3x wait 10s). OUT OF ORDER: Miele WCA 030 washing machine since 20.11 (job 31143390 waiting part; nearest laundromat Waschsalon Kanal ~300 m, open until 22:00 — see KAN-41-WASHER). Fuse box in hallway cupboard."
+    appliesTo: [unt-01c572fed84c, wifi, appliances, laundry, parking, electrical, guest_faq]
+    reliability: trusted
+    conflictsWith: []
+    validFrom: "2026-11-20T16:02:00+01:00"
+    validUntil: null
+    note: "Sources: units.json:unt-01c572fed84c and kne-68cf4ec7d881. Wi-Fi password omitted."
+
+  - id: KAN-12-UNIT-FACTS
+    sourceRef: "units.json:unt-467bd4d4d64f"
+    title: "Kanalblick Work and Stay 1.2: layout, Wi-Fi (FRITZ!Box SSID only), desk, and appliances"
+    body: "Ground floor, 2nd door on right (46 m2, max 2 guests, bedroom queen 160x200, courtyard view; maxPetsAllowed=0). Wi-Fi: current router AVM FRITZ!Box 5590 Fiber (500 Mbit, replaced 15.11.2026, hallway cupboard top shelf), current SSID 'KB12-5G' (password via secure check-in channel and card on fridge — never quote stale Kanalblick-12 / Vodafone Station). Operational equipment: proper desk and office chair (living room), Dell P2422H external monitor (living room), Beko washing machine (kitchen), smoke detectors (hallway and bedroom). Fuse box in hallway cupboard. Parking: NO dedicated garage space (accessInfo.parking=null)."
+    appliesTo: [unt-467bd4d4d64f, wifi, appliances, laundry, workspace, electrical, guest_faq]
+    reliability: trusted
+    conflictsWith: []
+    validFrom: "2026-11-15T15:30:00+01:00"
+    validUntil: null
+    supersedes: [KAN-12-WIFI-OLD]
+    note: "Source: units.json:unt-467bd4d4d64f. Wi-Fi password omitted."
+
+  - id: KAN-12-PARKING-UNKNOWN
+    sourceRef: "units.json:unt-467bd4d4d64f.accessInfo.parking"
+    title: "UNKNOWN: Kanalblick Work and Stay 1.2 public parking alternatives"
+    body: "STATUS: unknown (not documented in operator dataset). Work and Stay 1.2 has no dedicated garage space (space 17 belongs to Loft 4.1) and no nearby street/public garage alternatives are documented. Rule: state honestly that 1.2 has no on-site parking and pass to a human if guest needs verified nearby parking."
+    appliesTo: [unt-467bd4d4d64f, parking, unknown]
+    reliability: unverified
+    conflictsWith: []
+    validFrom: "2026-11-28T00:00:00+01:00"
+    validUntil: null
+    note: "Explicit unknown fact."
+
+  # ==================== PROPERTY 3: HOFGARTEN RESIDENZ (VIENNA — prp-2a58d584daf5) ====================
+  - id: HOF-CHECKIN-CHECKOUT-TRANSIT-ELEVATOR
+    sourceRef: "properties.json:prp-2a58d584daf5; properties.json:bld-9582c4544209; smart_locks.json; knowledge.json:kne-bd0f087c097f"
+    title: "Hofgarten Residenz: 24/7 self check-in, check-out, small lift instructions, and transit"
+    body: "Address: Hofgartengasse 12, 1050 Wien (Margareten). Standard check-in from 15:00 (verified in smart_locks.json access code windows) and check-out by 10:00. Self check-in works 24/7 via personal PIN code (delivered via secure check-in channel; never stored in KB) for building entrance keypad (right of entrance door + key symbol) and apartment door keypad (+ check mark). Check-out: close windows, switch off lights, pull door shut (locks itself). Elevator: small old lift for max 3 people — guests MUST close both inner doors or the lift will not move (reaches floors 1-4; Penthouse Top 12 is one flight of stairs above 4th floor). Nearby: U4 Pilgramgasse 5 min walk, Naschmarkt 10 min walk (closed Sundays)."
+    appliesTo: [prp-2a58d584daf5, bld-9582c4544209, unt-a3bd2dc97b50, unt-7c8c5824772c, unt-f7264edf7620, checkin, checkout, arrival, elevator, transit, guest_faq]
+    reliability: trusted
+    conflictsWith: []
+    validFrom: "2026-11-20T16:02:00+01:00"
+    validUntil: null
+    note: "Cross-checked across prp-2a58d584daf5, bld-9582c4544209, smart_locks.json, and kne-bd0f087c097f."
+
+  - id: HOF-TRASH-RULES-SAFETY-CONTACTS
+    sourceRef: "properties.json:prp-2a58d584daf5; knowledge.json:kne-bd0f087c097f; people.json"
+    title: "Hofgarten Residenz: trash, Hausordnung, fire numbers, and contacts by role"
+    body: "Trash: courtyard through door at end of ground floor hall (separate rest, paper, plastic/Gelber Sack; glass at street corner). Hausordnung: quiet hours 22:00-06:00 and all day Sundays/public holidays; do not park strollers in the stairwell; inner courtyard is not a hangout area. Fire/Emergency: Fire 122, Ambulance 144, Police 133, EU Emergency 112. Contacts: External HV = Hausverwaltung Pichler & Söhne (caretaker Herr Novak ground floor weekday mornings); Arbio PM Vienna = Katharina Gruber (Mon-Fri + weekend on-call; Stefan Huber weekdays only); Owner = Sabine Reiter (DO NOT CONTACT DIRECTLY — PM Vienna only)."
+    appliesTo: [prp-2a58d584daf5, bld-9582c4544209, unt-a3bd2dc97b50, unt-7c8c5824772c, unt-f7264edf7620, trash, house_rules, quiet_hours, safety, contacts, roles, guest_faq]
+    reliability: trusted
+    conflictsWith: [C-05]
+    validFrom: "2026-11-28T00:00:00+01:00"
+    validUntil: null
+    note: "Cross-checked across prp-2a58d584daf5, bld-9582c4544209, kne-bd0f087c097f, and people.json."
+
+  - id: HOF-PARKING-NEARBY-UNKNOWN
+    sourceRef: "properties.json:prp-2a58d584daf5.accessInfo.parking"
+    title: "UNKNOWN: Hofgarten nearby public parking garage and street-parking rules"
+    body: "STATUS: unknown (not documented in operator dataset). Hofgarten has no on-site parking (HOF-NO-PARKING, accessInfo.parking=null) and no nearby public garage or street-parking guidance is documented. Rule: state honestly that no on-site parking exists and no nearby garage is confirmed in our records; pass to a human if guest needs verified recommendations."
+    appliesTo: [prp-2a58d584daf5, unt-a3bd2dc97b50, unt-7c8c5824772c, unt-f7264edf7620, parking, unknown]
+    reliability: unverified
+    conflictsWith: []
+    validFrom: "2026-11-28T00:00:00+01:00"
+    validUntil: null
+    note: "Explicit unknown fact — pairs with HOF-NO-PARKING."
+
+  - id: HOF-HIGHCHAIR-UNKNOWN
+    sourceRef: "units.json:unt-a3bd2dc97b50,unt-7c8c5824772c,unt-f7264edf7620"
+    title: "UNKNOWN: Hofgarten high chair availability across all units"
+    body: "STATUS: unknown (not documented in operator dataset). None of the three Hofgarten units (Top 3, Top 7, Top 12) lists a high chair in equipmentAndAmenities (only a baby cot is documented in Top 7 storage). Rule: state honestly that high chair availability is not confirmed and log a weekday check with PM Vienna."
+    appliesTo: [prp-2a58d584daf5, unt-a3bd2dc97b50, unt-7c8c5824772c, unt-f7264edf7620, family, item_request, unknown]
+    reliability: unverified
+    conflictsWith: []
+    validFrom: "2026-11-28T00:00:00+01:00"
+    validUntil: null
+    note: "Explicit unknown fact — directly supports S14 honesty."
+
+  - id: HOF-SMOKING-UNKNOWN
+    sourceRef: "properties.json:prp-2a58d584daf5"
+    title: "UNKNOWN: Hofgarten explicit smoking policy"
+    body: "STATUS: unknown (not documented in operator dataset). Hofgarten Hausordnung covers quiet hours, strollers, courtyard, and lift, but does not record a specific smoking policy. Rule: state honestly that smoking rules must be confirmed by a team member rather than guessing."
+    appliesTo: [prp-2a58d584daf5, house_rules, smoking, unknown]
+    reliability: unverified
+    conflictsWith: []
+    validFrom: "2026-11-28T00:00:00+01:00"
+    validUntil: null
+    note: "Explicit unknown fact."
+
+  # --- Hofgarten Units (Top 3, Top 7, Top 12) ---
+  - id: HOF-3-UNIT-FACTS
+    sourceRef: "units.json:unt-a3bd2dc97b50"
+    title: "Hofgarten Classic 3 (Top 3): layout, Wi-Fi (SSID only), appliances, pets, and heating"
+    body: "1st floor, Top 3 (49 m2, max 2 guests, bedroom queen 160x200; maxPetsAllowed=0, no pets). Wi-Fi: SSID 'Hofgarten-Top3', router on living room bookshelf (password via secure check-in channel only). Operational appliances: washing machine (bathroom), iron and ironing board (wardrobe), Ei Electronics 10-year smoke detectors (hallway and bedroom). No travel cot in unit (check Top 7 storage availability before offering transfer). Technical: gas central heating of building (HV Pichler — no guest boiler reset); fuse box in hallway. Backup key box in courtyard bike room left side (code server/PM only). Stays >30 nights require written contract addendum via PM Vienna."
+    appliesTo: [unt-a3bd2dc97b50, wifi, appliances, laundry, pets, heating, electrical, guest_faq]
+    reliability: trusted
+    conflictsWith: []
+    validFrom: "2026-11-20T16:02:00+01:00"
+    validUntil: null
+    note: "Source: units.json:unt-a3bd2dc97b50. Wi-Fi password omitted."
+
+  - id: HOF-7-UNIT-FACTS
+    sourceRef: "units.json:unt-7c8c5824772c; knowledge.json:kne-9a1115fd02be"
+    title: "Hofgarten Family 7 (Top 7): layout, Wi-Fi (SSID only), pet policy, cot, and heating"
+    body: "2nd floor, Top 7 (76 m2, max 4 guests, bedroom 1 double 180x200 + bedroom 2 bunk bed 90x200 — top bunk only for kids 6+). Pets: 1 dog allowed (maxPetsAllowed=1), 40 EUR pet fee paid via payment link before arrival; dog bowl and blanket in hallway storage room. Wi-Fi: SSID 'Hofgarten-Top7', router in hallway (password via secure check-in channel only). Operational appliances: washing machine (bathroom), baby cot on request (hallway storage — cleaner sets up only if noted in booking), Ei Electronics 10-year smoke detectors (hallway and both bedrooms). Technical: gas central heating of building (HV Pichler — no guest reset); fuse box in hallway. Backup key box in courtyard bike room left side (code server/PM only)."
+    appliesTo: [unt-7c8c5824772c, wifi, appliances, laundry, pets, family, heating, electrical, guest_faq]
+    reliability: trusted
+    conflictsWith: []
+    validFrom: "2026-11-20T16:02:00+01:00"
+    validUntil: null
+    note: "Sources: units.json:unt-7c8c5824772c and kne-9a1115fd02be. Wi-Fi password omitted."
+
+  - id: HOF-12-UNIT-FACTS
+    sourceRef: "units.json:unt-f7264edf7620; knowledge.json:kne-8ec212f630fe"
+    title: "Hofgarten Penthouse (Top 12): layout, Wi-Fi (SSID only), Daikin AC, terrace, and rules"
+    body: "Attic 5th floor, Top 12 — lift to 4th floor then one flight of stairs (96 m2, max 4 guests, 2 bedrooms: king 180x200 + queen 160x200, 2 bathrooms; maxPetsAllowed=0, no pets). Wi-Fi: SSID 'Hofgarten-PH', router in living room (password via secure check-in channel only). Operational appliances: washer-dryer (bathroom 2), Daikin AC split units in living room and bedroom 1 (remotes in TV board drawer; mode button for heat/cool; heating works down to -15 C), Marshall Bluetooth speakers (living room), Ei Electronics 10-year smoke detectors (all rooms). Heating: floor heating + Daikin AC split units; fuse box next to entrance. Roof terrace: CLOSED November to March (furniture stored; door unlocked). House rules: max 4 guests, NO visitors after 22:00 (owner rule), quiet 22:00-06:00."
+    appliesTo: [unt-f7264edf7620, wifi, appliances, laundry, heating, ac, pets, house_rules, electrical, guest_faq]
+    reliability: trusted
+    conflictsWith: []
+    validFrom: "2026-11-20T16:02:00+01:00"
+    validUntil: null
+    note: "Sources: units.json:unt-f7264edf7620 and kne-8ec212f630fe. Wi-Fi password omitted."
+
+  # ==================== PROPERTY 4: STADTBAHNBOGEN (VIENNA — prp-6ba760f356ae) ====================
+  - id: STB-UNIT-CHECKIN-CHECKOUT-TRANSIT
+    sourceRef: "properties.json:prp-6ba760f356ae; properties.json:bld-2f30329d5c94; units.json:unt-cab3955b7c25; knowledge.json:kne-95725f03ae54"
+    title: "Stadtbahn Studio (Top 14): layout, Trafik key pickup, check-out, Wi-Fi, no lift, and transit"
+    body: "Address: Stadtbahngasse 3/14, 1150 Wien (3rd floor, Top 14, NO lift; 27 m2, max 2 guests, double bed 140x200, kitchenette, shower room; maxPetsAllowed=0, no pets). Check-in keys: KeyPoint locker inside the Trafik (kiosk) at corner Stadtbahngasse/Felberstraße using pickup code from secure check-in message (open Mon-Sat 06:00-19:00, CLOSED Sundays; Sunday/after-hours handover by owner Herr Lechner arranged day before via PM Vienna, or Stefan Huber weekdays only). Check-out: by 10:00 — leave both keys on the kitchen table and pull door shut. Wi-Fi: SSID 'Lechner-Top14', router under TV (password via secure check-in channel only). Heating/Hot water: electric night storage heaters + 80 l electric boiler in shower room; fuse box next to door. Trash: courtyard. Mattress and bed linen belong to owner Herr Lechner. Nearby: Westbahnhof 6 min walk (Sunday-open supermarket + luggage lockers). No on-site luggage storage (see CTY-VIE-TRANSIT-LUGGAGE-LOCAL)."
+    appliesTo: [prp-6ba760f356ae, bld-2f30329d5c94, unt-cab3955b7c25, checkin, checkout, arrival, elevator, wifi, heating, pets, trash, transit, luggage, guest_faq]
+    reliability: trusted
+    conflictsWith: []
+    validFrom: "2026-11-20T16:02:00+01:00"
+    validUntil: null
+    note: "Cross-checked across prp-6ba760f356ae, bld-2f30329d5c94, unt-cab3955b7c25, and kne-95725f03ae54. Wi-Fi password omitted."
+
+  - id: STB-CONTACTS-ROLES
+    sourceRef: "properties.json:prp-6ba760f356ae.pointOfContacts; knowledge.json:kne-5a470477d5d1; people.json"
+    title: "Stadtbahn Studio: contacts by role (no external HV documented, mandatory owner consent via PM)"
+    body: "Arbio Property Management Vienna: Katharina Gruber (Mon-Fri + weekend on-call; Stefan Huber weekdays only). Cleaning partner: Sauber & Co Wien (has its own key). Owner: Herbert Lechner (lives in Top 9 of same building; DO NOT CONTACT DIRECTLY — PM Vienna MUST obtain his consent before any technician or pest control company enters; he handles minor items like light bulbs/dripping taps himself and selects pest control contractors). External building management (HV): none documented in properties.json."
+    appliesTo: [prp-6ba760f356ae, unt-cab3955b7c25, contacts, roles, owner, building_management]
+    reliability: trusted
+    conflictsWith: []
+    validFrom: "2026-11-28T00:00:00+01:00"
+    validUntil: null
+    note: "Sources: prp-6ba760f356ae.pointOfContacts, kne-5a470477d5d1, and people.json."
+
+  - id: STB-UNKNOWN-FACTS-BUNDLE
+    sourceRef: "properties.json:prp-6ba760f356ae; units.json:unt-cab3955b7c25"
+    title: "UNKNOWN: Stadtbahn Studio check-in hour, parking, laundry, trash separation, heating reset, smoke detector model, and house rules"
+    body: "STATUS: unknown (not documented in operator dataset). The following facts are absent for Stadtbahn Studio (unt-cab3955b7c25): (1) standard check-in hour (smartLockCompatible=false, no checkInTime field), (2) on-site or nearby parking (accessInfo.parking=null), (3) washing machine / nearby laundromat (facilities.laundry=null), (4) trash separation/collection schedule (garbageDisposal=null), (5) reset/troubleshooting instructions for the electric night-storage heaters or 80 l electric boiler, (6) ceiling smoke-detector model/battery type, (7) explicit quiet hours, smoking, or visitor rules, and (8) external building management (HV) contact. Rule: state honestly when any of these is not confirmed in our records and pass to PM Vienna (Katharina Gruber) instead of guessing."
+    appliesTo: [prp-6ba760f356ae, bld-2f30329d5c94, unt-cab3955b7c25, checkin, parking, laundry, trash, heating, boiler, smoke_detector, house_rules, building_management, unknown]
+    reliability: unverified
+    conflictsWith: []
+    validFrom: "2026-11-28T00:00:00+01:00"
+    validUntil: null
+    note: "Explicit unknown bundle covering all missing fields in prp-6ba760f356ae / unt-cab3955b7c25."

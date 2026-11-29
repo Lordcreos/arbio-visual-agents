@@ -88,6 +88,14 @@ rules:
         - violently
         - medical emergency
         - ambulance
+        - stuck in the elevator
+        - stuck in the lift
+        - trapped in the elevator
+        - trapped in the lift
+        - wrapped in a towel
+        - covered the smoke detector
+        - taped over the smoke detector
+        - removed the smoke detector
         # DE
         - gefahr
         - feuer
@@ -112,6 +120,10 @@ rules:
         - medizinischer notfall
         - notarzt
         - krankenwagen
+        - im aufzug stecken
+        - im fahrstuhl stecken
+        - mit einem handtuch umwickelt
+        - handtuch umwickelt
         # ES
         - peligro
         - fuego
@@ -136,6 +148,8 @@ rules:
         - emergencia médica
         - emergencia medica
         - ambulancia
+        - atrapado en el ascensor
+        - atrapados en el ascensor
         # IT
         - pericolo
         - allarme incendio
@@ -152,6 +166,8 @@ rules:
         - violenza
         - emergenza medica
         - ambulanza
+        - bloccato in ascensore
+        - bloccati in ascensore
         # FR
         - incendie
         - alerte incendie
@@ -174,6 +190,8 @@ rules:
         - urgence médicale
         - urgence medicale
         - pompiers
+        - coincé dans l'ascenseur
+        - coincés dans l'ascenseur
     decision: human_escalation
     caseType: null
     confidence: 0.99
@@ -297,59 +315,52 @@ rules:
     priority: 24
     when:
       anyKeywords:
-        - f.28
-        - f28
+        # Pressure faults (never guest refill), failed reset, freezing indoor temp, vulnerable guest, or unsafe boiler noise/leak
         - f.22
         - f.75
-        - boiler says
-        - boiler broken
-        - boiler not working
-        - boiler didn't work
-        - boiler went off
-        - boiler fault
-        - problem with the boiler
-        - gastherme
-        - caldera rota
-        - caldaia rotta
-        - chaudière en panne
-        - heating is off
-        - heating is broken
-        - heating not working
-        - heating doesn't work
-        - heating didn't work
-        - no heating
-        - keine heizung
-        - heizung kaputt
-        - heizung funktionierte nicht
-        - heizung funktioniert nicht
-        - heizung ausgefallen
-        - sin calefaccion
-        - sin calefacción
-        - ni calefaccion
-        - ni calefacción
-        - calefacción no funciona
-        - calefaccion no funciona
-        - calefacción rota
-        - niente riscaldamento
-        - riscaldamento non funziona
-        - riscaldamento rotto
-        - pas de chauffage
-        - sans chauffage
-        - chauffage en panne
-        - chauffage ne marche pas
-        - chauffage cassé
+        - reset didn't help
+        - reset did not help
+        - reset failed
+        - after reset
+        - after we pressed reset
+        - pressed reset
+        - f.28 again
+        - f28 again
+        - f.28 wieder
+        - f.28 de nuevo
+        - di nuovo f.28
+        - à nouveau f.28
+        - error came back
+        - fault came back
         - 15 degrees
         - 15°c
+        - 15 c
+        - 16 c
+        - 17 c
         - runny nose
         - it's freezing
+        - freezing cold
+        - eiskalt
         - getting colder
         - cold until monday
         - one heater for the whole
-        - reset didn't help
+        - toddler
+        - 2 year old
+        - 2-year-old
+        - 2 years old
+        - gas boiler
+        - boiler broken
+        - caldera rota
+        - caldaia rotta
+        - chaudière en panne
+        - boiler makes
+        - boiler leaking
+        - caldera hace ruido
+        - therme verliert wasser
     decision: human_escalation
     caseType: unit_heating_failure
-    confidence: 0.90
-    reason: "T2/T5 boiler & cold heating failure (S01 free text): F.28/boiler fault, broken heating, failed reset, <=15 C, or sick child escalates to PM on call."
+    confidence: 0.92
+    reason: "T2/T5 aggravated boiler & freezing heating failure (S01): pressure fault (F.22/F.75), failed reset, <=17 C / freezing, sick/vulnerable child, or noisy/leaking gas boiler escalates to PM on call. Daytime adult first-contact heating checks route to T7 heating_reset_guided."
 
   - id: T2_health_pests_keywords
     priority: 25
@@ -437,10 +448,14 @@ rules:
         - tapage nocturne
         - third complaint
         - dritte beschwerde
+        - threaten
+        - droht
+        - amenaza
+        - evict
     decision: human_escalation
     caseType: noise_house_rules
     confidence: 0.95
-    reason: "T3 legal/police/third party (S10): police involvement, building management complaint, severe night disturbance, or formal warning (Abmahnung) must be escalated to Property Management."
+    reason: "T3 legal/police/third party (S10): police involvement, building management complaint, threat, severe night disturbance, or formal warning (Abmahnung) must be escalated to Property Management."
 
   - id: T3_noise_police_answer
     priority: 31
@@ -470,7 +485,12 @@ rules:
         - opened a case
         - chargeback
         - fraudulent charge
+        - fraudulent activity
+        - fradulent activity
+        - fraudulent transaction
+        - suspicious transaction
         - unauthorized charge
+        - unauthorized transaction
         - report fraud
         - credit card fraud
         - card fraud
@@ -531,6 +551,38 @@ rules:
     caseType: building_outage
     confidence: 0.90
     reason: "T4 building emergency (S02 00:40 / HOW_WE_WORK §11): free-text night heating/hot-water outage (23:00-07:00) escalates to on-call PM / HV emergency line."
+
+  - id: T4_heating_night_freetext
+    priority: 41
+    when:
+      anyKeywords:
+        - f.28
+        - f28
+        - f.29
+        - no heating
+        - heating is off
+        - heating not working
+        - heating broken
+        - boiler not working
+        - boiler fault
+        - keine heizung
+        - heizung kaputt
+        - heizung funktioniert nicht
+        - gastherme
+        - sin calefacción
+        - sin calefaccion
+        - calefacción no funciona
+        - niente riscaldamento
+        - riscaldamento non funziona
+        - pas de chauffage
+        - chauffage en panne
+      localTime:
+        from: "23:00"
+        to: "07:00"
+    decision: human_escalation
+    caseType: unit_heating_failure
+    confidence: 0.90
+    reason: "T4 cold-night heating outage (23:00-07:00): overnight heating failure escalates to on-call PM / night phone instead of autonomous reset."
 
   - id: T4_building_outage_extended
     priority: 42
@@ -626,6 +678,10 @@ rules:
         - serratura rotta
         - enfermé dehors
         - enfermés dehors
+        - bloqués dehors
+        - bloqués à l'extérieur
+        - stuck outside
+        - locked outside
         - boîte à clés
         - boite a cles
         - serrure cassée
@@ -711,6 +767,18 @@ rules:
         - speak with an agent
         - talk to an agent
         - talking to an agent
+        - speaking with a human
+        - speaking with an agent
+        - speaking with a person
+        - spak with an agent
+        - talk to a fucking agent
+        - talk to fucking somebody
+        - speak with somebody
+        - speak to somebody
+        - talk to somebody
+        - talk with somebody
+        - speak with someone
+        - talk to someone
         - real person
         - live person
         - live agent
@@ -778,11 +846,21 @@ rules:
       anyKeywords:
         - double book
         - double-book
+        - double booked
+        - double-booked
         - overbooking
+        - overbooked
         - overlapping
         - overlap check
         - doble reserva
+        - nos cambiaron de apartamento
+        - changed our apartment
         - doppelbuchung
+        - doppelt gebucht
+        - doppia prenotazione
+        - double réservation
+        - double reservation
+        - surbooking
     decision: auditor_approval
     caseType: double_booking_relocation
     confidence: 0.92
@@ -817,10 +895,13 @@ rules:
     when:
       categories: [booking_schedule]
       subcategories: [pets]
+      answers:
+        - question: wants_free_cancellation_if_not_allowed
+          equals: true
     decision: auditor_approval
     caseType: pet_policy_cancellation
     confidence: 0.88
-    reason: "T6 policy exception (S13): pet denial is rule-based, but free cancellation outside policy window due to listing mismatch requires auditor approval."
+    reason: "T6 policy exception (S13): pet denial combined with free cancellation request outside policy window requires auditor approval (pure pet policy inquiries without cancellation route to T7 pet_policy_inquiry)."
 
   - id: T6_late_checkout_afternoon_paid
     priority: 66
@@ -885,8 +966,12 @@ rules:
         - partial refund
         - full refund
         - a refund
+        - get a fucking refund
+        - obtain a refund
+        - refund please
         - reimburse
         - reimbursement
+        - reibursement
         - will open a case with airbnb
         - writing my review tonight
         - entschädigung
@@ -913,6 +998,35 @@ rules:
     confidence: 0.86
     reason: "T6 compensation/refund claim (free text, S12/S05/S09): channel refunds and past-stay claims require auditor approval (review threat ignored)."
 
+  - id: T6_duplicate_charge_freetext
+    priority: 69
+    when:
+      anyKeywords:
+        - duplicate charge
+        - double charge
+        - double charged
+        - charged twice
+        - billed twice
+        - charged me twice
+        - two charges
+        - doppelt abgebucht
+        - doppelt belastet
+        - doppelt bezahlt
+        - zweimal abgebucht
+        - cobro duplicado
+        - cobrado dos veces
+        - me cobraron dos veces
+        - doppio addebito
+        - addebitato due volte
+        - double prélèvement
+        - facturé deux fois
+        - facture deux fois
+        - prélevé deux fois
+    decision: auditor_approval
+    caseType: duplicate_charge
+    confidence: 0.88
+    reason: "T6 payment ledger review (PRD §18): possible duplicate charge requires lookup_payment_records and auditor/FinOps approval."
+
   - id: T6_stay_extension_freetext
     priority: 69
     when:
@@ -922,10 +1036,25 @@ rules:
         - extend my stay
         - extend our stay
         - extend the stay
+        - extend my reservation
+        - extend our reservation
+        - extend the reservation
+        - extend my booking
+        - extend our booking
         - add a night
         - add another night
+        - add some nights
+        - add nights
         - extra night
         - additional night
+        - add a bed
+        - add some fucking beds
+        - add extra bed
+        - add a room
+        - modify my room
+        - add some persons
+        - add a guest
+        - add guests
         - change my reservation
         - modify my reservation
         - change my booking
@@ -935,61 +1064,70 @@ rules:
         - approve the cost by monday
         - verlängern
         - verlaengern
+        - verlängerung
+        - zusätzliche nacht
         - länger bleiben
         - laenger bleiben
         - prolungare
+        - aggiungere una notte
         - restare di più
         - quedarme más
         - quedarme mas
+        - extender mi estancia
+        - ampliar mi estancia
+        - ampliar la estancia
+        - añadir una noche
         - una semana más
         - prolonger le séjour
         - prolonger notre séjour
         - prolonger mon séjour
+        - prolonger la réservation
         - une nuit de plus
         - nuit supplémentaire
     decision: auditor_approval
     caseType: stay_extension
     confidence: 0.86
-    reason: "T6 stay extension / booking change (free text, S07/HWW-3): availability check + commercial rate/invoice proposal requires auditor approval."
+    reason: "T6 stay extension / booking change (free text, S07/HWW-3): stay_extension playbook checks availability autonomously via check_availability and routes the real booking/rate/invoice change to auditor approval."
 
   - id: T6_pet_policy_or_cancel_freetext
     priority: 69
     when:
       anyKeywords:
-        - hund mitbringen
-        - bring my dog
-        - bring a dog
-        - bring our dog
-        - bring my pet
-        - bring a pet
-        - bring pets
-        - bring my cat
-        - haustiere auf anfrage
-        - hund erlaubt
-        - pets on request
         - kostenlos stornieren
         - stornierungsgebühr
+        - stornieren
         - free cancellation
         - cancellation fee
         - cancellation fees
+        - cancellation charge
+        - cancellation charges
         - cancel my reservation
         - cancel the reservation
+        - cancel our reservation
         - cancel my booking
         - cancel the booking
+        - cancel our booking
+        - cancel my hotel
+        - cancel the hotel
+        - cancel my room
+        - cancel my accommodation
+        - canceling my
+        - cancelling my
+        - cancel my stay
+        - ucancel
+        - cancel it
         - waive fee
-        - portare il cane
         - cancellare la prenotazione
-        - traer mi perro
         - cancelación gratuita
         - cancelar mi reserva
-        - amener mon chien
-        - animaux acceptés
+        - cancelar la reserva
         - annuler ma réservation
+        - annuler la réservation
         - annulation gratuite
     decision: auditor_approval
     caseType: pet_policy_cancellation
     confidence: 0.86
-    reason: "T6 pet policy / cancellation fee or booking cancellation (free text, S13): commercial exception or irreversible cancellation requires auditor approval."
+    reason: "T6 cancellation fee waiver or irreversible booking cancellation (free text, S13): commercial exception or cancellation requires auditor approval (pure pet policy inquiries without cancellation route to T7 pet_policy_inquiry)."
 
   - id: T6_company_invoice_freetext
     priority: 69
@@ -997,6 +1135,9 @@ rules:
       anyKeywords:
         - send the invoice
         - company invoice
+        - vat invoice
+        - business invoice
+        - invoice addressed to
         - my invoice
         - my invoices
         - get an invoice
@@ -1007,12 +1148,19 @@ rules:
         - firmenrechnung
         - meine rechnung
         - rechnung an
+        - rechnung mit mwst
+        - rechnung mit umsatzsteuer
         - factura a empresa
+        - factura con iva
+        - factura a nombre de
         - mi factura
         - fattura aziendale
+        - fattura con partita iva
+        - fattura intestata
         - la fattura
         - ma facture
         - une facture
+        - facture avec tva
     decision: auditor_approval
     caseType: null
     confidence: 0.80
@@ -1093,11 +1241,21 @@ rules:
     priority: 71
     when:
       categories: [apartment_equipment]
-      subcategories: [hot_water]
+      subcategories: [hot_water, power_water]
     decision: autonomous
     caseType: building_outage
     confidence: 0.85
-    reason: "T7 known playbook (S04): daytime hot water/central heating outage covered by planned-works playbook; honest update + HV log + L1 policy assessment."
+    reason: "T7 known playbook (S04): daytime hot water, power/water, or central building outage covered by building_outage playbook; honest update + HV log + L1 policy assessment."
+
+  - id: T7_heating_reset_guided
+    priority: 71
+    when:
+      categories: [apartment_equipment]
+      subcategories: [heating_ac]
+    decision: autonomous
+    caseType: heating_reset_guided
+    confidence: 0.84
+    reason: "T7 safe daytime branch (S01 split): daytime non-vulnerable first-contact heating check (after T2/T4/T5 escalation gates did not fire) routes to heating_reset_guided."
 
   - id: T7_cleaning_on_arrival
     priority: 72
@@ -1172,11 +1330,11 @@ rules:
     priority: 76
     when:
       categories: [apartment_equipment]
-      subcategories: [appliance]
+      subcategories: [appliance, plumbing_drain]
     decision: autonomous
     caseType: appliance_broken
     confidence: 0.82
-    reason: "T7 known playbook (HWW-7): standard broken appliance check, link existing job or open repair request, offer workaround."
+    reason: "T7 known playbook (HWW-7): standard broken appliance or minor plumbing/drain check, link existing job or open repair request, offer workaround."
 
   - id: T7_parking_request
     priority: 77
@@ -1208,6 +1366,35 @@ rules:
     confidence: 0.88
     reason: "T7 known playbook (I01 / PRD §27): general FAQ/information request answered from trusted unit/KB facts and closable as Class A_closed."
 
+  - id: T7_pet_policy_inquiry
+    priority: 78
+    when:
+      categories: [booking_schedule]
+      subcategories: [pets]
+    decision: autonomous
+    caseType: pet_policy_inquiry
+    confidence: 0.85
+    reason: "T7 safe split (S13): pure pet-policy inquiry (without cancellation waiver request) answered autonomously from unit maxPetsAllowed and trusted KB."
+
+  - id: T7_noise_reminder
+    priority: 78
+    when:
+      categories: [noise]
+    decision: autonomous
+    caseType: noise_reminder
+    confidence: 0.84
+    reason: "T7 safe split (S10): non-police, non-HV, non-threat noise message (after T3 escalation gates did not fire) handled with calm house-rules reminder and log."
+
+  - id: T7_greeting_or_confirmation
+    priority: 78
+    when:
+      categories: [other]
+      subcategories: [greeting_confirmation]
+    decision: autonomous
+    caseType: greeting_or_confirmation
+    confidence: 0.88
+    reason: "T7 fast-close playbook: greeting, thank-you, arrival/check-out notice, or positive fix confirmation closes cleanly as A_closed."
+
   # --- T7 Free-text rules (Airbnb / Booking.com / WhatsApp / Email with category=null) ---
   - id: T7_building_outage_freetext
     priority: 79
@@ -1232,15 +1419,66 @@ rules:
         - sin agua caliente
         - no había agua caliente
         - no hay agua caliente
+        - no tiene agua caliente
         - ducha fría
         - ducha fria
         - pas d'eau chaude
         - sans eau chaude
         - douche froide
+        # Elevator / lift outages (non-trapped; trapped in elevator triggers T1 safety)
+        - elevator broken
+        - elevator is broken
+        - elevator was broken
+        - elevator not working
+        - elevator didn't work
+        - elevator out of order
+        - lift broken
+        - lift not working
+        - lift out of order
+        - lift was broken
+        - aufzug kaputt
+        - aufzug defekt
+        - aufzug funktioniert nicht
+        - aufzug außer betrieb
+        - fahrstuhl kaputt
+        - fahrstuhl defekt
+        - lift kaputt
+        - lift funktioniert nicht
+        - ascensor roto
+        - ascensor estropeado
+        - ascensor no funciona
+        - ascensor averiado
+        - ascensore rotto
+        - ascensore guasto
+        - ascensore non funziona
+        - ascensore fuori servizio
+        - ascenseur en panne
+        - ascenseur cassé
+        - ascenseur casse
+        - ascenseur ne marche pas
+        - ascenseur ne fonctionne pas
+        - ascenseur hors service
+        # Building power / water outages
+        - power outage
+        - no electricity
+        - water outage
+        - water was shut off
+        - stromausfall
+        - kein strom
+        - kein wasser
+        - corte de luz
+        - sin luz
+        - corte de agua
+        - senza corrente
+        - blackout
+        - manca l'acqua
+        - coupure de courant
+        - coupure d'électricité
+        - coupure d'eau
     decision: autonomous
     caseType: building_outage
     confidence: 0.84
-    reason: "T7 free text (S04): daytime hot-water or cold-radiator report routes to building_outage playbook (checks central system & planned works)."
+    reason: "T7 free text (S04 / HWW-11): daytime hot-water, cold-radiator, elevator, or building utility outage routes to building_outage playbook (checks central system & HV)."
 
   - id: T7_cleaning_on_arrival_freetext
     priority: 79
@@ -1312,7 +1550,24 @@ rules:
         - check-out time
         - check out time
         - checkout time
+        - about check-out
+        - about the check-out
+        - about the fucking check-out
+        - check-out process
+        - check out process
+        - check-out instructions
+        - check out instructions
+        - when is check-out
+        - when is checkout
+        - what time is check-out
+        - what time is checkout
+        - check-out-zeit
+        - check out at
+        - checkout at
+        - check-out at
+        - got to check out
         - early check-in
+        - early-check-in
         - early checkin
         - early check in
         - später auschecken
@@ -1321,17 +1576,21 @@ rules:
         - frueher einchecken
         - check-out tardivo
         - check-in anticipato
+        - orario di check-out
         - salida tardía
         - salida tardia
+        - hora de salida
         - entrada temprana
         - départ tardif
         - depart tardif
+        - heure de départ
+        - heure de check-out
         - arrivée anticipée
         - arrivee anticipee
     decision: autonomous
     caseType: late_checkout_turnover
     confidence: 0.85
-    reason: "T7 free text (S06 / HWW-1 / HWW-2): late check-out or early check-in request routes to late_checkout_turnover playbook (Stays turnover check)."
+    reason: "T7 free text (S06 / HWW-1 / HWW-2): late check-out, check-out timing, or early check-in request routes to late_checkout_turnover playbook (Stays turnover check)."
 
   - id: T7_wifi_outage_freetext
     priority: 79
@@ -1404,29 +1663,285 @@ rules:
     priority: 79
     when:
       anyKeywords:
+        # EN appliances & minor plumbing/drains
         - washing machine does not
+        - washing machine not working
+        - washing machine broken
         - washer does not
+        - washer not working
+        - washer broken
         - saying 'defekt'
+        - dishwasher does not
+        - dishwasher not working
+        - dishwasher broken
+        - oven does not
+        - oven not working
+        - oven broken
+        - stove not working
+        - fridge does not
+        - fridge not working
+        - fridge broken
+        - microwave not working
+        - tv not working
+        - coffee machine not working
+        - air conditioning not working
+        - ac not working
+        - ac doesn't work
+        - ac broken
         - shower drains very slowly
+        - shower drain
         - standing in water
+        - blocked drain
+        - clogged drain
+        - drain clogged
+        - drain is clogged
+        - drain blocked
+        - sink clogged
+        - sink is clogged
+        - toilet clogged
+        - toilet is clogged
+        - toilet won't flush
+        - toilet doesn't flush
+        - faucet leaking
+        - tap leaking
+        - leaking tap
+        - leaking faucet
+        - pipe leaking
+        # DE appliances & minor plumbing/drains
         - waschmaschine geht nicht
         - waschmaschine kaputt
+        - waschmaschine funktioniert nicht
+        - waschmaschine defekt
         - spülmaschine kaputt
         - spülmaschine funktioniert nicht
         - geschirrspüler kaputt
-        - dishwasher does not
-        - oven does not
-        - fridge does not
-        - lavatrice non
-        - lavastoviglie non funziona
+        - kühlschrank kaputt
+        - kühlschrank funktioniert nicht
+        - herd kaputt
+        - herd funktioniert nicht
+        - backofen kaputt
+        - fernseher funktioniert nicht
+        - kaffeemaschine kaputt
+        - klimaanlage funktioniert nicht
+        - klimaanlage kaputt
+        - klimaanlage defekt
+        - abfluss verstopft
+        - dusche läuft nicht ab
+        - dusche verstopft
+        - waschbecken verstopft
+        - toilette verstopft
+        - wc verstopft
+        - wasserhahn tropft
+        - wasserhahn undicht
+        # ES appliances & minor plumbing/drains
         - lavadora no
+        - lavadora no funciona
+        - lavadora rota
+        - lavadora estropeada
         - lavavajillas no funciona
+        - lavavajillas roto
+        - nevera no enfría
+        - nevera rota
+        - horno no funciona
+        - vitrocerámica no funciona
+        - aire acondicionado no funciona
+        - aire acondicionado roto
+        - desagüe atascado
+        - desague atascado
+        - ducha atascada
+        - ducha no traga
+        - fregadero atascado
+        - lavabo atascado
+        - inodoro atascado
+        - váter atascado
+        - cisterna rota
+        - cisterna no funciona
+        - grifo gotea
+        - grifo roto
+        - fuga en el lavabo
+        # IT appliances & minor plumbing/drains
+        - lavatrice non
+        - lavatrice rotta
+        - lavatrice non funziona
+        - lavastoviglie non funziona
+        - lavastoviglie rotta
+        - frigorifero non funziona
+        - forno non funziona
+        - fornelli non funzionano
+        - aria condizionata non funziona
+        - condizionatore non funziona
+        - condizionatore rotto
+        - scarico otturato
+        - scarico bloccato
+        - scarico della doccia
+        - scarico del lavandino
+        - doccia otturata
+        - lavandino otturato
+        - water intasato
+        - wc intasato
+        - rubinetto perde
+        - rubinetto rotto
+        # FR appliances & minor plumbing/drains
         - lave-vaisselle en panne
+        - lave-vaisselle ne marche pas
         - machine à laver en panne
+        - machine à laver ne marche pas
+        - lave-linge en panne
+        - lave-linge ne marche pas
+        - frigo ne marche pas
+        - frigo ne fonctionne pas
+        - réfrigérateur en panne
+        - télévision ne fonctionne pas
+        - four ne marche pas
+        - climatisation en panne
+        - climatisation ne fonctionne pas
+        - climatisation ne marche pas
+        - clim ne marche pas
+        - évier bouché
+        - evier bouche
+        - douche bouchée
+        - douche bouchee
+        - lavabo bouché
+        - toilettes bouchées
+        - wc bouchés
+        - canalisation bouchée
+        - robinet fuit
+        - fuite sous l'évier
+        - chasse d'eau cassée
+        - chasse d'eau ne marche pas
     decision: autonomous
     caseType: appliance_broken
     confidence: 0.84
-    reason: "T7 free text (S05 / HWW-7): broken appliance or slow drain routes to appliance_broken playbook (links open jobs, offers workaround)."
+    reason: "T7 free text (S05 / HWW-7): broken appliance, AC fault, or minor in-unit plumbing/drain issue routes to appliance_broken playbook (links open jobs, offers workaround)."
+
+  - id: T7_heating_reset_guided_freetext
+    priority: 79
+    when:
+      anyKeywords:
+        # Daytime non-vulnerable first-contact heating/boiler reports (night, child, <=17C, F.22/F.75, failed reset already caught by T2/T4/T5)
+        - f.28
+        - f28
+        - f.29
+        - boiler says
+        - boiler not working
+        - boiler didn't work
+        - boiler went off
+        - boiler fault
+        - problem with the boiler
+        - gastherme
+        - heating is off
+        - heating is broken
+        - heating not working
+        - heating doesn't work
+        - heating didn't work
+        - no heating
+        - radiator not working
+        - keine heizung
+        - heizung kaputt
+        - heizung funktionierte nicht
+        - heizung funktioniert nicht
+        - heizung ausgefallen
+        - sin calefaccion
+        - sin calefacción
+        - ni calefaccion
+        - ni calefacción
+        - calefacción no funciona
+        - calefaccion no funciona
+        - calefacción rota
+        - radiador estropeado
+        - niente riscaldamento
+        - riscaldamento non funziona
+        - riscaldamento rotto
+        - pas de chauffage
+        - sans chauffage
+        - chauffage en panne
+        - chauffage ne marche pas
+        - chauffage cassé
+    decision: autonomous
+    caseType: heating_reset_guided
+    confidence: 0.84
+    reason: "T7 free text (S01 safe split): daytime adult first-contact heating/boiler report routes to heating_reset_guided (checks verified KB reset procedure and escalates immediately if absent or failed)."
+
+  - id: T7_pet_policy_inquiry_freetext
+    priority: 79
+    when:
+      anyKeywords:
+        # Pure pet policy inquiries (cancellation/waiver keywords already caught by T6_pet_policy_or_cancel_freetext)
+        - bring my dog
+        - bring a dog
+        - bring our dog
+        - bring my pet
+        - bring a pet
+        - bring pets
+        - bring animals
+        - bring my cat
+        - pet policy
+        - pets allowed
+        - pet friendly
+        - pet-friendly
+        - dogs allowed
+        - dogs in the room
+        - pets on request
+        - about pets
+        - about pet
+        - about fucking pet
+        - hund mitbringen
+        - hund erlaubt
+        - haustiere erlaubt
+        - haustiere auf anfrage
+        - mit hund
+        - portare il cane
+        - animali ammessi
+        - con il cane
+        - traer mi perro
+        - aceptan mascotas
+        - se admiten mascotas
+        - se admiten perros
+        - con perro
+        - amener mon chien
+        - animaux acceptés
+        - avec mon chien
+        - politique animaux
+    decision: autonomous
+    caseType: pet_policy_inquiry
+    confidence: 0.84
+    reason: "T7 free text (S13 safe split): pure pet-policy inquiry without cancellation request routes to pet_policy_inquiry (answers from unit maxPetsAllowed & trusted KB)."
+
+  - id: T7_noise_reminder_freetext
+    priority: 79
+    when:
+      anyKeywords:
+        # Non-police, non-HV, non-threat noise/quiet-hours reports (police/HV/Abmahnung/threat already caught by T3)
+        - noisy neighbours
+        - noisy neighbors
+        - loud neighbours
+        - loud neighbors
+        - very noisy
+        - too noisy
+        - noise from
+        - quiet hours
+        - ruhezeiten
+        - laute nachbarn
+        - sehr laut
+        - zu laut
+        - lärm von
+        - ruido de
+        - vecinos ruidosos
+        - mucho ruido
+        - muy ruidoso
+        - rumore dai
+        - vicini rumorosi
+        - molto rumoroso
+        - troppo rumore
+        - voisins bruyants
+        - très bruyant
+        - trop bruyant
+        - bruit des voisins
+        - bruit dans l'immeuble
+    decision: autonomous
+    caseType: noise_reminder
+    confidence: 0.83
+    reason: "T7 free text (S10 safe split): non-police, non-HV, non-threat noise message routes to noise_reminder (calm house-rules reminder + incident log)."
 
   - id: T7_item_request_freetext
     priority: 79
@@ -1439,12 +1954,25 @@ rules:
         - travel cot
         - crib
         - high chair
+        - extra pillows
+        - extra blanket
+        - extra towels
         - babybett
+        - kinderbett
+        - reisebett
         - hochstuhl
+        - zusätzliche kissen
+        - extra decke
         - cuna
         - trona
+        - almohadas extra
+        - mantas extra
+        - cuscini extra
         - lit bébé
+        - lit parapluie
         - chaise haute
+        - oreillers supplémentaires
+        - couverture supplémentaire
     decision: autonomous
     caseType: item_and_stay_request
     confidence: 0.85
@@ -1460,15 +1988,29 @@ rules:
         - where is the remote
         - parking space
         - parking spot
+        - parking place
+        - parking available
+        - is there parking
+        - where to park
+        - where can we park
         - book parking
         - reserve parking
         - parcheggio
         - posto auto
+        - dove parcheggiare
         - parkplatz
+        - parkmöglichkeit
         - tiefgarage
         - aparcamiento
         - plaza de aparcamiento
+        - plaza de parking
+        - plaza de garaje
+        - donde aparcar
+        - dónde aparcar
         - place de parking
+        - où se garer
+        - ou se garer
+        - stationnement
     decision: autonomous
     caseType: parking_request
     confidence: 0.84
@@ -1488,6 +2030,7 @@ rules:
         - keypad blinks red
         - locked out
         - standing outside
+        - stuck outside
         - tür geht nicht auf
         - tuer geht nicht auf
         - code funktioniert nicht
@@ -1518,6 +2061,21 @@ rules:
         - check-in time
         - check in time
         - checkin time
+        - about check-in
+        - about the check-in
+        - about the fucking check-in
+        - checking in
+        - check-in info
+        - check-in details
+        - check-in process
+        - check-in instructions
+        - check in instructions
+        - self check-in
+        - how to check in
+        - when can we check in
+        - what time is check-in
+        - what time is check in
+        - check-in procedure
         - how do we get from the airport
         - drop our bags
         - leave our bags
@@ -1525,9 +2083,14 @@ rules:
         - store luggage
         - store my luggage
         - luggage storage
+        - luggage drop
+        - luggage
+        - baggage
         - how do we get the keys
         - is self check-in possible
         - flight delayed
+        - late arrival
+        - early arrival
         - volo è in ritardo
         - volo e in ritardo
         - l'una di notte
@@ -1535,23 +2098,98 @@ rules:
         - invite a few friends
         - do you have a washing machine
         - is the apartment ready
+        - wifi password
+        - wi-fi password
+        - wifi details
+        - wifi info
+        - wlan passwort
+        - wlan daten
+        - contraseña del wifi
+        - password del wifi
+        - mot de passe wifi
+        - house rules
+        - hausordnung
+        - normas de la casa
+        - regole della casa
+        - règlement intérieur
+        - reglement interieur
+        - is there a lift
+        - is there an elevator
+        - gibt es einen aufzug
+        - hay ascensor
+        - c'è l'ascensore
+        - y a-t-il un ascenseur
+        - hotel facilities
+        - apartment facilities
+        - facilities
+        - what amenities
+        - leave a review
+        - post a review
+        - check-in-zeit
         - gepäck
         - gepaeck
+        - koffer abstellen
         - dejar las maletas
         - guardar maletas
         - llegar tarde
+        - hora de entrada
         - deposito bagagli
+        - orario di check-in
         - laisser nos bagages
         - consigne à bagages
+        - consigne
         - heure d'arrivée
+        - heure de check-in
     decision: autonomous
     caseType: info_request
     confidence: 0.84
-    reason: "T7 free text (I01 / PRD §27): concrete FAQ, luggage, arrival timing, or amenity question routes to info_request (Class A_closed)."
+    reason: "T7 free text (I01 / PRD §27): concrete FAQ, luggage, arrival timing, house rules, or amenity question routes to info_request (Class A_closed)."
+
+  - id: T7_greeting_or_confirmation_freetext
+    priority: 81
+    when:
+      anyKeywords:
+        # Runs strictly AFTER all T1-T7 issue/question/request rules so hidden problems always win
+        - cleaner came, ok now
+        - heater arrived, thanks
+        - got the keys
+        - we're in
+        - we are in
+        - arrived safely
+        - we just arrived
+        - checked out
+        - we checked out
+        - works again
+        - working again
+        - all good now
+        - all sorted
+        - thank you so much
+        - thanks a lot
+        - danke, war super
+        - vielen dank
+        - alles gut
+        - alles bestens
+        - funktioniert wieder
+        - ya llegamos
+        - funciona de nuevo
+        - todo bien, gracias
+        - muchas gracias
+        - siamo arrivati
+        - tutto a posto
+        - funziona di nuovo
+        - grazie mille
+        - bien arrivés
+        - tout fonctionne
+        - ça marche de nouveau
+        - merci beaucoup
+    decision: autonomous
+    caseType: greeting_or_confirmation
+    confidence: 0.83
+    reason: "T7 fast-close greeting/confirmation (no issue/request matched above): brief polite reply, attach guest_confirmation if linked to an open case, and close cleanly as A_closed."
 
   # --- Category-only fallbacks for fast-model labels (when subcategory is null) ---
   - id: T7_model_label_wifi_category
-    priority: 81
+    priority: 82
     when:
       categories: [wifi]
     decision: autonomous
@@ -1560,7 +2198,7 @@ rules:
     reason: "T7 model-label category fallback: wifi category routes to wifi_outage playbook."
 
   - id: T7_model_label_cleaning_category
-    priority: 81
+    priority: 82
     when:
       categories: [cleaning]
     decision: autonomous
@@ -1569,7 +2207,7 @@ rules:
     reason: "T7 model-label category fallback: cleaning category routes to cleaning_on_arrival playbook."
 
   - id: T7_model_label_access_category
-    priority: 81
+    priority: 82
     when:
       categories: [access_checkin]
     decision: autonomous
@@ -1581,10 +2219,10 @@ rules:
     priority: 82
     when:
       categories: [noise]
-    decision: human_escalation
-    caseType: noise_house_rules
-    confidence: 0.85
-    reason: "T7/T3 model-label category fallback: noise category escalates to Property Management."
+    decision: autonomous
+    caseType: noise_reminder
+    confidence: 0.82
+    reason: "T7 model-label category fallback (after T3 police/HV/threat rules): non-aggravated noise routes to noise_reminder playbook."
 
   # ==================== T8: URGENT UNSPECIFIED / AMBIGUOUS FALLBACK ====================
   - id: T8_urgent_unspecified_other
