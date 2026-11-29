@@ -118,9 +118,9 @@ export function StayBand({
             )}
           </div>
 
-          {/* Editorial Instrument Serif residence title + verified city */}
+          {/* Architectural Plus Jakarta Sans residence title + verified city */}
           <div className="flex min-w-0 flex-wrap items-baseline gap-x-3.5 gap-y-1">
-            <h1 className="font-display text-[32px] leading-[1.06] font-normal tracking-[-0.015em] text-text sm:text-[40px]">
+            <h1 className="font-display text-[28px] leading-[1.1] font-bold tracking-[-0.03em] text-text sm:text-[36px]">
               {reservation.unitName}
             </h1>
             {reservation.city && (

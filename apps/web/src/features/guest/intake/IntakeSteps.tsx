@@ -138,7 +138,7 @@ export interface StepHeadingProps {
   readonly headingRef: RefObject<HTMLHeadingElement | null>;
 }
 
-/** Editorial Instrument Serif heading paired with cobalt step eyebrow and serene lead copy. */
+/** Architectural Plus Jakarta Sans heading paired with cobalt step eyebrow and serene lead copy. */
 export function StepHeading({ eyebrow, title, lead, headingRef }: StepHeadingProps) {
   return (
     <div className="flex flex-col gap-1.5">
@@ -150,7 +150,7 @@ export function StepHeading({ eyebrow, title, lead, headingRef }: StepHeadingPro
       <h1
         ref={headingRef}
         tabIndex={-1}
-        className="font-display text-[28px] leading-[1.1] font-normal tracking-[-0.015em] text-balance text-text outline-none sm:text-[34px]"
+        className="font-display text-[24px] leading-[1.15] font-bold tracking-[-0.028em] text-balance text-text outline-none sm:text-[30px]"
       >
         {title}
       </h1>

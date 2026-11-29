@@ -151,7 +151,7 @@ export function HelpCenterHub({
           </div>
           <h2
             id="help-center-title"
-            className="font-display text-[28px] leading-[1.12] font-normal tracking-[-0.015em] text-text sm:text-[34px]"
+            className="font-display text-[24px] leading-[1.15] font-bold tracking-[-0.028em] text-text sm:text-[30px]"
           >
             {copy.hubTitle}
           </h2>

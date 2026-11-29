@@ -33,7 +33,7 @@ export interface PresenceOverlayProps {
   readonly trails?: readonly PresenceTrail[];
   /** Changes whenever cards move columns, enter/leave, or agent targets change. */
   readonly layoutVersion: string;
-  /** Optional agent currently hovered/focused in AgentStrip for board-wide spotlighting. */
+  /** Optional agent currently hovered/focused for board-wide spotlighting. */
   readonly spotlightAgentId?: AgentKey | null;
 }
 
@@ -72,6 +72,19 @@ function findCardByCaseId(container: HTMLElement, caseId: string): HTMLElement |
   return null;
 }
 
+/**
+ * Checks whether a card is inside its vertically-scrollable column viewport so floating cursors
+ * never bleed over column headers or outside the Kanban frame when a lane is scrolled.
+ * Returns true in jsdom (clientHeight === 0).
+ */
+function isCardVisibleInLane(cardEl: HTMLElement): boolean {
+  const lane = cardEl.closest<HTMLElement>('[data-lane-scroll]');
+  if (!lane || lane.clientHeight <= 0) return true;
+  const cardTop = cardEl.offsetTop - lane.scrollTop;
+  const cardBottom = cardTop + cardEl.offsetHeight;
+  return cardTop >= 14 && cardBottom > 24 && cardTop < lane.clientHeight - 10;
+}
+
 function measureCombinedLayout(
   container: HTMLElement,
   agents: readonly AgentCardLike[],
@@ -79,7 +92,18 @@ function measureCombinedLayout(
   trails: readonly PresenceTrail[],
   tabWidths: ReadonlyMap<AgentKey, number>,
 ): CombinedPresenceLayout {
-  const active = measurePresenceLayout(container, agents, roster, tabWidths);
+  const rawActive = measurePresenceLayout(container, agents, roster, tabWidths);
+  const visibleCaseIds = new Set<string>();
+  for (const el of container.querySelectorAll<HTMLElement>('[data-case-id]')) {
+    const id = el.getAttribute('data-case-id');
+    if (id && isCardVisibleInLane(el)) visibleCaseIds.add(id);
+  }
+
+  const active: PresenceLayout = {
+    tabs: rawActive.tabs.filter((t) => visibleCaseIds.size === 0 || visibleCaseIds.has(t.caseId)),
+    rings: rawActive.rings.filter((r) => visibleCaseIds.size === 0 || visibleCaseIds.has(r.caseId)),
+  };
+
   if (trails.length === 0) {
     return { active, trailTabs: [], trailRings: [] };
   }
@@ -99,14 +123,14 @@ function measureCombinedLayout(
   for (const trail of trails) {
     if (activeAgentIds.has(trail.agentId) || seenTrailAgents.has(trail.agentId)) continue;
     const cardEl = findCardByCaseId(container, trail.caseId);
-    if (!cardEl) continue;
+    if (!cardEl || !isCardVisibleInLane(cardEl)) continue;
 
     seenTrailAgents.add(trail.agentId);
     const rect = getRelativeLayoutRect(cardEl, container);
     const targetRef = cardEl.getAttribute('data-target-ref') ?? `case:${trail.caseId}`;
     const y = Math.round(rect.top - PRESENCE_GEOMETRY.tabHeight - PRESENCE_GEOMETRY.tabVerticalGap);
     const measured = tabWidths.get(trail.agentId);
-    const width = measured && measured > 0 ? measured : 96;
+    const width = measured && measured > 0 ? measured : 88;
     const existingLeft = rightmostLeftByCase.get(trail.caseId);
     const cursorRight =
       existingLeft !== undefined
@@ -193,16 +217,9 @@ function sameCombinedLayout(a: CombinedPresenceLayout, b: CombinedPresenceLayout
 }
 
 /**
- * Board-level multi-agent live cursor & focus ring layer (WP-P6 / WP-S4, AC12):
- * - Figma/multiplayer animated SVG pointer cursors + colored identity pills (`CON · Drafting reply`,
- *   `OPS · Routing repair`, etc.) docked cleanly in the 28px gutter above target cards so they
- *   never cover card titles or buttons.
- * - Concentric 2px agent-colored focus rings with subtle top-edge anchors around active & moved cards.
- * - Subtle presence trail cursors for recently-active / transitioning agents so auditors see the
- *   swarm actively moving cases across all 6 Kanban columns.
- * - Glides smoothly across columns with SPRING_TRAVEL riding each card's FLIP animation, snaps on
- *   scroll/resize/font-load, watches every card anchor with ResizeObserver, and honors
- *   prefers-reduced-motion completely.
+ * Board-level multi-agent live cursor & focus ring layer (AC12):
+ * Figma-style animated SVG pointer cursors + sleek colored identity pills that glide smoothly
+ * across all 6 Kanban columns with SPRING_TRAVEL and re-sync on per-lane vertical scrolling.
  */
 export function PresenceOverlay({
   container,
@@ -259,7 +276,6 @@ export function PresenceOverlay({
     setCombined(next);
   }
 
-  // Re-measure synchronously on mount (once container attaches) and every real board state change.
   useLayoutEffect(() => {
     if (!container) return;
     syncMeasurements(container, hasMeasuredRef.current ? 'travel' : 'initial');
@@ -316,10 +332,14 @@ export function PresenceOverlay({
     observeAnchors(ro, container);
 
     const scrollParent = container.parentElement;
+    const laneScrollers = Array.from(container.querySelectorAll<HTMLElement>('[data-lane-scroll]'));
     window.addEventListener('resize', scheduleSnap, { passive: true });
     window.addEventListener('scroll', scheduleSnap, { passive: true });
     container.addEventListener('scroll', scheduleSnap, { passive: true });
     scrollParent?.addEventListener('scroll', scheduleSnap, { passive: true });
+    for (const lane of laneScrollers) {
+      lane.addEventListener('scroll', scheduleSnap, { passive: true });
+    }
 
     let cancelled = false;
     if (typeof document !== 'undefined' && 'fonts' in document && document.fonts?.ready) {
@@ -338,6 +358,9 @@ export function PresenceOverlay({
       window.removeEventListener('scroll', scheduleSnap);
       container.removeEventListener('scroll', scheduleSnap);
       scrollParent?.removeEventListener('scroll', scheduleSnap);
+      for (const lane of laneScrollers) {
+        lane.removeEventListener('scroll', scheduleSnap);
+      }
     };
   }, [container]);
 
@@ -359,9 +382,9 @@ export function PresenceOverlay({
     <div
       aria-hidden="true"
       data-presence-layer
-      className="pointer-events-none absolute inset-0 overflow-visible"
+      className="pointer-events-none absolute inset-0 overflow-hidden"
     >
-      {/* Active agent focus rings: concentric 2px perimeter + top-edge anchor around targeted cards. */}
+      {/* Active agent focus rings around targeted cards */}
       <AnimatePresence initial={false}>
         {active.rings.map((ring) => {
           const isSpotlightTarget = spotlightAgentId !== null && ring.agentIds.includes(spotlightAgentId);
@@ -380,10 +403,10 @@ export function PresenceOverlay({
               data-spotlight={isSpotlightTarget ? 'true' : undefined}
               initial={
                 reduceMotion || syncMode === 'initial'
-                  ? { x: ring.x, y: ring.y, opacity: isDimmed ? 0.24 : 1, scale: 1 }
+                  ? { x: ring.x, y: ring.y, opacity: isDimmed ? 0.2 : 1, scale: 1 }
                   : { x: ring.x, y: ring.y, opacity: 0, scale: 0.98 }
               }
-              animate={{ x: ring.x, y: ring.y, opacity: isDimmed ? 0.24 : 1, scale: 1 }}
+              animate={{ x: ring.x, y: ring.y, opacity: isDimmed ? 0.2 : 1, scale: 1 }}
               exit={reduceMotion ? { opacity: 0 } : { opacity: 0, scale: 0.98 }}
               transition={{
                 x: travelTransition,
@@ -405,7 +428,7 @@ export function PresenceOverlay({
               <span
                 style={agentFillStyle(activeAgentId)}
                 className={cn(
-                  'absolute top-0 right-3 left-3 rounded-b-full transition-opacity duration-150 ease-standard motion-reduce:transition-none',
+                  'absolute top-0 right-2.5 left-2.5 rounded-b-full transition-opacity duration-150 ease-standard motion-reduce:transition-none',
                   isSpotlightTarget ? 'h-[3px] opacity-100' : 'h-[2px] opacity-85',
                 )}
               />
@@ -413,7 +436,6 @@ export function PresenceOverlay({
           );
         })}
 
-        {/* Transient colored ring highlighting a card that just moved across columns */}
         {trailRings.map((ring) => (
           <motion.div
             key={`trail-ring:${ring.caseId}`}
@@ -442,7 +464,7 @@ export function PresenceOverlay({
         ))}
       </AnimatePresence>
 
-      {/* Active Figma/multiplayer cursors: crisp SVG pointer + colored pill (CODE · currentAction) */}
+      {/* Active Figma-style collaborative cursors: crisp SVG pointer + compact colored pill */}
       <AnimatePresence initial={false}>
         {active.tabs.map((tab) => {
           const fillColor = agentColorVar(tab.agentId);
@@ -467,13 +489,13 @@ export function PresenceOverlay({
               data-spotlight={isSpotlight ? 'true' : undefined}
               initial={
                 reduceMotion || syncMode === 'initial'
-                  ? { x: tab.x, y: tab.y, opacity: isDimmed ? 0.24 : 1, scale: targetScale }
+                  ? { x: tab.x, y: tab.y, opacity: isDimmed ? 0.2 : 1, scale: targetScale }
                   : { x: tab.x, y: tab.y, opacity: 0, scale: 0.9 }
               }
               animate={{
                 x: tab.x,
                 y: tab.y,
-                opacity: isDimmed ? 0.24 : 1,
+                opacity: isDimmed ? 0.2 : 1,
                 scale: targetScale,
               }}
               exit={reduceMotion ? { opacity: 0 } : { opacity: 0, scale: 0.9, transition: exitTransition }}
@@ -488,11 +510,10 @@ export function PresenceOverlay({
                 isSpotlight ? 'audit-z-presence-spotlight' : 'audit-z-presence',
               )}
             >
-              {/* Crisp Figma-multiplayer angled pointer cursor pointing cleanly to the card edge */}
               <svg
                 viewBox="0 0 20 20"
-                width="16"
-                height="16"
+                width="15"
+                height="15"
                 aria-hidden="true"
                 className="audit-cursor-pointer -mr-[2px] -mb-[4px] shrink-0"
               >
@@ -508,7 +529,7 @@ export function PresenceOverlay({
                 data-presence={tab.agentId}
                 style={agentFillStyle(tab.agentId)}
                 className={cn(
-                  'audit-cap-trim inline-flex h-[22px] max-w-[208px] items-center gap-1.5 rounded-full px-2.5 font-code text-[10.5px] leading-none font-semibold tracking-[0.02em] whitespace-nowrap text-on-agent',
+                  'audit-cap-trim inline-flex h-[20px] max-w-[162px] items-center gap-1 rounded-full px-2 font-code text-[9.5px] leading-none font-semibold tracking-[0.02em] whitespace-nowrap text-on-agent',
                   isSpotlight ? 'audit-cursor-badge-spotlight' : 'audit-cursor-badge',
                 )}
               >
@@ -516,7 +537,7 @@ export function PresenceOverlay({
                   aria-hidden="true"
                   className={cn(
                     'size-[5px] shrink-0 rounded-full bg-on-agent motion-reduce:animate-none',
-                    isWorking ? 'audit-live-dot opacity-95' : 'opacity-50',
+                    isWorking ? 'audit-live-dot opacity-95' : 'opacity-55',
                   )}
                 />
                 <span className="shrink-0">{code(tab.agentId)}</span>
@@ -528,7 +549,7 @@ export function PresenceOverlay({
           );
         })}
 
-        {/* Subtle presence trail cursors for recently-active / transitioning agents */}
+        {/* Resting / transitioning real agent cursors parked on their latest handled cards */}
         {trailTabs.map((trail) => {
           const fillColor = agentColorVar(trail.agentId);
           const isSpotlight = spotlightAgentId === trail.agentId;
@@ -547,14 +568,14 @@ export function PresenceOverlay({
               data-trail-mode={trail.mode}
               initial={
                 reduceMotion || syncMode === 'initial'
-                  ? { x: trail.x, y: trail.y, opacity: isDimmed ? 0.2 : trail.mode === 'moving' ? 0.92 : 0.72 }
+                  ? { x: trail.x, y: trail.y, opacity: isDimmed ? 0.18 : trail.mode === 'moving' ? 0.96 : 0.82 }
                   : { x: trail.x, y: trail.y, opacity: 0, scale: 0.92 }
               }
               animate={{
                 x: trail.x,
                 y: trail.y,
-                opacity: isDimmed ? 0.2 : trail.mode === 'moving' ? 0.92 : 0.72,
-                scale: 1,
+                opacity: isDimmed ? 0.18 : trail.mode === 'moving' ? 0.96 : 0.82,
+                scale: isSpotlight && !reduceMotion ? 1.06 : 1,
               }}
               exit={reduceMotion ? { opacity: 0 } : { opacity: 0, scale: 0.92, transition: exitTransition }}
               transition={{
@@ -563,14 +584,17 @@ export function PresenceOverlay({
                 opacity: settleTransition,
                 scale: settleTransition,
               }}
-              className="audit-z-presence pointer-events-none absolute top-0 left-0 inline-flex items-end gap-[1px] will-change-transform"
+              className={cn(
+                'pointer-events-none absolute top-0 left-0 inline-flex items-end gap-[1px] will-change-transform',
+                isSpotlight ? 'audit-z-presence-spotlight' : 'audit-z-presence',
+              )}
             >
               <svg
                 viewBox="0 0 20 20"
                 width="14"
                 height="14"
                 aria-hidden="true"
-                className="audit-cursor-pointer -mr-[2px] -mb-[3px] shrink-0 opacity-85"
+                className="audit-cursor-pointer -mr-[2px] -mb-[3px] shrink-0"
               >
                 <path
                   d="M3.4 16.6L8.1 3.1L11.4 9.0L17.5 10.6L3.4 16.6Z"
@@ -582,7 +606,7 @@ export function PresenceOverlay({
               </svg>
               <span
                 style={agentFillStyle(trail.agentId)}
-                className="audit-cap-trim audit-cursor-trail inline-flex h-[20px] max-w-[184px] items-center gap-1 rounded-full px-2 font-code text-[10px] leading-none font-semibold tracking-[0.02em] whitespace-nowrap text-on-agent"
+                className="audit-cap-trim audit-cursor-trail inline-flex h-[19px] max-w-[154px] items-center gap-1 rounded-full px-2 font-code text-[9.5px] leading-none font-semibold tracking-[0.02em] whitespace-nowrap text-on-agent"
               >
                 <span className="shrink-0">{code(trail.agentId)}</span>
                 <span className="truncate font-normal opacity-90">· {detail}</span>

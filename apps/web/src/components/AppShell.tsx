@@ -5,6 +5,8 @@ import {
   LayoutGrid,
   LogOut,
   Menu,
+  PanelLeftClose,
+  PanelLeftOpen,
   Sparkles,
   UserCheck,
   X,
@@ -12,6 +14,7 @@ import {
 import { AGENT_REGISTRY, ROLE_HOME, type AgentId, type Role } from '@arbio/contracts';
 import { useAuth } from '../auth/AuthProvider';
 import { useI18n } from '../i18n';
+import { useAuditExtrasI18n } from '../features/audit/lib/audit-extras-i18n';
 import { cn } from '../lib/cn';
 import { ShellPreferences } from './ShellPreferences';
 import {
@@ -90,9 +93,11 @@ export function BrandMark({ size = 'md' }: { readonly size?: 'sm' | 'md' | 'lg' 
 export function AppShell() {
   const { me, signOut } = useAuth();
   const { t } = useI18n();
+  const { tx } = useAuditExtrasI18n();
   const navigate = useNavigate();
   const location = useLocation();
   const [menuOpen, setMenuOpen] = useState(false);
+  const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const menuRef = useRef<HTMLDivElement | null>(null);
   const menuButtonRef = useRef<HTMLButtonElement | null>(null);
 
@@ -122,6 +127,7 @@ export function AppShell() {
   const homePath = me ? ROLE_HOME[me.role] : '/login';
   const roleLabel = me ? t(ROLE_LABEL_KEYS[me.role]) : '';
   const isAuditRoute = location.pathname.startsWith('/audit');
+  const isAuditBoardRoot = location.pathname === '/audit' || location.pathname === '/audit/';
   const isGuestRoute = location.pathname.startsWith('/guest');
   const initials = me ? initialsFromName(me.displayName) : '·';
 
@@ -151,109 +157,169 @@ export function AppShell() {
             {t('app.skip_to_content')}
           </a>
 
-          {/* Desktop Operations Left Sidebar (220px fixed rail, zero horizontal overflow) */}
-          <aside className="sticky top-0 hidden h-dvh w-[220px] shrink-0 flex-col overflow-x-hidden border-r border-sidebar-border bg-sidebar lg:flex">
+          {/* Desktop Operations Left Sidebar (slim 188px rail, collapsible to 64px for full-bleed Kanban) */}
+          <aside
+            className={cn(
+              'sticky top-0 hidden h-dvh shrink-0 flex-col overflow-x-hidden border-r border-sidebar-border bg-sidebar transition-[width] duration-150 ease-standard motion-reduce:transition-none lg:flex',
+              sidebarCollapsed ? 'w-[64px]' : 'w-[188px]',
+            )}
+          >
             {/* Brand & Workspace Lockup */}
-            <div className="flex h-16 shrink-0 items-center border-b border-sidebar-border px-3">
-              <Link
-                to={homePath}
-                className="flex min-h-11 min-w-0 flex-1 items-center gap-2.5 rounded-[10px] px-1 transition-opacity duration-150 hover:opacity-85"
+            <div
+              className={cn(
+                'flex h-14 shrink-0 items-center border-b border-sidebar-border',
+                sidebarCollapsed ? 'justify-center px-2' : 'justify-between gap-1 px-2.5',
+              )}
+            >
+              {!sidebarCollapsed && (
+                <Link
+                  to={homePath}
+                  className="flex min-h-10 min-w-0 flex-1 items-center gap-2 rounded-[10px] px-1 transition-opacity duration-150 hover:opacity-85"
+                >
+                  <BrandMark size="sm" />
+                  <div className="flex min-w-0 flex-col">
+                    <span className="truncate text-[13px] leading-tight font-semibold tracking-[-0.015em] text-text">
+                      {t('app.name')}
+                    </span>
+                    <span className="truncate font-code text-[9.5px] leading-tight font-medium tracking-[0.04em] text-text-subtle uppercase">
+                      {t('nav.workspace_label')}
+                    </span>
+                  </div>
+                </Link>
+              )}
+              <button
+                type="button"
+                onClick={() => setSidebarCollapsed((c) => !c)}
+                aria-label={sidebarCollapsed ? tx('sidebar.expand') : tx('sidebar.collapse')}
+                title={sidebarCollapsed ? tx('sidebar.expand') : tx('sidebar.collapse')}
+                className="inline-flex size-9 shrink-0 cursor-pointer items-center justify-center rounded-lg text-text-muted transition-colors duration-150 hover:bg-surface-raised hover:text-text"
               >
-                <BrandMark size="sm" />
-                <div className="flex min-w-0 flex-col">
-                  <span className="truncate text-[13.5px] leading-tight font-semibold tracking-[-0.015em] text-text">
-                    {t('app.name')}
-                  </span>
-                  <span className="truncate font-code text-[10px] leading-tight font-medium tracking-[0.04em] text-text-subtle uppercase">
-                    {t('nav.workspace_label')}
-                  </span>
-                </div>
-              </Link>
+                {sidebarCollapsed ? (
+                  <PanelLeftOpen className="size-4" aria-hidden="true" />
+                ) : (
+                  <PanelLeftClose className="size-4" aria-hidden="true" />
+                )}
+              </button>
             </div>
 
             {/* Primary Navigation */}
             <nav
               aria-label={t('nav.primary_label')}
-              className="flex min-w-0 flex-1 flex-col gap-5 overflow-x-hidden overflow-y-auto px-3 py-4"
+              className={cn(
+                'flex min-w-0 flex-1 flex-col gap-4 overflow-x-hidden overflow-y-auto py-3',
+                sidebarCollapsed ? 'items-center px-2' : 'px-2.5',
+              )}
             >
-              <div className="flex min-w-0 flex-col gap-1">
-                <p className="px-3 pb-1 font-code text-[10px] font-semibold tracking-[0.06em] text-text-subtle uppercase">
-                  {t('nav.workspace_label')}
-                </p>
-                <Link to="/audit" className={navLinkClass(location.pathname.startsWith('/audit'))}>
+              <div className={cn('flex min-w-0 flex-col gap-1', sidebarCollapsed && 'items-center')}>
+                {!sidebarCollapsed && (
+                  <p className="px-2.5 pb-1 font-code text-[9.5px] font-semibold tracking-[0.06em] text-text-subtle uppercase">
+                    {t('nav.workspace_label')}
+                  </p>
+                )}
+                <Link
+                  to="/audit"
+                  title={t('nav.audit_board')}
+                  aria-label={t('nav.audit_board')}
+                  className={cn(
+                    navLinkClass(location.pathname.startsWith('/audit')),
+                    sidebarCollapsed && 'size-10 min-h-10 justify-center px-0',
+                  )}
+                >
                   <LayoutGrid className="size-4 shrink-0" aria-hidden="true" />
-                  <span className="truncate">{t('nav.audit_board')}</span>
+                  {!sidebarCollapsed && <span className="truncate">{t('nav.audit_board')}</span>}
                 </Link>
                 {me?.role === 'admin' && (
-                  <Link to="/guest" className={navLinkClass(isGuestRoute)}>
+                  <Link
+                    to="/guest"
+                    title={t('nav.guest_home')}
+                    aria-label={t('nav.guest_home')}
+                    className={cn(
+                      navLinkClass(isGuestRoute),
+                      sidebarCollapsed && 'size-10 min-h-10 justify-center px-0',
+                    )}
+                  >
                     <Sparkles className="size-4 shrink-0" aria-hidden="true" />
-                    <span className="truncate">{t('nav.guest_home')}</span>
+                    {!sidebarCollapsed && <span className="truncate">{t('nav.guest_home')}</span>}
                   </Link>
                 )}
               </div>
 
-              {/* Compact 7-Agent Fleet Indicator (strictly bounded inside 220px rail) */}
-              <div className="mt-auto min-w-0 overflow-hidden rounded-xl border border-border bg-surface-raised p-2.5">
-                <div className="flex min-w-0 items-center justify-between gap-2">
-                  <span className="truncate text-[11.5px] font-semibold text-text">
-                    {t('audit.board.agents_heading')}
-                  </span>
-                  <span className="inline-flex shrink-0 items-center gap-1.5 rounded-full border border-success/30 bg-success-tint px-2 py-0.5 font-code text-[10.5px] font-semibold text-success tabular-nums">
-                    <span className="size-1.5 rounded-full bg-success" aria-hidden="true" />
-                    {AGENT_REGISTRY.length}
-                  </span>
+              {/* Compact 7-Agent Fleet Indicator */}
+              {!sidebarCollapsed && (
+                <div className="mt-auto min-w-0 overflow-hidden rounded-xl border border-border bg-surface-raised p-2">
+                  <div className="flex min-w-0 items-center justify-between gap-2">
+                    <span className="truncate text-[11px] font-semibold text-text">
+                      {t('audit.board.agents_heading')}
+                    </span>
+                    <span className="inline-flex shrink-0 items-center gap-1 rounded-full border border-success/30 bg-success-tint px-1.5 py-0.5 font-code text-[10px] font-semibold text-success tabular-nums">
+                      <span className="size-1.5 rounded-full bg-success" aria-hidden="true" />
+                      {AGENT_REGISTRY.length}
+                    </span>
+                  </div>
+                  <div
+                    className="mt-2 flex max-w-full flex-wrap items-center justify-between gap-1 rounded-lg border border-border bg-surface-sunken px-2 py-1.5"
+                    aria-hidden="true"
+                  >
+                    {AGENT_REGISTRY.map((agent) => (
+                      <span
+                        key={agent.id}
+                        title={agent.code}
+                        className={cn(
+                          'size-2 shrink-0 rounded-full',
+                          AGENT_DOT_COLORS[agent.id],
+                        )}
+                      />
+                    ))}
+                  </div>
                 </div>
-                <div
-                  className="mt-2.5 flex max-w-full flex-wrap items-center justify-between gap-1.5 rounded-lg border border-border bg-surface-sunken px-2.5 py-2"
-                  aria-hidden="true"
-                >
-                  {AGENT_REGISTRY.map((agent) => (
-                    <span
-                      key={agent.id}
-                      title={agent.code}
-                      className={cn(
-                        'size-2 shrink-0 rounded-full',
-                        AGENT_DOT_COLORS[agent.id],
-                      )}
-                    />
-                  ))}
-                </div>
-              </div>
+              )}
             </nav>
 
             {/* Sidebar Footer: Preferences & Account Card */}
-            <div className="flex min-w-0 shrink-0 flex-col gap-2.5 border-t border-sidebar-border p-3">
-              <ShellPreferences compact />
+            <div
+              className={cn(
+                'flex min-w-0 shrink-0 flex-col gap-2 border-t border-sidebar-border',
+                sidebarCollapsed ? 'items-center p-2' : 'p-2.5',
+              )}
+            >
+              {!sidebarCollapsed && <ShellPreferences compact />}
 
               {me && (
-                <div className="flex min-w-0 items-center justify-between gap-1.5 rounded-xl border border-border bg-surface-raised py-1 pr-1 pl-2.5">
-                  <div
-                    className="flex min-w-0 items-center gap-2"
-                    aria-label={t('app.signed_in_as', { name: me.displayName, role: roleLabel })}
-                  >
-                    <span
-                      aria-hidden="true"
-                      className="flex size-7 shrink-0 items-center justify-center rounded-full border border-border bg-surface-sunken font-code text-[10px] font-semibold text-text"
+                <div
+                  className={cn(
+                    'flex min-w-0 items-center rounded-xl border border-border bg-surface-raised',
+                    sidebarCollapsed ? 'justify-center p-0.5' : 'justify-between gap-1 py-1 pr-1 pl-2',
+                  )}
+                >
+                  {!sidebarCollapsed && (
+                    <div
+                      className="flex min-w-0 items-center gap-1.5"
+                      aria-label={t('app.signed_in_as', { name: me.displayName, role: roleLabel })}
                     >
-                      {initials}
-                    </span>
-                    <div className="flex min-w-0 flex-col">
-                      <span className="truncate text-[12px] leading-tight font-semibold text-text">
-                        {me.displayName}
+                      <span
+                        aria-hidden="true"
+                        className="flex size-6 shrink-0 items-center justify-center rounded-full border border-border bg-surface-sunken font-code text-[9.5px] font-semibold text-text"
+                      >
+                        {initials}
                       </span>
-                      <span className="truncate text-[10.5px] leading-tight text-text-muted">
-                        {roleLabel}
-                      </span>
+                      <div className="flex min-w-0 flex-col">
+                        <span className="truncate text-[11.5px] leading-tight font-semibold text-text">
+                          {me.displayName}
+                        </span>
+                        <span className="truncate text-[10px] leading-tight text-text-muted">
+                          {roleLabel}
+                        </span>
+                      </div>
                     </div>
-                  </div>
+                  )}
                   <button
                     type="button"
                     onClick={() => void handleSignOut()}
                     aria-label={t('app.sign_out')}
                     title={t('app.sign_out')}
-                    className="inline-flex size-11 shrink-0 cursor-pointer items-center justify-center rounded-[10px] text-text-muted transition-colors duration-150 hover:bg-board-high hover:text-text"
+                    className="inline-flex size-9 shrink-0 cursor-pointer items-center justify-center rounded-[10px] text-text-muted transition-colors duration-150 hover:bg-board-high hover:text-text"
                   >
-                    <LogOut className="size-4" aria-hidden="true" />
+                    <LogOut className="size-3.5" aria-hidden="true" />
                   </button>
                 </div>
               )}
@@ -341,7 +407,12 @@ export function AppShell() {
             <main
               id="main-content"
               tabIndex={-1}
-              className="mx-auto w-full max-w-[1680px] flex-1 px-4 py-5 outline-none sm:px-6 sm:py-6"
+              className={cn(
+                'w-full flex-1 outline-none',
+                isAuditBoardRoot
+                  ? 'px-3 py-3 sm:px-4 sm:py-3.5'
+                  : 'mx-auto max-w-[1680px] px-4 py-5 sm:px-6 sm:py-6',
+              )}
             >
               <Outlet />
             </main>

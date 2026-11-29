@@ -355,7 +355,7 @@ export function LoginPage() {
 
         <div className="my-auto flex max-w-[34rem] flex-col gap-7 py-10">
           <div className="flex flex-col gap-3.5">
-            <p className="font-display text-[44px] leading-[1.08] font-normal tracking-[-0.015em] xl:text-[52px]">
+            <p className="font-display text-[36px] leading-[1.1] font-bold tracking-[-0.03em] xl:text-[44px]">
               {t('login.hero_title')}
             </p>
             <p className="brand-showcase-muted max-w-[44ch] text-[15px] leading-relaxed">
@@ -443,7 +443,7 @@ export function LoginPage() {
               <BrandMark size="lg" />
               <h1
                 id="login-heading"
-                className="font-display mt-5 text-[34px] leading-[1.08] font-normal tracking-[-0.015em] text-text"
+                className="font-display mt-5 text-[28px] leading-[1.12] font-bold tracking-[-0.03em] text-text"
               >
                 {t('login.title')}
               </h1>

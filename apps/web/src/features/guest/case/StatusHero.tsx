@@ -129,7 +129,7 @@ export function StatusHero({
       <h3
         ref={ref}
         tabIndex={-1}
-        className="mt-2 font-display text-[21px] leading-[1.22] font-normal tracking-[-0.01em] text-pretty break-words text-text outline-none focus-visible:ring-2 focus-visible:ring-focus sm:text-[23px]"
+        className="mt-2 font-display text-[19px] leading-[1.25] font-semibold tracking-[-0.022em] text-pretty break-words text-text outline-none focus-visible:ring-2 focus-visible:ring-focus sm:text-[21px]"
       >
         {sentence}
       </h3>

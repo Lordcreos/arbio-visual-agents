@@ -1149,9 +1149,9 @@ export function LandingPage() {
 
             {/* Hero Copy + CTAs */}
             <div className="max-w-4xl">
-              <h1 className="font-display text-[40px] leading-[1.06] font-normal tracking-[-0.015em] text-text sm:text-[54px] lg:text-[64px]">
+              <h1 className="font-display text-[36px] leading-[1.08] font-bold tracking-[-0.035em] text-text sm:text-[48px] lg:text-[58px]">
                 {copy.hero.titlePrefix}
-                <span className="text-accent-text italic">{copy.hero.titleAccent}</span>
+                <span className="text-accent-text">{copy.hero.titleAccent}</span>
               </h1>
               <p className="mt-5 max-w-2xl text-[16px] leading-relaxed text-text-muted sm:text-[17px]">
                 {copy.hero.subtitle}
@@ -1366,7 +1366,7 @@ export function LandingPage() {
                 <span className="font-code text-[11px] font-semibold tracking-[0.06em] text-accent-text uppercase">
                   {copy.fleet.eyebrow}
                 </span>
-                <h2 className="font-display mt-2 text-[34px] leading-[1.1] font-normal tracking-[-0.015em] text-text sm:text-[42px]">
+                <h2 className="font-display mt-2 text-[30px] leading-[1.12] font-bold tracking-[-0.03em] text-text sm:text-[38px]">
                   {copy.fleet.heading}
                 </h2>
                 <p className="mt-3 text-[15px] leading-relaxed text-text-muted">
@@ -1482,7 +1482,7 @@ export function LandingPage() {
               <span className="font-code text-[11px] font-semibold tracking-[0.06em] text-accent-text uppercase">
                 {copy.architecture.eyebrow}
               </span>
-              <h2 className="font-display mt-2 text-[34px] leading-[1.1] font-normal tracking-[-0.015em] text-text sm:text-[42px]">
+              <h2 className="font-display mt-2 text-[30px] leading-[1.12] font-bold tracking-[-0.03em] text-text sm:text-[38px]">
                 {copy.architecture.heading}
               </h2>
               <p className="mt-3 text-[15px] leading-relaxed text-text-muted">
@@ -1618,7 +1618,7 @@ export function LandingPage() {
               <span className="font-code text-[11px] font-semibold tracking-[0.06em] text-accent-text uppercase">
                 {copy.governance.eyebrow}
               </span>
-              <h2 className="font-display mt-2 text-[34px] leading-[1.1] font-normal tracking-[-0.015em] text-text sm:text-[42px]">
+              <h2 className="font-display mt-2 text-[30px] leading-[1.12] font-bold tracking-[-0.03em] text-text sm:text-[38px]">
                 {copy.governance.heading}
               </h2>
               <p className="mt-3 text-[15px] leading-relaxed text-text-muted">
@@ -1723,7 +1723,7 @@ export function LandingPage() {
         <section className="bg-surface px-4 py-14 sm:px-6 sm:py-20 lg:px-8">
           <div className="mx-auto flex w-full max-w-4xl flex-col items-center rounded-2xl border border-border bg-surface-raised p-8 text-center sm:p-12">
             <BrandMark size="lg" />
-            <h2 className="font-display mt-5 max-w-2xl text-[34px] leading-[1.08] font-normal tracking-[-0.015em] text-text sm:text-[44px]">
+            <h2 className="font-display mt-5 max-w-2xl text-[30px] leading-[1.1] font-bold tracking-[-0.03em] text-text sm:text-[40px]">
               {copy.cta.title}
             </h2>
             <p className="mt-3 max-w-xl text-[15px] leading-relaxed text-text-muted">

@@ -433,7 +433,7 @@ export function HelpAssistantSheet({
                     <span className="font-code text-[11px] font-semibold tracking-[0.06em] text-accent-text uppercase">
                       {copy.quickChatEyebrow}
                     </span>
-                    <h2 className="font-display text-[28px] leading-[1.1] font-normal tracking-[-0.015em] text-text sm:text-[34px]">
+                    <h2 className="font-display text-[24px] leading-[1.14] font-bold tracking-[-0.028em] text-text sm:text-[30px]">
                       {copy.quickChatHeading}
                     </h2>
                     <p className="text-[14.5px] leading-relaxed text-text-muted">{copy.quickChatSubtitle}</p>

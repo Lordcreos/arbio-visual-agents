@@ -24,11 +24,13 @@ export interface BoardViewProps {
   readonly now: number;
   /** Optional persisted org action events (used to attribute real cross-column card moves). */
   readonly events?: readonly ActionEvent[];
-  /** Optional agent currently hovered/focused in AgentStrip to spotlight on the board. */
+  /** Optional agent currently hovered/focused to spotlight on the board. */
   readonly spotlightAgentId?: AgentKey | null;
   /** Local filter/search signature: changing it skips ghost exit cards for filtered-out items. */
   readonly filterSignature?: string;
   readonly onSeen: (card: CaseCard) => void;
+  /** Opens the floating ticket preview modal when a card is clicked. */
+  readonly onInspect?: (card: CaseCard) => void;
 }
 
 interface MovedCardNotice {
@@ -38,7 +40,6 @@ interface MovedCardNotice {
 }
 
 const MOVE_NOTICE_TTL_MS = 4500;
-const RECENT_TRAIL_TTL_MS = 120_000;
 
 interface ExitingCard {
   readonly id: string;
@@ -57,11 +58,9 @@ const COLUMN_MARKER: Readonly<Record<KanbanColumn, string>> = {
 };
 
 /**
- * Six fixed stages (KANBAN_COLUMNS), read-only. Cards are placed by the persisted column and
- * travel between lanes with a shared layoutId (FLIP); presence cursors and focus rings live in the
- * board-level PresenceOverlay so they ride with moving cards using the same spring and re-sync on
- * scroll/resize (AC12). Under 768px each lane is 84vw with snap and clean pill stage jump tabs.
- * Desktop grid scrolls cleanly inside the rounded board container when narrow, preventing page overflow.
+ * Full-viewport 6-column live multi-agent Kanban board (KANBAN_COLUMNS).
+ * All 6 stages fit side-by-side at desktop (xl:grid-cols-6) with independent vertical lane scroll
+ * so auditors watch tickets enter and agent cursors glide across every column in a single view.
  */
 export function StagesView({
   cases,
@@ -74,6 +73,7 @@ export function StagesView({
   spotlightAgentId = null,
   filterSignature = '',
   onSeen,
+  onInspect,
 }: BoardViewProps) {
   const { t, locale } = useI18n();
   const reduceMotion = useReducedMotion();
@@ -85,7 +85,6 @@ export function StagesView({
   const prevAgentPresenceRef = useRef<Map<AgentKey, { caseId: string; action: string | null }>>(new Map());
   const [recentOffTrails, setRecentOffTrails] = useState<readonly (PresenceTrail & { expiresAt: number })[]>([]);
 
-  // Track previous snapshot to distinguish initial paint vs entering vs moved vs truly removed cards.
   const prevCardsRef = useRef<Map<string, CaseCard> | null>(null);
   const prevFilterRef = useRef<string>(filterSignature);
   const filterChanged = prevFilterRef.current !== filterSignature;
@@ -94,7 +93,6 @@ export function StagesView({
 
   const agentById = new Map(agents.map((agent) => [agent.agentId, agent]));
 
-  // Resolve the real agent responsible for a persisted card move (live presence > latest event > open task).
   const resolveMoverAgent = (card: CaseCard): { agentId: AgentKey | null; action: string | null } => {
     const presentIds = presence.get(card.case.id) ?? [];
     if (presentIds.length > 0) {
@@ -137,7 +135,6 @@ export function StagesView({
 
     if (!prev) return;
 
-    // Record transient 'Moved by <Agent>' notices for real persisted column changes.
     const newlyMoved: Record<string, MovedCardNotice> = {};
     const movedTimers: number[] = [];
     for (const c of cases) {
@@ -193,7 +190,6 @@ export function StagesView({
     };
   }, [cases, filterSignature, reduceMotion]);
 
-  // Keep a short subtle trail when an acting agent transitions to idle/done on a visible card.
   useEffect(() => {
     const prev = prevAgentPresenceRef.current;
     const nextActive = new Map<AgentKey, { caseId: string; action: string | null }>();
@@ -233,8 +229,8 @@ export function StagesView({
     return () => window.clearTimeout(timer);
   }, [agents]);
 
-  // Build real presence trails: (1) agents that just moved a card, (2) agents that just finished,
-  // (3) 'done' agents still reporting a real currentCaseId on the board.
+  // Grounded real agent trails: (1) agents that just moved a card, (2) agents that just finished,
+  // (3) 'done' agents anchored to their latest real persisted currentCaseId visible on the board.
   const trails: PresenceTrail[] = [];
   const trailAgentSet = new Set<AgentKey>();
   for (const [caseId, notice] of Object.entries(movedNotices)) {
@@ -267,17 +263,13 @@ export function StagesView({
       visibleCaseIds.has(agent.currentCaseId) &&
       !trailAgentSet.has(agent.agentId)
     ) {
-      const updatedMs = agent.updatedAt ? Date.parse(agent.updatedAt) : Number.NaN;
-      const recentlyUpdated = !Number.isFinite(updatedMs) || Math.abs(now - updatedMs) <= RECENT_TRAIL_TTL_MS;
-      if (recentlyUpdated) {
-        trailAgentSet.add(agent.agentId);
-        trails.push({
-          agentId: agent.agentId,
-          caseId: agent.currentCaseId,
-          action: agent.currentAction,
-          mode: 'recent',
-        });
-      }
+      trailAgentSet.add(agent.agentId);
+      trails.push({
+        agentId: agent.agentId,
+        caseId: agent.currentCaseId,
+        action: agent.currentAction,
+        mode: 'recent',
+      });
     }
   }
 
@@ -290,13 +282,14 @@ export function StagesView({
   ].join('|');
 
   const count = (n: number) => new Intl.NumberFormat(resolveIntlLocale(locale)).format(n);
+  const handleInspect = onInspect ?? (() => undefined);
 
   return (
     <div className="flex min-w-0 flex-col">
       {/* Mobile stage jump pills (360/390px horizontal snap navigation) */}
       <nav
         aria-label={t('audit.board.stage_tabs_label')}
-        className="border-b border-board-border/80 bg-board-raised/60 px-3 py-2.5 md:hidden"
+        className="border-b border-board-border/80 bg-board-raised/60 px-3 py-2 md:hidden"
       >
         <ul className="audit-strip-scroll flex gap-1.5 overflow-x-auto">
           {KANBAN_COLUMNS.map((column) => (
@@ -310,14 +303,14 @@ export function StagesView({
                     behavior: reduceMotion ? 'auto' : 'smooth',
                   })
                 }
-                className="inline-flex min-h-11 cursor-pointer items-center gap-2 rounded-full border border-board-border bg-board-raised px-3.5 text-[13px] font-medium tracking-[-0.01em] whitespace-nowrap text-board-text transition-colors duration-150 ease-standard hover:bg-board-high active:scale-[0.98] motion-reduce:transition-none motion-reduce:active:scale-100"
+                className="inline-flex min-h-10 cursor-pointer items-center gap-1.5 rounded-full border border-board-border bg-board-raised px-3 text-[12px] font-medium tracking-[-0.01em] whitespace-nowrap text-board-text transition-colors duration-150 ease-standard hover:bg-board-high"
               >
                 <span
                   aria-hidden="true"
-                  className={cn('size-[7px] shrink-0 rounded-full', COLUMN_MARKER[column])}
+                  className={cn('size-[6px] shrink-0 rounded-full', COLUMN_MARKER[column])}
                 />
                 <span>{t(keys.column(column))}</span>
-                <span className="audit-cap-trim rounded-full bg-board-high px-2 py-0.5 font-code text-[11px] font-semibold text-board-text-muted tabular-nums">
+                <span className="audit-cap-trim rounded-full bg-board-high px-1.5 py-0.5 font-code text-[10.5px] font-semibold text-board-text-muted tabular-nums">
                   {count(groups[column].length)}
                 </span>
               </button>
@@ -329,12 +322,12 @@ export function StagesView({
       <LayoutGroup id="audit-board-stages">
         <div
           data-stages-scroll
-          className="audit-board-scroll min-w-0 snap-x snap-mandatory overflow-x-auto pb-3 md:snap-none"
+          className="audit-board-scroll min-w-0 snap-x snap-mandatory overflow-x-auto md:snap-none xl:overflow-x-hidden"
         >
           <div
             ref={setLanesEl}
             data-stages-grid
-            className="relative flex min-w-max items-start gap-3 p-3"
+            className="relative flex min-w-max items-stretch gap-2.5 p-2.5 xl:grid xl:h-[calc(100dvh-146px)] xl:min-h-[540px] xl:min-w-0 xl:grid-cols-6 xl:gap-2 xl:p-2"
           >
             {KANBAN_COLUMNS.map((column) => {
               const headingId = `stage-${column}`;
@@ -354,16 +347,16 @@ export function StagesView({
                   aria-labelledby={headingId}
                   data-column={column}
                   className={cn(
-                    'flex w-[84vw] max-w-[300px] shrink-0 snap-start flex-col rounded-xl border sm:w-[280px]',
+                    'flex h-[70dvh] w-[84vw] max-w-[270px] shrink-0 snap-start flex-col overflow-hidden rounded-xl border sm:w-[235px] xl:h-full xl:w-auto xl:max-w-none xl:min-w-0',
                     hasPendingDecision && !isResolved
-                      ? 'border-changed/35 bg-board-high/45'
+                      ? 'border-changed/35 bg-board-high/35'
                       : isResolved
-                        ? 'border-board-border/65 bg-board-high/25'
-                        : 'border-board-border/80 bg-board-high/45',
+                        ? 'border-board-border/60 bg-board-high/20'
+                        : 'border-board-border/75 bg-board-high/35',
                   )}
                 >
-                  <h3 className="sticky top-0 z-[2] flex items-center justify-between gap-2 rounded-t-xl border-b border-board-border/75 bg-board/95 px-3 py-2.5 text-[12px] leading-none font-bold tracking-[0.03em] whitespace-nowrap uppercase backdrop-blur-sm">
-                    <span className="flex min-w-0 items-center gap-2">
+                  <h3 className="z-[2] flex shrink-0 items-center justify-between gap-1.5 border-b border-board-border/75 bg-board/95 px-2.5 py-2 text-[11px] leading-none font-bold tracking-[0.04em] whitespace-nowrap uppercase">
+                    <span className="flex min-w-0 items-center gap-1.5">
                       <span
                         aria-hidden="true"
                         className={cn(
@@ -392,7 +385,7 @@ export function StagesView({
                       animate={{ scale: 1, opacity: 1 }}
                       transition={reduceMotion ? INSTANT : SPRING_SETTLE}
                       className={cn(
-                        'audit-cap-trim inline-flex min-w-[24px] shrink-0 items-center justify-center rounded-full px-2 py-1 font-code text-[11px] leading-none font-semibold tabular-nums',
+                        'audit-cap-trim inline-flex min-w-[22px] shrink-0 items-center justify-center rounded-full px-1.5 py-0.5 font-code text-[10.5px] leading-none font-semibold tabular-nums',
                         hasPendingDecision && !isResolved
                           ? 'border border-changed/35 bg-changed-tint-board text-changed-on-board'
                           : lane.length > 0 && !isResolved
@@ -406,9 +399,10 @@ export function StagesView({
                   </h3>
 
                   <ol
+                    data-lane-scroll={column}
                     className={cn(
-                      'flex min-h-40 flex-col px-2.5 pb-4',
-                      isResolved ? 'gap-2.5 pt-3.5 opacity-90' : 'gap-7 pt-8',
+                      'audit-lane-scroll relative flex flex-1 flex-col overflow-y-auto px-2 pb-4',
+                      isResolved ? 'gap-2 pt-3 opacity-90' : 'gap-6 pt-7',
                     )}
                   >
                     {lane.map((card) => {
@@ -431,6 +425,7 @@ export function StagesView({
                           movedNotice={movedNotices[card.case.id] ?? null}
                           spotlightAgentId={spotlightAgentId}
                           onSeen={onSeen}
+                          onInspect={handleInspect}
                         />
                       );
                     })}
@@ -445,10 +440,10 @@ export function StagesView({
                         onAnimationComplete={() =>
                           setExiting((curr) => curr.filter((e) => e.id !== item.id))
                         }
-                        className="pointer-events-none list-none rounded-xl border border-board-border bg-board-raised px-3 pt-3 pb-2.5 text-board-text"
+                        className="pointer-events-none list-none rounded-[10px] border border-board-border bg-board-raised px-2.5 py-2 text-board-text"
                       >
-                        <span className="font-code text-[11px] text-board-text-muted">{item.reference}</span>
-                        <p className="mt-0.5 text-[14px] leading-snug font-semibold">
+                        <span className="font-code text-[10.5px] text-board-text-muted">{item.reference}</span>
+                        <p className="mt-0.5 text-[12.5px] leading-snug font-medium">
                           {t(keys.category(item.category))}
                         </p>
                       </motion.li>
@@ -456,7 +451,7 @@ export function StagesView({
                     {lane.length === 0 && laneExiting.length === 0 && (
                       <li
                         className={cn(
-                          'flex flex-col items-center justify-center gap-1.5 rounded-xl border border-dashed border-board-border/80 bg-board-raised/35 px-3 py-6 text-center text-[12px] text-board-text-muted',
+                          'flex flex-col items-center justify-center gap-1.5 rounded-xl border border-dashed border-board-border/75 bg-board-raised/30 px-2.5 py-6 text-center text-[11.5px] text-board-text-muted',
                           !isResolved && '-mt-4',
                         )}
                       >

@@ -81,11 +81,10 @@
   --color-segmented-active: #ffffff;
 
   /* Fonts */
-  --font-display: "Instrument Serif", Georgia, "Times New Roman", serif;
-  --font-ui: "Plus Jakarta Sans", -apple-system, BlinkMacSystemFont, "Inter", system-ui, sans-serif;
-  --font-board: "Plus Jakarta Sans", -apple-system, BlinkMacSystemFont, "Inter", system-ui, sans-serif;
+  --font-display: "Plus Jakarta Sans", "Inter", -apple-system, BlinkMacSystemFont, system-ui, sans-serif;
+  --font-ui: "Inter", -apple-system, BlinkMacSystemFont, "Plus Jakarta Sans", system-ui, sans-serif;
+  --font-board: "Inter", -apple-system, BlinkMacSystemFont, "Plus Jakarta Sans", system-ui, sans-serif;
   --font-code: "JetBrains Mono", "SF Mono", ui-monospace, Menlo, monospace;
-  --font-serif: var(--font-display);
   --font-sans: var(--font-ui);
   --font-mono: var(--font-code);
 
@@ -159,7 +158,8 @@
 @layer utilities {
   .font-display {
     font-family: var(--font-display);
-    font-weight: 400;
+    font-weight: 700;
+    letter-spacing: -0.03em;
   }
 
   .font-ui {
