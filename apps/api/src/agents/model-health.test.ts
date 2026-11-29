@@ -275,4 +275,31 @@ describe('read-only tool calls avoid optimistic version conflicts & injection sa
       expect(guard.allowed).toBe(true);
     }
   });
+
+  it('does not falsely flag generic hyphenated words like check-out as stale KB details', () => {
+    const check = guardOutgoingGuestMessage({
+      text: "I'm Arbio's AI assistant. We received your question about late check-out and are verifying your schedule right now. Update by 12:00.",
+      language: 'en',
+      isFirstReply: true,
+      kbEntries: [
+        {
+          id: 'HOF-7-CLEANING',
+          title: 'Old cleaning handover schedule',
+          body: 'Former cleaner handles check-out turns via old keybox OldBox-99.',
+          appliesTo: ['unt-1'],
+          reliability: 'stale',
+          sourceRef: 'old-note',
+          note: null,
+          validFrom: null,
+          validUntil: null,
+          supersedes: [],
+        },
+      ],
+      hasAcceptedService: false,
+      hasConfirmedRefund: false,
+      hasIssuedCoupon: false,
+    });
+    expect(check.allowed).toBe(true);
+    expect(check.staleKbUsed).toBe(false);
+  });
 });

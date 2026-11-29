@@ -663,7 +663,9 @@ function extractDistinctiveStaleMarkers(
     if (val && !trustedCorpusLower.includes(val)) markers.add(val);
   }
 
-  for (const m of combined.matchAll(/\b([A-Za-z][A-Za-z0-9_-]*\d[A-Za-z0-9_-]*|[A-Za-z0-9]+-[A-Za-z0-9-]{2,})\b/g)) {
+  // Only extract distinctive identifiers/codes containing digits or ALL-CAPS hyphenated codes
+  // (never generic lowercase hyphenated words like "check-out", "check-in", "wi-fi", "follow-up").
+  for (const m of combined.matchAll(/\b([A-Za-z][A-Za-z0-9_-]*\d[A-Za-z0-9_-]*|[A-Z]{2,}-[A-Z0-9-]{2,})\b/g)) {
     const val = m[1]?.trim().toLowerCase();
     if (val && val.length >= 5 && !trustedCorpusLower.includes(val)) {
       markers.add(val);

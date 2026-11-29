@@ -977,7 +977,7 @@ export async function runTriageFastPath(params: RunTriageParams): Promise<Triage
           }
         }
 
-        const pubRes = await params.toolExecutor.executeTool({
+        let pubRes = await params.toolExecutor.executeTool({
           tool: 'publish_customer_update',
           idempotencyKey: isRetriage
             ? `retriage-reply:${ctx.caseData.id}:seq${targetSequence}`
@@ -999,6 +999,62 @@ export async function runTriageFastPath(params: RunTriageParams): Promise<Triage
             ...(composed.knowledgeRefs.length > 0 ? { knowledgeRefs: composed.knowledgeRefs } : {}),
           },
         });
+
+        // Never leave the guest in silence if raw guestText or KB snippet triggered an outgoing guard:
+        // retry once with a neutral template using catalogSummaryPhrases (no echoed guestText / KB).
+        if (pubRes.status === 'invalid') {
+          params.logger.warn('triage.first_reply_guard_rejected_retrying_safe', {
+            caseId: ctx.caseData.id,
+            issues: pubRes.issues,
+          });
+          const safeComposed = composeFirstReply({
+            language: validLangCode,
+            decision: persistResult.decision.decision,
+            caseReference: ctx.caseData.reference,
+            caseType: persistResult.decision.caseType,
+            isSafetyEmergency: evaluation.isSafetyEmergency,
+            safetyTriggerId: evaluation.safetyTriggerId,
+            guestFirstName: ctx.reservation.guestFirstName,
+            guestText: '',
+            guestIssueSummary: null,
+            intakeAnswers: null,
+            catalogSummaryPhrases: ctx.knowledge.catalogSummaryPhrases ?? null,
+            organizationName: ctx.organizationName,
+            templates: ctx.knowledge.firstReplyTemplates,
+            serviceStandards: ctx.knowledge.serviceStandards,
+            timezone: ctx.timezone,
+            now,
+            country: ctx.country,
+            emergencyNumbersByCountry: ctx.knowledge.emergencyNumbersByCountry,
+            verifiedKbFact: null,
+            extraSecrets: getContextSecrets(ctx),
+            alreadyDisclosedInConversation: alreadyDisclosedInCase,
+            category: evaluation.category ?? ctx.caseData.category,
+            subcategory: evaluation.subcategory ?? ctx.caseData.subcategory,
+            ownerTeamLabel,
+          });
+          pubRes = await params.toolExecutor.executeTool({
+            tool: 'publish_customer_update',
+            idempotencyKey: isRetriage
+              ? `retriage-reply-safe:${ctx.caseData.id}:seq${targetSequence}`
+              : `first-reply-safe:${ctx.caseData.id}`,
+            organizationId: params.organizationId,
+            caseId: ctx.caseData.id,
+            expectedCaseVersion: currentCaseVersion,
+            actor: { type: 'agent', agentId: 'concierge', runId: conciergeRunId },
+            input: {
+              caseId: ctx.caseData.id,
+              conversationId: ctx.caseData.conversationId,
+              body: safeComposed.body,
+              language: safeComposed.language,
+              purpose: isRetriage ? 'update' : 'first_reply',
+              factRefs: [
+                { type: 'triage', id: persistResult.decision.id },
+                { type: 'case', id: ctx.caseData.id },
+              ],
+            },
+          });
+        }
 
         if (pubRes.status === 'ok') {
           const out = pubRes.output as { messageId: string };
