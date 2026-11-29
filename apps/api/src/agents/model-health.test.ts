@@ -288,6 +288,7 @@ describe('read-only tool calls avoid optimistic version conflicts & injection sa
           body: 'Former cleaner handles check-out turns via old keybox OldBox-99.',
           appliesTo: ['unt-1'],
           reliability: 'stale',
+          conflictsWith: [],
           sourceRef: 'old-note',
           note: null,
           validFrom: null,
