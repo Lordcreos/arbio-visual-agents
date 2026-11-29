@@ -34,11 +34,11 @@ export function DeparturesView({
   const { name, code } = useAgentLabels();
   const rows = sortByDue(cases);
   const th =
-    'px-4 py-3 text-left font-code text-[11px] font-semibold tracking-[0.04em] text-board-text-muted uppercase whitespace-nowrap';
+    'px-2.5 py-2.5 text-left font-code text-[11px] font-semibold tracking-[0.04em] text-board-text-muted uppercase whitespace-nowrap';
 
   return (
     <div className="audit-board-scroll min-w-0 overflow-x-auto">
-      <table className="w-full min-w-[54rem] border-collapse text-board-text">
+      <table className="w-full min-w-[45rem] border-collapse text-board-text">
         <caption className="sr-only">{t('audit.departures.caption')}</caption>
         <thead className="border-b border-board-border bg-board-raised/90">
           <tr>
@@ -78,7 +78,7 @@ export function DeparturesView({
                   isDimmed && 'opacity-45',
                 )}
               >
-                <td className="px-4 py-3.5 font-code text-[13.5px] font-semibold whitespace-nowrap tabular-nums">
+                <td className="px-2.5 py-3 font-code text-[13.5px] font-semibold whitespace-nowrap tabular-nums">
                   {resolved || !due ? (
                     <span className="inline-flex items-center gap-1.5 text-board-text-muted">
                       {resolved && <CheckCircle2 className="size-3.5 text-success" aria-hidden="true" />}
@@ -107,13 +107,13 @@ export function DeparturesView({
                 </td>
                 <td
                   className={cn(
-                    'px-4 py-3.5 font-code text-[12.5px] font-semibold whitespace-nowrap tabular-nums',
+                    'px-2.5 py-3 font-code text-[12.5px] font-semibold whitespace-nowrap tabular-nums',
                     change.changed ? 'text-changed-on-board' : 'text-accent-text',
                   )}
                 >
                   {c.reference}
                 </td>
-                <td className="px-4 py-3.5">
+                <td className="px-2.5 py-3">
                   <Link
                     to={caseHref(card)}
                     className="inline-flex min-h-11 flex-col justify-center gap-0.5 rounded-md text-[14px] leading-snug font-semibold tracking-[-0.015em] text-board-text underline-offset-4 group-hover:text-accent-text hover:underline"
@@ -124,7 +124,7 @@ export function DeparturesView({
                     </span>
                   </Link>
                 </td>
-                <td className="px-4 py-3.5 text-[13px]">
+                <td className="px-2.5 py-3 text-[13px]">
                   <span className="inline-flex items-center gap-1.5 font-semibold tracking-[-0.01em] text-board-text">
                     <span
                       aria-hidden="true"
@@ -161,13 +161,13 @@ export function DeparturesView({
                     </span>
                   </div>
                 </td>
-                <td className="max-w-[16rem] px-4 py-3.5">
+                <td className="max-w-[16rem] px-2.5 py-3">
                   <div className="flex flex-col gap-1.5">
                     <TriageInfo card={card} now={now} surface="board" />
                     <HandlingTimer card={card} now={now} surface="board" />
                   </div>
                 </td>
-                <td className="px-4 py-3.5">
+                <td className="px-2.5 py-3">
                   <span className="sr-only">
                     {present.length > 0 ? formatList(present.map(name), locale) : ''}
                   </span>
@@ -184,7 +184,7 @@ export function DeparturesView({
                     ))}
                   </span>
                 </td>
-                <td className="px-4 py-3.5">
+                <td className="px-2.5 py-3">
                   <span className="flex flex-col items-start gap-1.5">
                     {card.pendingReviewIds.length > 0 && (
                       <span className="audit-cap-trim inline-flex items-center gap-1 rounded-full border border-signal/35 bg-board-high px-2.5 py-1 text-[11px] leading-none font-semibold text-signal">
