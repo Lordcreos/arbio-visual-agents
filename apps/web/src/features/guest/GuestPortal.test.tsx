@@ -11,13 +11,36 @@ import {
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { AuthProvider, type AuthClientLike } from '../../auth/AuthProvider';
 import { I18nProvider } from '../../i18n';
-import { ApiClientError, type ApiClient } from '../../lib/api-client';
+import { ApiClientError, MultipartUploadResponse, type ApiClient } from '../../lib/api-client';
 import { buildApi, buildCatalog, buildPublicCase, buildReservation, IDS } from './__tests__/fixtures';
 import { GuestPortal } from './GuestPortal';
 
 const SECOND_RESERVATION_ID = '6c1e2a55-7a0d-4c58-9f4f-3c7a3a1d2b11';
 const SECOND_CASE_ID = '8d2f3b66-1e4c-4b62-8d8f-4a9b2c3d4e22';
 const QUICK_CHAT_CASE_ID = '9e405d77-3a6e-4d84-9fa1-6cbd4e5f6a99';
+const CASE_ATTACHMENT_ID_1 = '1a2b3c4d-5e6f-4a7b-8c9d-0e1f2a3b4c5d';
+const CASE_ATTACHMENT_ID_2 = '2b3c4d5e-6f7a-4b8c-9d0e-1f2a3b4c5d6e';
+const CASE_EVIDENCE_ID_1 = '3c4d5e6f-7a8b-4c9d-ae1f-2a3b4c5d6e7f';
+
+function buildQuickChatUploadResponse(count = 2) {
+  const attachments = [CASE_ATTACHMENT_ID_1, CASE_ATTACHMENT_ID_2].slice(0, count).map((attachmentId) => ({
+    attachmentId,
+    targetType: 'case' as const,
+    targetId: QUICK_CHAT_CASE_ID,
+    messageId: IDS.message1,
+    status: 'finalized' as const,
+    mimeType: 'image/jpeg' as const,
+    byteSize: 2048,
+    sha256: 'b'.repeat(64),
+    exifStripped: true as const,
+    createdAt: '2026-11-28T10:00:05+01:00',
+  }));
+  return MultipartUploadResponse.parse({
+    attachments,
+    evidenceIds: [CASE_EVIDENCE_ID_1],
+    replayed: false,
+  });
+}
 
 const GUEST_ME = {
   userId: '11111111-1111-4111-8111-111111111111',
@@ -363,5 +386,184 @@ describe('GuestPortal — Stay & Help Center (WP-W3)', () => {
 
     await user.click(screen.getByRole('button', { name: /Spreeview Loft 08/ }));
     expect(screen.getByRole('heading', { level: 1, name: 'Spreeview Loft 08' })).toBeInTheDocument();
+  });
+
+  it('opens HelpAssistantSheet from a Help Guide CTA with that category preselected and lets the guest switch categories via Back', async () => {
+    const user = userEvent.setup();
+    renderPortal();
+
+    await screen.findByRole('heading', { level: 1, name: 'Lindenhof Balcony 21' });
+    await user.click(screen.getByRole('button', { name: /Wi-Fi & Internet/ }));
+    await user.click(screen.getByRole('button', { name: /Still need help\? Open a support case/ }));
+
+    const dialog = await screen.findByRole('dialog');
+    expect(within(dialog).getByRole('heading', { name: 'What exactly is happening?' })).toBeInTheDocument();
+    expect(within(dialog).getByRole('button', { name: /The internet is very slow/ })).toBeInTheDocument();
+
+    // Guest can still go back and choose another category
+    await user.click(within(dialog).getByRole('button', { name: 'Back' }));
+    expect(within(dialog).getByRole('heading', { name: 'How can we help?' })).toBeInTheDocument();
+    await user.click(within(dialog).getByRole('button', { name: /Apartment & equipment/ }));
+    expect(within(dialog).getByRole('button', { name: /No hot water/ })).toBeInTheDocument();
+  });
+
+  it('submits Quick Chat with attached photos via startGuestConversation then uploadGuestMedia and navigates to the case', async () => {
+    const user = userEvent.setup();
+    const callOrder: string[] = [];
+    const responsePayload = StartGuestConversationResponse.parse({
+      conversationId: IDS.conversation,
+      caseId: QUICK_CHAT_CASE_ID,
+      caseReference: 'ARB-1412',
+      message: {
+        id: IDS.message1,
+        author: 'guest',
+        channel: 'chat',
+        body: 'Router light is blinking red, photos attached.',
+        seq: 1,
+        createdAt: '2026-11-28T10:00:00+01:00',
+      },
+      replayed: false,
+    });
+    const startGuestConversation = vi.fn().mockImplementation(async () => {
+      callOrder.push('startGuestConversation');
+      return responsePayload;
+    });
+    const uploadGuestMedia = vi.fn().mockImplementation(async () => {
+      callOrder.push('uploadGuestMedia');
+      return buildQuickChatUploadResponse(2);
+    });
+
+    renderPortal({ apiOverrides: { startGuestConversation, uploadGuestMedia } });
+
+    await screen.findByRole('heading', { level: 1, name: 'Lindenhof Balcony 21' });
+    await user.click(screen.getByRole('button', { name: 'Get help' }));
+
+    const dialog = await screen.findByRole('dialog');
+    await user.click(within(dialog).getByRole('tab', { name: /Quick Chat/ }));
+    await user.type(
+      within(dialog).getByRole('textbox', { name: 'How can we help?' }),
+      'Router light is blinking red, photos attached.',
+    );
+
+    const photo1 = new File(['router-front'], 'router-front.jpg', { type: 'image/jpeg' });
+    const photo2 = new File(['router-back'], 'router-back.png', { type: 'image/png' });
+    await user.upload(within(dialog).getByLabelText('Attach photos'), [photo1, photo2]);
+    expect(within(dialog).getByText('2 of 5 photos')).toBeInTheDocument();
+
+    await user.click(within(dialog).getByRole('button', { name: 'Start chat' }));
+
+    expect(await screen.findByTestId('case-route')).toHaveTextContent(`Case route: ${QUICK_CHAT_CASE_ID}`);
+    expect(callOrder).toEqual(['startGuestConversation', 'uploadGuestMedia']);
+    expect(startGuestConversation).toHaveBeenCalledTimes(1);
+    expect(uploadGuestMedia).toHaveBeenCalledTimes(1);
+    expect(uploadGuestMedia).toHaveBeenCalledWith(
+      expect.objectContaining({
+        targetType: 'case',
+        targetId: QUICK_CHAT_CASE_ID,
+        messageId: IDS.message1,
+        files: [photo1, photo2],
+        clientUploadId: expect.any(String),
+      }),
+    );
+  });
+
+  it('retries failed Quick Chat photo upload with the same clientUploadId without creating a duplicate case', async () => {
+    const user = userEvent.setup();
+    const responsePayload = StartGuestConversationResponse.parse({
+      conversationId: IDS.conversation,
+      caseId: QUICK_CHAT_CASE_ID,
+      caseReference: 'ARB-1415',
+      message: {
+        id: IDS.message1,
+        author: 'guest',
+        channel: 'chat',
+        body: 'Stain on the bedroom rug.',
+        seq: 1,
+        createdAt: '2026-11-28T10:30:00+01:00',
+      },
+      replayed: false,
+    });
+    const startGuestConversation = vi.fn().mockResolvedValue(responsePayload);
+    const uploadGuestMedia = vi
+      .fn()
+      .mockRejectedValueOnce(
+        new ApiClientError({ status: 0, code: 'upstream_failed', messageKey: 'errors.network', detail: null }),
+      )
+      .mockResolvedValueOnce(buildQuickChatUploadResponse(1));
+
+    renderPortal({ apiOverrides: { startGuestConversation, uploadGuestMedia } });
+
+    await screen.findByRole('heading', { level: 1, name: 'Lindenhof Balcony 21' });
+    await user.click(screen.getByRole('button', { name: 'Get help' }));
+
+    const dialog = await screen.findByRole('dialog');
+    await user.click(within(dialog).getByRole('tab', { name: /Quick Chat/ }));
+    await user.type(within(dialog).getByRole('textbox', { name: 'How can we help?' }), 'Stain on the bedroom rug.');
+    await user.upload(
+      within(dialog).getByLabelText('Attach photos'),
+      new File(['rug-photo'], 'rug.jpg', { type: 'image/jpeg' }),
+    );
+    await user.click(within(dialog).getByRole('button', { name: 'Start chat' }));
+
+    expect(await within(dialog).findByRole('alert')).toHaveTextContent(
+      "Your chat is open, but we couldn't upload your photos",
+    );
+    expect(screen.queryByTestId('case-route')).not.toBeInTheDocument();
+
+    await user.click(within(dialog).getByRole('button', { name: 'Retry upload' }));
+    expect(await screen.findByTestId('case-route')).toHaveTextContent(`Case route: ${QUICK_CHAT_CASE_ID}`);
+
+    expect(startGuestConversation).toHaveBeenCalledTimes(1);
+    expect(uploadGuestMedia).toHaveBeenCalledTimes(2);
+    const firstUpload = uploadGuestMedia.mock.calls[0]?.[0] as { clientUploadId: string };
+    const secondUpload = uploadGuestMedia.mock.calls[1]?.[0] as { clientUploadId: string };
+    expect(firstUpload.clientUploadId).toBe(secondUpload.clientUploadId);
+  });
+
+  it('lets the guest continue to the opened Quick Chat case without photos if photo upload fails', async () => {
+    const user = userEvent.setup();
+    const responsePayload = StartGuestConversationResponse.parse({
+      conversationId: IDS.conversation,
+      caseId: QUICK_CHAT_CASE_ID,
+      caseReference: 'ARB-1416',
+      message: {
+        id: IDS.message1,
+        author: 'guest',
+        channel: 'chat',
+        body: 'Broken lamp in living room.',
+        seq: 1,
+        createdAt: '2026-11-28T10:35:00+01:00',
+      },
+      replayed: false,
+    });
+    const startGuestConversation = vi.fn().mockResolvedValue(responsePayload);
+    const uploadGuestMedia = vi
+      .fn()
+      .mockRejectedValue(
+        new ApiClientError({ status: 503, code: 'upstream_failed', messageKey: 'errors.upstream_failed', detail: null }),
+      );
+
+    renderPortal({ apiOverrides: { startGuestConversation, uploadGuestMedia } });
+
+    await screen.findByRole('heading', { level: 1, name: 'Lindenhof Balcony 21' });
+    await user.click(screen.getByRole('button', { name: 'Get help' }));
+
+    const dialog = await screen.findByRole('dialog');
+    await user.click(within(dialog).getByRole('tab', { name: /Quick Chat/ }));
+    await user.type(within(dialog).getByRole('textbox', { name: 'How can we help?' }), 'Broken lamp in living room.');
+    await user.upload(
+      within(dialog).getByLabelText('Attach photos'),
+      new File(['lamp-photo'], 'lamp.jpg', { type: 'image/jpeg' }),
+    );
+    await user.click(within(dialog).getByRole('button', { name: 'Start chat' }));
+
+    expect(await within(dialog).findByRole('alert')).toHaveTextContent(
+      "Your chat is open, but we couldn't upload your photos",
+    );
+
+    await user.click(within(dialog).getByRole('button', { name: 'Continue to chat without photos' }));
+    expect(await screen.findByTestId('case-route')).toHaveTextContent(`Case route: ${QUICK_CHAT_CASE_ID}`);
+    expect(startGuestConversation).toHaveBeenCalledTimes(1);
+    expect(uploadGuestMedia).toHaveBeenCalledTimes(1);
   });
 });

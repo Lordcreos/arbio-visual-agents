@@ -1,7 +1,8 @@
 import type { Money, PublicCase, PublicCaseStatus } from '@arbio/contracts';
 import type { ChipTone } from '../../../components/ui/Chip';
 import type { TrackStepState } from '../../../components/ui/StatusTrack';
-import type { TranslationKey } from '../../../i18n';
+import { isTranslationKey, type TranslationKey } from '../../../i18n';
+import { hasExtraTimelineKey } from './case-extras-i18n';
 import { isDelayed, serviceKindKey } from './status-model';
 
 /**
@@ -33,6 +34,40 @@ export interface TrackStepModel {
   readonly code?: string | null;
   readonly expiresAt?: string | null;
   readonly reference?: string | null;
+  /** Number of consecutive duplicate generic updates collapsed into this step (omitted when 1). */
+  readonly repeatCount?: number;
+}
+
+const GENERIC_UPDATE_KEYS = new Set<string>([
+  'guest.timeline.updated',
+  'guest.hero.last_action.updated',
+]);
+
+/** Max gap (ms) for consecutive generic updates on the same track/stage to collapse across a minute boundary. */
+const SAME_STAGE_BURST_MS = 120_000;
+
+/**
+ * Returns true when a timeline summary key renders as the generic "Case updated" fallback rather
+ * than a distinct named milestone (e.g. Case registered, Visit requested, Passed to a person).
+ */
+export function isGenericUpdateKey(key: string): boolean {
+  if (GENERIC_UPDATE_KEYS.has(key)) return true;
+  if (hasExtraTimelineKey(key)) return false;
+  return !isTranslationKey(key);
+}
+
+function shouldCollapseGenericUpdate(
+  prev: { readonly at: string; readonly track: string },
+  curr: { readonly at: string; readonly track: string },
+): boolean {
+  const prevMs = Date.parse(prev.at);
+  const currMs = Date.parse(curr.at);
+  if (!Number.isFinite(prevMs) || !Number.isFinite(currMs)) {
+    return prev.at === curr.at;
+  }
+  const sameMinute = Math.floor(prevMs / 60_000) === Math.floor(currMs / 60_000);
+  if (sameMinute) return true;
+  return prev.track === curr.track && Math.abs(currMs - prevMs) <= SAME_STAGE_BURST_MS;
 }
 
 
@@ -111,13 +146,41 @@ function closingSteps(c: PublicCase): TrackStepModel[] {
 export function repairSteps(c: PublicCase): TrackStepModel[] {
   const timeline = (c.timeline ?? []).filter((item) => item.track !== 'compensation');
   if (timeline.length > 0) {
-    const steps: TrackStepModel[] = timeline.map((item) => ({
-      id: item.id,
-      state: 'done',
-      at: item.at,
-      simulated: item.simulated,
-      text: { key: 'guest.timeline.updated', dynamicKey: item.summary.key, params: item.summary.params },
-    }));
+    const steps: TrackStepModel[] = [];
+    let prevMeta: { readonly at: string; readonly track: string; readonly generic: boolean } | null = null;
+
+    for (const item of timeline) {
+      const generic = isGenericUpdateKey(item.summary.key);
+      if (
+        steps.length > 0 &&
+        prevMeta !== null &&
+        prevMeta.generic &&
+        generic &&
+        shouldCollapseGenericUpdate(prevMeta, item)
+      ) {
+        const lastIndex = steps.length - 1;
+        const prevStep = steps[lastIndex]!;
+        steps[lastIndex] = {
+          ...prevStep,
+          at: item.at,
+          simulated: Boolean(prevStep.simulated || item.simulated),
+          text: { key: 'guest.timeline.updated', dynamicKey: 'guest.timeline.updated', params: {} },
+          repeatCount: (prevStep.repeatCount ?? 1) + 1,
+        };
+        prevMeta = { at: item.at, track: item.track, generic: true };
+        continue;
+      }
+
+      steps.push({
+        id: item.id,
+        state: 'done',
+        at: item.at,
+        simulated: item.simulated,
+        text: { key: 'guest.timeline.updated', dynamicKey: item.summary.key, params: item.summary.params },
+      });
+      prevMeta = { at: item.at, track: item.track, generic };
+    }
+
     if (c.triage.state === 'pending') {
       steps.push({ id: 'triage', state: 'current', at: null, text: { key: 'guest.track.step.triage_pending' } });
     }

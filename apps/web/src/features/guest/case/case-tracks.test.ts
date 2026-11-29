@@ -139,4 +139,105 @@ describe('repair track times (GUEST_STATUS_UX §3.4)', () => {
     expect(steps.some((s) => s.text.dynamicKey === 'x')).toBe(false);
     expect(steps.filter((s) => s.state === 'future').every((s) => s.at === null)).toBe(true);
   });
+
+  it('collapses consecutive duplicate generic "Case updated" steps in the same minute/stage while preserving distinct milestones', () => {
+    const steps = repairSteps(
+      buildPublicCase({
+        status: 'escalated_to_team',
+        triage: { state: 'decided', handledBy: 'staff_team', decidedAt: '2026-11-28T10:01:00+01:00' },
+        timeline: [
+          {
+            id: '0e6f1a2b-3c4d-4e5f-8a9b-0c1d2e3f4a61',
+            seq: 1,
+            track: 'general',
+            at: '2026-11-28T10:00:05+01:00',
+            summary: { key: 'guest.updates.case_created', params: {} },
+          },
+          {
+            id: '0e6f1a2b-3c4d-4e5f-8a9b-0c1d2e3f4a62',
+            seq: 2,
+            track: 'general',
+            at: '2026-11-28T10:01:05+01:00',
+            summary: { key: 'guest.timeline.updated', params: {} },
+          },
+          {
+            id: '0e6f1a2b-3c4d-4e5f-8a9b-0c1d2e3f4a63',
+            seq: 3,
+            track: 'general',
+            at: '2026-11-28T10:01:20+01:00',
+            summary: { key: 'guest.updates.triage_auto_resolve', params: {} },
+          },
+          {
+            id: '0e6f1a2b-3c4d-4e5f-8a9b-0c1d2e3f4a64',
+            seq: 4,
+            track: 'general',
+            at: '2026-11-28T10:01:45+01:00',
+            summary: { key: 'guest.updates.next_update_scheduled', params: {} },
+          },
+          {
+            id: '0e6f1a2b-3c4d-4e5f-8a9b-0c1d2e3f4a65',
+            seq: 5,
+            track: 'repair',
+            at: '2026-11-28T10:01:50+01:00',
+            summary: { key: 'guest.updates.service_requested', params: { kind: 'maintenance' } },
+          },
+          {
+            id: '0e6f1a2b-3c4d-4e5f-8a9b-0c1d2e3f4a66',
+            seq: 6,
+            track: 'general',
+            at: '2026-11-28T10:01:55+01:00',
+            summary: { key: 'guest.updates.escalated_to_team', params: {} },
+          },
+          {
+            id: '0e6f1a2b-3c4d-4e5f-8a9b-0c1d2e3f4a67',
+            seq: 7,
+            track: 'general',
+            at: '2026-11-28T10:15:00+01:00',
+            summary: { key: 'guest.timeline.updated', params: {} },
+          },
+          {
+            id: '0e6f1a2b-3c4d-4e5f-8a9b-0c1d2e3f4a68',
+            seq: 8,
+            track: 'general',
+            at: '2026-11-28T10:30:00+01:00',
+            summary: { key: 'guest.timeline.updated', params: {} },
+          },
+        ],
+      }),
+    );
+
+    const timelineSteps = steps.filter((s) => s.state === 'done');
+    expect(timelineSteps).toHaveLength(6);
+    expect(timelineSteps[0]).toMatchObject({
+      text: { dynamicKey: 'guest.updates.case_created' },
+    });
+    expect(timelineSteps[0]?.repeatCount).toBeUndefined();
+    // The 3 consecutive generic updates at 10:01 collapse into a single entry with repeatCount = 3.
+    expect(timelineSteps[1]).toMatchObject({
+      id: '0e6f1a2b-3c4d-4e5f-8a9b-0c1d2e3f4a62',
+      at: '2026-11-28T10:01:45+01:00',
+      text: { dynamicKey: 'guest.timeline.updated' },
+      repeatCount: 3,
+    });
+    // Distinct milestones in the same minute are preserved untouched.
+    expect(timelineSteps[2]).toMatchObject({
+      text: { dynamicKey: 'guest.updates.service_requested', params: { kind: 'maintenance' } },
+    });
+    expect(timelineSteps[2]?.repeatCount).toBeUndefined();
+    expect(timelineSteps[3]).toMatchObject({
+      text: { dynamicKey: 'guest.updates.escalated_to_team' },
+    });
+    expect(timelineSteps[3]?.repeatCount).toBeUndefined();
+    // Separate generic updates 15 minutes apart stay distinct.
+    expect(timelineSteps[4]).toMatchObject({
+      at: '2026-11-28T10:15:00+01:00',
+      text: { dynamicKey: 'guest.timeline.updated' },
+    });
+    expect(timelineSteps[4]?.repeatCount).toBeUndefined();
+    expect(timelineSteps[5]).toMatchObject({
+      at: '2026-11-28T10:30:00+01:00',
+      text: { dynamicKey: 'guest.timeline.updated' },
+    });
+    expect(timelineSteps[5]?.repeatCount).toBeUndefined();
+  });
 });

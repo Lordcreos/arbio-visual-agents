@@ -1,11 +1,18 @@
-import { render, screen, waitFor, within } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter } from 'react-router';
 import { GuestCaseResponse, GuestUpdatesResponse, ROLE_HOME, SendMessageResponse } from '@arbio/contracts';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { AuthProvider, type AuthClientLike } from '../../../auth/AuthProvider';
 import { I18nProvider } from '../../../i18n';
-import { ApiClientError, type ApiClient } from '../../../lib/api-client';
+import {
+  ApiClientError,
+  GuestCaseMediaListResponse,
+  MAX_PHOTO_BYTES,
+  MediaSignedUrlResponse,
+  MultipartUploadResponse,
+  type ApiClient,
+} from '../../../lib/api-client';
 import { formatTime } from '../../../lib/format';
 import { buildApi, buildPublicCase, IDS } from '../__tests__/fixtures';
 import { GuestCaseView } from './GuestCaseView';
@@ -354,5 +361,387 @@ describe('GuestCaseView live status (GUEST_STATUS_UX UX-AC07/08/09)', () => {
     await waitFor(() => expect(createVoiceSession).toHaveBeenCalledTimes(1));
     expect(bar).toHaveAttribute('data-call-state', 'error');
     expect(within(bar!).getByRole('alert')).toBeInTheDocument();
+  });
+});
+
+function makePhotoFile(name: string, size: number, type: string): File {
+  const file = new File(['photo-bytes'], name, { type, lastModified: 1_700_000_000_000 });
+  Object.defineProperty(file, 'size', { value: size, configurable: true });
+  return file;
+}
+
+const ATTACHMENT_1 = '11111111-1111-4111-8111-111111111111';
+const ATTACHMENT_2 = '22222222-2222-4222-8222-222222222222';
+const EVIDENCE_1 = '33333333-3333-4333-8333-333333333333';
+const SHA_64 = 'a'.repeat(64);
+
+function buildUploadResponse(messageId: string | null = null) {
+  return MultipartUploadResponse.parse({
+    attachments: [
+      {
+        attachmentId: ATTACHMENT_1,
+        targetType: 'case',
+        targetId: IDS.case,
+        messageId,
+        status: 'finalized',
+        mimeType: 'image/jpeg',
+        byteSize: 240_000,
+        sha256: SHA_64,
+        exifStripped: true,
+        createdAt: '2026-11-28T10:11:00.000Z',
+      },
+    ],
+    evidenceIds: [EVIDENCE_1],
+    replayed: false,
+  });
+}
+
+function buildCaseMediaList(count = 1) {
+  const items = [
+    {
+      attachmentId: ATTACHMENT_1,
+      signedUrl: 'https://storage.arbio.test/case-photo-1.jpg',
+      expiresAt: '2026-11-28T11:00:00.000Z',
+      mimeType: 'image/jpeg' as const,
+      byteSize: 240_000,
+      createdAt: '2026-11-28T10:11:00.000Z',
+    },
+    {
+      attachmentId: ATTACHMENT_2,
+      signedUrl: 'https://storage.arbio.test/case-photo-2.png',
+      expiresAt: '2026-11-28T11:00:00.000Z',
+      mimeType: 'image/png' as const,
+      byteSize: 1_200_000,
+      createdAt: '2026-11-28T10:12:00.000Z',
+    },
+  ];
+  return GuestCaseMediaListResponse.parse({
+    caseId: IDS.case,
+    photos: items.slice(0, count),
+  });
+}
+
+describe('GuestCaseView chat photos, gallery & UX polish (WP-W4)', () => {
+  const originalCreateObjectURL = URL.createObjectURL;
+  const originalRevokeObjectURL = URL.revokeObjectURL;
+  let createObjectURLSpy: ReturnType<typeof vi.fn>;
+  let revokeObjectURLSpy: ReturnType<typeof vi.fn>;
+  let blobCounter = 0;
+
+  beforeEach(() => {
+    window.localStorage.clear();
+    blobCounter = 0;
+    createObjectURLSpy = vi.fn(() => `blob:case-photo-${++blobCounter}`);
+    revokeObjectURLSpy = vi.fn();
+    Object.defineProperty(URL, 'createObjectURL', {
+      value: createObjectURLSpy,
+      configurable: true,
+      writable: true,
+    });
+    Object.defineProperty(URL, 'revokeObjectURL', {
+      value: revokeObjectURLSpy,
+      configurable: true,
+      writable: true,
+    });
+  });
+
+  afterEach(() => {
+    Object.defineProperty(URL, 'createObjectURL', {
+      value: originalCreateObjectURL,
+      configurable: true,
+      writable: true,
+    });
+    Object.defineProperty(URL, 'revokeObjectURL', {
+      value: originalRevokeObjectURL,
+      configurable: true,
+      writable: true,
+    });
+  });
+
+  it('attaches photos via file picker, drag-and-drop & paste, revokes blob URLs, and supports quick-reply chips', async () => {
+    const user = userEvent.setup();
+    const listGuestCaseMedia = vi.fn().mockResolvedValue(buildCaseMediaList(0));
+    renderCase(apiFor(caseResponse({ status: 'being_handled' }), { listGuestCaseMedia }));
+
+    await screen.findByRole('article', { name: 'Your case pass' });
+
+    // Quick-reply chips appear on an open case and populate composer without auto-sending.
+    const quickGroup = screen.getByRole('group', { name: 'Quick replies' });
+    await user.click(within(quickGroup).getByRole('button', { name: "I'd like to speak with a person" }));
+    const composer = screen.getByRole('textbox', { name: 'Message' }) as HTMLTextAreaElement;
+    expect(composer.value).toBe("I'd like to speak with a person");
+
+    // File picker attaches a photo and creates a blob preview URL.
+    const input = screen.getByLabelText('Attach photos to message') as HTMLInputElement;
+    const picked = makePhotoFile('boiler.jpg', 240_000, 'image/jpeg');
+    fireEvent.change(input, { target: { files: [picked] } });
+
+    expect(await screen.findByAltText('boiler.jpg')).toHaveAttribute('src', 'blob:case-photo-1');
+    expect(document.querySelector('[data-pending-photo-count]')).toHaveTextContent('1/5');
+
+    // Drag-and-drop attaches a second photo and highlights the dropzone.
+    const dropzone = document.querySelector('[data-composer-dropzone]') as HTMLElement;
+    const dropped = makePhotoFile('valve.png', 180_000, 'image/png');
+    fireEvent.dragEnter(dropzone, { dataTransfer: { files: [dropped] } });
+    expect(dropzone).toHaveAttribute('data-drag-active', 'true');
+    fireEvent.drop(dropzone, { dataTransfer: { files: [dropped] } });
+    expect(dropzone).toHaveAttribute('data-drag-active', 'false');
+
+    expect(await screen.findByAltText('valve.png')).toHaveAttribute('src', 'blob:case-photo-2');
+    expect(document.querySelector('[data-pending-photo-count]')).toHaveTextContent('2/5');
+
+    // Clipboard paste attaches a third photo.
+    const pasted = makePhotoFile('gauge.webp', 95_000, 'image/webp');
+    fireEvent.paste(composer, {
+      clipboardData: {
+        items: [{ kind: 'file', getAsFile: () => pasted }],
+        files: [pasted],
+      },
+    });
+    expect(await screen.findByAltText('gauge.webp')).toHaveAttribute('src', 'blob:case-photo-3');
+    expect(document.querySelector('[data-pending-photo-count]')).toHaveTextContent('3/5');
+
+    // Removing a pending photo immediately revokes its blob URL.
+    await user.click(screen.getByRole('button', { name: 'Remove boiler.jpg' }));
+    expect(screen.queryByAltText('boiler.jpg')).not.toBeInTheDocument();
+    expect(revokeObjectURLSpy).toHaveBeenCalledWith('blob:case-photo-1');
+    expect(document.querySelector('[data-pending-photo-count]')).toHaveTextContent('2/5');
+  });
+
+  it('sends text + photo in order (sendGuestMessage then uploadGuestMedia with messageId) and retries failed uploads idempotently', async () => {
+    const user = userEvent.setup();
+    const echo = SendMessageResponse.parse({
+      replayed: false,
+      message: {
+        id: IDS.message3,
+        author: 'guest',
+        channel: 'chat',
+        body: 'Here is the leak under the sink.',
+        seq: 3,
+        createdAt: '2026-11-28T10:11:00+01:00',
+      },
+    });
+    const sendGuestMessage = vi.fn().mockResolvedValue(echo);
+    const uploadGuestMedia = vi
+      .fn()
+      .mockRejectedValueOnce(new ApiClientError({ status: 503, code: 'upstream_failed', messageKey: 'errors.upstream_failed', detail: null }))
+      .mockResolvedValueOnce(buildUploadResponse(IDS.message3));
+    const listGuestCaseMedia = vi
+      .fn()
+      .mockResolvedValueOnce(buildCaseMediaList(0))
+      .mockResolvedValue(buildCaseMediaList(1));
+
+    renderCase(
+      apiFor(caseResponse({ status: 'being_handled' }), {
+        sendGuestMessage,
+        uploadGuestMedia,
+        listGuestCaseMedia,
+      }),
+    );
+
+    await screen.findByRole('article', { name: 'Your case pass' });
+
+    const file = makePhotoFile('sink-leak.jpg', 240_000, 'image/jpeg');
+    fireEvent.change(screen.getByLabelText('Attach photos to message'), { target: { files: [file] } });
+    await screen.findByAltText('sink-leak.jpg');
+
+    await user.type(screen.getByRole('textbox', { name: 'Message' }), 'Here is the leak under the sink.');
+    await user.click(screen.getByRole('button', { name: 'Send' }));
+
+    await waitFor(() => expect(sendGuestMessage).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(uploadGuestMedia).toHaveBeenCalledTimes(1));
+
+    const firstUploadArg = uploadGuestMedia.mock.calls[0]?.[0] as {
+      targetType: string;
+      targetId: string;
+      messageId?: string | null;
+      files: File[];
+      clientUploadId: string;
+    };
+    expect(firstUploadArg.targetType).toBe('case');
+    expect(firstUploadArg.targetId).toBe(IDS.case);
+    expect(firstUploadArg.messageId).toBe(IDS.message3);
+    expect(firstUploadArg.files).toEqual([file]);
+
+    // Honest partial error surfaced with Retry upload button.
+    const alert = await screen.findByRole('alert');
+    expect(alert).toHaveTextContent('Your message was sent, but the photos could not be uploaded.');
+    await user.click(screen.getByRole('button', { name: 'Retry upload' }));
+
+    await waitFor(() => expect(uploadGuestMedia).toHaveBeenCalledTimes(2));
+    // Text message must NOT be sent twice; retry reuses the same clientUploadId & messageId.
+    expect(sendGuestMessage).toHaveBeenCalledTimes(1);
+    const secondUploadArg = uploadGuestMedia.mock.calls[1]?.[0] as {
+      messageId?: string | null;
+      clientUploadId: string;
+    };
+    expect(secondUploadArg.clientUploadId).toBe(firstUploadArg.clientUploadId);
+    expect(secondUploadArg.messageId).toBe(IDS.message3);
+
+    // Pending strip clears and case gallery refreshes with the newly uploaded photo.
+    await waitFor(() => expect(document.querySelector('[data-pending-photos]')).toBeNull());
+    const gallery = await screen.findByRole('list', { name: 'Case photos' });
+    expect(within(gallery).getByRole('button', { name: 'Inspect photo 1 of 1' })).toBeInTheDocument();
+  });
+
+  it('allows photo-only uploads without text, shows uploading state, and refreshes the gallery', async () => {
+    const user = userEvent.setup();
+    let resolveUpload: (value: ReturnType<typeof buildUploadResponse>) => void = () => undefined;
+    const uploadGuestMedia = vi.fn().mockImplementation(
+      () =>
+        new Promise((resolve) => {
+          resolveUpload = resolve;
+        }),
+    );
+    const listGuestCaseMedia = vi
+      .fn()
+      .mockResolvedValueOnce(buildCaseMediaList(0))
+      .mockResolvedValue(buildCaseMediaList(1));
+
+    renderCase(
+      apiFor(caseResponse({ status: 'being_handled' }), {
+        uploadGuestMedia,
+        listGuestCaseMedia,
+      }),
+    );
+
+    await screen.findByRole('article', { name: 'Your case pass' });
+
+    const sendButton = screen.getByRole('button', { name: 'Send' });
+    expect(sendButton).toBeDisabled();
+
+    const file = makePhotoFile('radiator.jpg', 240_000, 'image/jpeg');
+    fireEvent.change(screen.getByLabelText('Attach photos to message'), { target: { files: [file] } });
+    await screen.findByAltText('radiator.jpg');
+
+    expect(sendButton).toBeEnabled();
+    await user.click(sendButton);
+
+    expect(await screen.findByText('Uploading photos…')).toBeInTheDocument();
+    expect(uploadGuestMedia).toHaveBeenCalledTimes(1);
+    const uploadArg = uploadGuestMedia.mock.calls[0]?.[0] as {
+      targetType: string;
+      targetId: string;
+      messageId?: string | null;
+      files: File[];
+      clientUploadId: string;
+    };
+    expect(uploadArg.targetType).toBe('case');
+    expect(uploadArg.targetId).toBe(IDS.case);
+    expect(uploadArg.messageId).toBeUndefined();
+    expect(uploadArg.files).toEqual([file]);
+    expect(uploadArg.clientUploadId.length).toBeGreaterThan(0);
+
+    resolveUpload(buildUploadResponse(null));
+
+    await waitFor(() => expect(screen.queryByText('Uploading photos…')).not.toBeInTheDocument());
+    expect(await screen.findByRole('list', { name: 'Case photos' })).toBeInTheDocument();
+  });
+
+  it('renders uploaded photos from listGuestCaseMedia inside the Case Pass with lightbox zoom and signed-URL refresh', async () => {
+    const user = userEvent.setup();
+    const listGuestCaseMedia = vi.fn().mockResolvedValue(buildCaseMediaList(2));
+    const getGuestMediaUrl = vi.fn().mockResolvedValue(
+      MediaSignedUrlResponse.parse({
+        attachmentId: ATTACHMENT_1,
+        signedUrl: 'https://storage.arbio.test/case-photo-1-refreshed.jpg',
+        expiresAt: '2026-11-28T12:00:00.000Z',
+        expiresInSeconds: 300,
+        mimeType: 'image/jpeg',
+      }),
+    );
+
+    renderCase(
+      apiFor(
+        caseResponse({
+          status: 'being_handled',
+          unitName: 'Lindenhof Balcony 21 · Prenzlauer Berg',
+          timeline: [
+            {
+              id: '0e6f1a2b-3c4d-4e5f-8a9b-0c1d2e3f4a71',
+              seq: 1,
+              track: 'general',
+              at: '2026-11-28T10:00:05+01:00',
+              summary: { key: 'guest.updates.case_created', params: {} },
+            },
+            {
+              id: '0e6f1a2b-3c4d-4e5f-8a9b-0c1d2e3f4a72',
+              seq: 2,
+              track: 'general',
+              at: '2026-11-28T10:01:10+01:00',
+              summary: { key: 'guest.timeline.updated', params: {} },
+            },
+            {
+              id: '0e6f1a2b-3c4d-4e5f-8a9b-0c1d2e3f4a73',
+              seq: 3,
+              track: 'general',
+              at: '2026-11-28T10:01:30+01:00',
+              summary: { key: 'guest.timeline.updated', params: {} },
+            },
+          ],
+        }),
+        { listGuestCaseMedia, getGuestMediaUrl },
+      ),
+    );
+
+    const pass = await screen.findByRole('article', { name: 'Your case pass' });
+    // Header renders the title, wrapping apartment name, and reference badge cleanly without collision.
+    const header = pass.querySelector('[data-case-pass-header]') as HTMLElement;
+    expect(within(header).getByRole('heading', { level: 2, name: 'Case pass' })).toBeInTheDocument();
+    expect(within(header).getByText('Lindenhof Balcony 21 · Prenzlauer Berg')).toBeInTheDocument();
+    expect(within(header).getByText('AV-2611-0281')).toBeInTheDocument();
+
+    // Collapsed consecutive generic updates display cleanly as "Case updated (×2)".
+    expect(within(pass).getByText('Case updated (×2)')).toBeInTheDocument();
+
+    // Gallery section loads and opens the PhotoLightbox on click.
+    const gallery = await within(pass).findByRole('list', { name: 'Case photos' });
+    expect(within(pass).getByText('2/5')).toBeInTheDocument();
+
+    // Expired thumbnail auto-refreshes signed URL via api.getGuestMediaUrl.
+    fireEvent.error(within(gallery).getByAltText('Case photo 1'));
+    await waitFor(() => expect(getGuestMediaUrl).toHaveBeenCalledWith(ATTACHMENT_1));
+    await waitFor(() =>
+      expect(within(gallery).getByAltText('Case photo 1')).toHaveAttribute(
+        'src',
+        'https://storage.arbio.test/case-photo-1-refreshed.jpg',
+      ),
+    );
+
+    await user.click(within(gallery).getByRole('button', { name: 'Inspect photo 1 of 2' }));
+    const dialog = screen.getByRole('dialog');
+    expect(dialog).toHaveAttribute('aria-modal', 'true');
+    expect(within(dialog).getByText('1 / 2')).toBeInTheDocument();
+  });
+
+  it('surfaces localized validation errors for unsupported MIME types, oversized files (> 8 MiB), and > 5 total photos', async () => {
+    const listGuestCaseMedia = vi.fn().mockResolvedValue(buildCaseMediaList(2));
+    renderCase(apiFor(caseResponse({ status: 'being_handled' }), { listGuestCaseMedia }));
+
+    const pass = await screen.findByRole('article', { name: 'Your case pass' });
+    await within(pass).findByRole('list', { name: 'Case photos' });
+
+    const input = screen.getByLabelText('Attach photos to message');
+    const badMime = makePhotoFile('receipt.pdf', 12_000, 'application/pdf');
+    const huge = makePhotoFile('4k-raw.jpg', MAX_PHOTO_BYTES + 1024, 'image/jpeg');
+    const valid1 = makePhotoFile('ok-1.jpg', 100_000, 'image/jpeg');
+    const valid2 = makePhotoFile('ok-2.jpg', 100_000, 'image/jpeg');
+    const valid3 = makePhotoFile('ok-3.jpg', 100_000, 'image/jpeg');
+    const overflow = makePhotoFile('extra-6th.jpg', 100_000, 'image/jpeg');
+
+    fireEvent.change(input, { target: { files: [badMime, huge, valid1, valid2, valid3, overflow] } });
+
+    const validationAlert = await screen.findByRole('alert');
+    expect(validationAlert).toHaveTextContent('receipt.pdf is not a supported format (JPG, PNG, WebP, or HEIC).');
+    expect(validationAlert).toHaveTextContent('4k-raw.jpg exceeds the 8 MB limit.');
+    expect(validationAlert).toHaveTextContent('You can attach up to 5 photos total.');
+
+    // Only the 3 slots remaining (2 existing + 3 pending = 5/5) were accepted.
+    expect(screen.getByAltText('ok-1.jpg')).toBeInTheDocument();
+    expect(screen.getByAltText('ok-2.jpg')).toBeInTheDocument();
+    expect(screen.getByAltText('ok-3.jpg')).toBeInTheDocument();
+    expect(screen.queryByAltText('extra-6th.jpg')).not.toBeInTheDocument();
+    expect(document.querySelector('[data-pending-photo-count]')).toHaveTextContent('5/5');
+    expect(screen.getByRole('button', { name: 'Photo limit reached (5/5)' })).toBeDisabled();
   });
 });

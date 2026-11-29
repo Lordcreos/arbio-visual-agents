@@ -167,6 +167,7 @@ export function GuestPortal() {
   const [assistantOpen, setAssistantOpen] = useState(false);
   const [assistantTab, setAssistantTab] = useState<HelpAssistantTab>('guided');
   const [intakeFlowKey, setIntakeFlowKey] = useState(0);
+  const [initialCategory, setInitialCategory] = useState<IntakeCategory | null>(null);
   const [quickChatPrefill, setQuickChatPrefill] = useState('');
   const [quickChatUrgent, setQuickChatUrgent] = useState(false);
 
@@ -230,23 +231,29 @@ export function GuestPortal() {
     setQuickChatPrefill(options?.quickChatText ?? '');
     setQuickChatUrgent(Boolean(options?.urgent));
 
-    if (nextTab === 'guided' && (options?.urgent || (options?.category && catalog))) {
-      const reducer = createIntakeReducer(catalog);
-      const nextState = options.urgent
-        ? reducer(INITIAL_INTAKE_STATE, { type: 'urgent' })
-        : options.category
-          ? reducer(INITIAL_INTAKE_STATE, { type: 'select_category', category: options.category })
-          : INITIAL_INTAKE_STATE;
-      writeStoredDraft(reservation.reservationId, {
-        meta: {
-          intakeId: globalThis.crypto.randomUUID(),
-          intakeVersion: 0,
-          savedSignature: null,
-          clientRequestId: null,
-        },
-        state: nextState,
-      });
-      setIntakeFlowKey((k) => k + 1);
+    if (nextTab === 'guided') {
+      if (options?.urgent) {
+        setInitialCategory(null);
+        const reducer = createIntakeReducer(catalog);
+        const nextState = reducer(INITIAL_INTAKE_STATE, { type: 'urgent' });
+        writeStoredDraft(reservation.reservationId, {
+          meta: {
+            intakeId: globalThis.crypto.randomUUID(),
+            intakeVersion: 0,
+            savedSignature: null,
+            clientRequestId: null,
+          },
+          state: nextState,
+        });
+        setIntakeFlowKey((k) => k + 1);
+      } else if (options?.category) {
+        setInitialCategory(options.category);
+        setIntakeFlowKey((k) => k + 1);
+      } else {
+        setInitialCategory(null);
+      }
+    } else {
+      setInitialCategory(null);
     }
 
     setAssistantOpen(true);
@@ -277,6 +284,7 @@ export function GuestPortal() {
                       pressed={r.reservationId === reservation.reservationId}
                       onClick={() => {
                         setSelectedId(r.reservationId);
+                        setInitialCategory(null);
                         setAssistantOpen(false);
                       }}
                     >
@@ -350,7 +358,12 @@ export function GuestPortal() {
         open={assistantOpen}
         onClose={() => setAssistantOpen(false)}
         activeTab={assistantTab}
-        onTabChange={setAssistantTab}
+        onTabChange={(nextTab) => {
+          setAssistantTab(nextTab);
+          if (nextTab === 'quick-chat') {
+            setInitialCategory(null);
+          }
+        }}
         api={apiClient}
         catalog={catalog}
         catalogFailed={data.catalog.status === 'error'}
@@ -358,15 +371,18 @@ export function GuestPortal() {
         reservation={reservation}
         guestName={guestDisplayName}
         intakeFlowKey={intakeFlowKey}
+        initialCategory={initialCategory}
         initialQuickChatText={quickChatPrefill}
         initialQuickChatUrgent={quickChatUrgent}
         onIntakeSubmitted={(response, channel) => {
+          setInitialCategory(null);
           setAssistantOpen(false);
           void navigate(
             `/guest/case/${encodeURIComponent(response.caseId)}${channel === 'voice' ? '?channel=voice' : ''}`,
           );
         }}
         onQuickChatStarted={(caseId) => {
+          setInitialCategory(null);
           setAssistantOpen(false);
           void navigate(`/guest/case/${encodeURIComponent(caseId)}`);
         }}

@@ -1,6 +1,18 @@
-import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent, type ReactNode } from 'react';
+import {
+  useEffect,
+  useId,
+  useRef,
+  useState,
+  type ChangeEvent,
+  type ClipboardEvent,
+  type DragEvent,
+  type FormEvent,
+  type KeyboardEvent,
+  type ReactNode,
+} from 'react';
+import { AlertCircle, Camera, Clock, ImagePlus, UserRound, X } from 'lucide-react';
 import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
-import type { PublicMessage } from '@arbio/contracts';
+import type { PublicMessage, UiLocale } from '@arbio/contracts';
 import { Badge } from '../../../components/ui/badge';
 import { Button } from '../../../components/ui/Button';
 import {
@@ -14,15 +26,67 @@ import { useI18n } from '../../../i18n';
 import { ApiClientError, type ApiClient } from '../../../lib/api-client';
 import { cn } from '../../../lib/cn';
 import { formatTime } from '../../../lib/format';
+import {
+  extractFilesFromClipboard,
+  formatPhotoSize,
+  MAX_PHOTO_BYTES,
+  MAX_PHOTOS_PER_TARGET,
+  PHOTO_INPUT_ACCEPT,
+  PHOTO_VALIDATION_ERROR_CODES,
+  validatePhotoFiles,
+  type PhotoValidationRejection,
+} from '../../media';
 import { HeadphonesIcon, InfoIcon, SendIcon, SparklesIcon } from '../intake/CategoryIcon';
+import { tCaseExtra } from './case-extras-i18n';
 
 const MAX_BODY = 4000;
+const MAX_SIZE_MB = Math.max(1, Math.round(MAX_PHOTO_BYTES / (1024 * 1024)));
 
 interface LocalMessage {
   readonly clientMessageId: string;
   readonly body: string;
   readonly status: 'sending' | 'failed';
   readonly errorKey: string | null;
+}
+
+interface PhotoUploadState {
+  readonly status: 'uploading' | 'failed';
+  readonly files: readonly File[];
+  readonly clientUploadId: string;
+  readonly messageId: string | null;
+  readonly textAlreadySent: boolean;
+  readonly errorKey: string | null;
+}
+
+function safeCreateObjectUrl(file: File): string | null {
+  if (typeof URL === 'undefined' || typeof URL.createObjectURL !== 'function') {
+    return null;
+  }
+  return URL.createObjectURL(file);
+}
+
+function safeRevokeObjectUrl(url: string): void {
+  if (typeof URL !== 'undefined' && typeof URL.revokeObjectURL === 'function') {
+    URL.revokeObjectURL(url);
+  }
+}
+
+function formatPhotoRejection(locale: UiLocale, rejection: PhotoValidationRejection): string {
+  const params = {
+    name: rejection.fileName,
+    maxFiles: MAX_PHOTOS_PER_TARGET,
+    maxSizeMb: MAX_SIZE_MB,
+  };
+  switch (rejection.code) {
+    case PHOTO_VALIDATION_ERROR_CODES.UNSUPPORTED_TYPE:
+      return tCaseExtra(locale, 'photo.error_unsupported_type', params);
+    case PHOTO_VALIDATION_ERROR_CODES.FILE_TOO_LARGE:
+      return tCaseExtra(locale, 'photo.error_too_large', params);
+    case PHOTO_VALIDATION_ERROR_CODES.EMPTY_FILE:
+      return tCaseExtra(locale, 'photo.error_empty_file', params);
+    case PHOTO_VALIDATION_ERROR_CODES.TOO_MANY_FILES:
+      return tCaseExtra(locale, 'photo.error_too_many_files', params);
+  }
 }
 
 /** Server messages win; the API's echo of our send is merged by id (no duplicates on refetch). */
@@ -34,9 +98,14 @@ export function mergeMessages(server: readonly PublicMessage[], echoed: readonly
 
 export interface ConversationPanelProps {
   readonly api: ApiClient;
+  readonly caseId: string;
   readonly conversationId: string;
   readonly messages: readonly PublicMessage[];
   readonly humanInControl: boolean;
+  /** Whether the case is still open (shows quick-reply chips above the composer). */
+  readonly isCaseOpen?: boolean;
+  /** Number of photos already persisted on this case (enforces the 5-photo cap). */
+  readonly existingPhotoCount?: number;
   /** Real persisted waiting state (never a decorative loop); null when not waiting. */
   readonly waitingStatus?: string | null;
   /** True while Concierge is actively triaging or replying to the guest's latest message. */
@@ -46,38 +115,207 @@ export interface ConversationPanelProps {
   /** Optional docked Browser Call Bar rendered cleanly at the top of the conversation card. */
   readonly callBar?: ReactNode;
   readonly onSent: () => void;
+  readonly onPhotosUploaded?: () => void;
 }
 
 export function ConversationPanel({
   api,
+  caseId,
   conversationId,
   messages,
   humanInControl,
+  isCaseOpen = true,
+  existingPhotoCount = 0,
   waitingStatus = null,
   activeProcessing = false,
   emptyNotice = null,
   callBar = null,
   onSent,
+  onPhotosUploaded,
 }: ConversationPanelProps) {
   const { t, tDynamic, locale } = useI18n();
   const reduceMotion = useReducedMotion();
+  const fileInputId = useId();
   const [draft, setDraft] = useState('');
   const [echoed, setEchoed] = useState<PublicMessage[]>([]);
   const [local, setLocal] = useState<LocalMessage[]>([]);
+  const [pendingFiles, setPendingFiles] = useState<File[]>([]);
+  const [previewUrls, setPreviewUrls] = useState<ReadonlyMap<File, string>>(() => new Map());
+  const [photoValidationErrors, setPhotoValidationErrors] = useState<string[]>([]);
+  const [photoUpload, setPhotoUpload] = useState<PhotoUploadState | null>(null);
+  const [isDragging, setIsDragging] = useState(false);
+
   const logRef = useRef<HTMLOListElement | null>(null);
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const textareaRef = useRef<HTMLTextAreaElement | null>(null);
+  const dragDepthRef = useRef(0);
+  const objectUrlsRef = useRef<Map<File, string>>(new Map());
   const skipEnterIdsRef = useRef<Set<string> | null>(null);
   if (skipEnterIdsRef.current === null) skipEnterIdsRef.current = new Set(messages.map((m) => m.id));
 
   const merged = mergeMessages(messages, echoed);
   const hasSending = local.some((m) => m.status === 'sending');
+  const isUploadingPhotos = photoUpload?.status === 'uploading';
   const showTypingBubble = !humanInControl && (activeProcessing || hasSending);
   const count = merged.length + local.length + (showTypingBubble ? 1 : 0);
+
+  const safeExistingCount = Math.max(0, existingPhotoCount);
+  const totalPhotoCount = safeExistingCount + pendingFiles.length;
+  const isAtPhotoLimit = totalPhotoCount >= MAX_PHOTOS_PER_TARGET;
+  const canAttachMore = !isUploadingPhotos && !isAtPhotoLimit;
+  const canSend = !isUploadingPhotos && (draft.trim().length > 0 || pendingFiles.length > 0);
+
+  // Keep blob preview URLs in sync with pending files and revoke any removed entries immediately.
+  useEffect(() => {
+    const map = objectUrlsRef.current;
+    const activeSet = new Set(pendingFiles);
+    let changed = false;
+
+    for (const [trackedFile, url] of map.entries()) {
+      if (!activeSet.has(trackedFile)) {
+        safeRevokeObjectUrl(url);
+        map.delete(trackedFile);
+        changed = true;
+      }
+    }
+
+    for (const file of pendingFiles) {
+      if (!map.has(file)) {
+        const url = safeCreateObjectUrl(file);
+        if (url !== null) {
+          map.set(file, url);
+          changed = true;
+        }
+      }
+    }
+
+    if (changed) {
+      setPreviewUrls(new Map(map));
+    }
+  }, [pendingFiles]);
+
+  // Revoke all remaining blob URLs on unmount to prevent memory leaks.
+  useEffect(() => {
+    const map = objectUrlsRef.current;
+    return () => {
+      for (const url of map.values()) {
+        safeRevokeObjectUrl(url);
+      }
+      map.clear();
+    };
+  }, []);
 
   useEffect(() => {
     const log = logRef.current;
     if (!log || typeof log.scrollTo !== 'function') return;
     log.scrollTo({ top: log.scrollHeight, behavior: reduceMotion ? 'auto' : 'smooth' });
   }, [count, waitingStatus, reduceMotion]);
+
+  const addCandidateFiles = (incoming: readonly File[] | FileList) => {
+    if (isUploadingPhotos) return;
+    const result = validatePhotoFiles(incoming, safeExistingCount + pendingFiles.length);
+
+    if (result.rejected.length > 0) {
+      const seen = new Set<string>();
+      const notices: string[] = [];
+      for (const rejection of result.rejected) {
+        const text = formatPhotoRejection(locale, rejection);
+        if (!seen.has(text)) {
+          seen.add(text);
+          notices.push(text);
+        }
+      }
+      setPhotoValidationErrors(notices);
+    } else if (result.accepted.length > 0) {
+      setPhotoValidationErrors([]);
+    }
+
+    if (result.accepted.length > 0) {
+      setPendingFiles((current) => [...current, ...result.accepted]);
+      setPhotoUpload((current) => (current?.status === 'failed' ? null : current));
+    }
+  };
+
+  const handleOpenFilePicker = () => {
+    if (!canAttachMore) return;
+    fileInputRef.current?.click();
+  };
+
+  const handleFileInputChange = (event: ChangeEvent<HTMLInputElement>) => {
+    const selected = event.target.files;
+    if (selected && selected.length > 0) {
+      addCandidateFiles(selected);
+    }
+    // Reset input so picking the same file again after removing it triggers onChange.
+    event.target.value = '';
+  };
+
+  const handleRemovePendingFile = (indexToRemove: number) => {
+    if (isUploadingPhotos) return;
+    const removed = pendingFiles[indexToRemove];
+    if (removed) {
+      const existingUrl = objectUrlsRef.current.get(removed);
+      if (existingUrl) {
+        safeRevokeObjectUrl(existingUrl);
+        objectUrlsRef.current.delete(removed);
+        setPreviewUrls(new Map(objectUrlsRef.current));
+      }
+    }
+    setPendingFiles((current) => current.filter((_file, index) => index !== indexToRemove));
+    setPhotoValidationErrors([]);
+    setPhotoUpload((current) => (current?.status === 'failed' ? null : current));
+  };
+
+  const handleDragEnter = (event: DragEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    if (!canAttachMore) return;
+    dragDepthRef.current += 1;
+    setIsDragging(true);
+  };
+
+  const handleDragOver = (event: DragEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    if (!canAttachMore) return;
+    event.dataTransfer.dropEffect = 'copy';
+  };
+
+  const handleDragLeave = (event: DragEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    dragDepthRef.current = Math.max(0, dragDepthRef.current - 1);
+    if (dragDepthRef.current === 0) {
+      setIsDragging(false);
+    }
+  };
+
+  const handleDrop = (event: DragEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    dragDepthRef.current = 0;
+    setIsDragging(false);
+    if (!canAttachMore) return;
+    const dropped = event.dataTransfer.files;
+    if (dropped && dropped.length > 0) {
+      addCandidateFiles(dropped);
+    }
+  };
+
+  const handlePaste = (event: ClipboardEvent<HTMLFormElement>) => {
+    if (!canAttachMore) return;
+    const pastedFiles = extractFilesFromClipboard(event.clipboardData);
+    if (pastedFiles.length > 0) {
+      event.preventDefault();
+      addCandidateFiles(pastedFiles);
+    }
+  };
+
+  const populateQuickReply = (text: string) => {
+    setDraft(text);
+    requestAnimationFrame(() => {
+      const el = textareaRef.current;
+      if (!el) return;
+      el.focus();
+      el.setSelectionRange(text.length, text.length);
+    });
+  };
 
   async function deliver(message: LocalMessage): Promise<void> {
     setLocal((items) =>
@@ -105,12 +343,119 @@ export function ConversationPanel({
     }
   }
 
+  async function uploadPhotoBatch(batch: PhotoUploadState): Promise<void> {
+    const uploadingState: PhotoUploadState = {
+      ...batch,
+      status: 'uploading',
+      errorKey: null,
+    };
+    setPhotoUpload(uploadingState);
+    try {
+      await api.uploadGuestMedia({
+        targetType: 'case',
+        targetId: caseId,
+        ...(batch.messageId ? { messageId: batch.messageId } : {}),
+        files: batch.files,
+        clientUploadId: batch.clientUploadId,
+      });
+      setPhotoUpload(null);
+      setPendingFiles([]);
+      onPhotosUploaded?.();
+      onSent();
+    } catch (err) {
+      const errorKey = err instanceof ApiClientError ? err.messageKey : null;
+      setPhotoUpload({ ...uploadingState, status: 'failed', errorKey });
+      if (batch.textAlreadySent) {
+        onSent();
+      }
+    }
+  }
+
+  async function deliverTextThenPhotos(message: LocalMessage, uploadBatch: PhotoUploadState): Promise<void> {
+    setPhotoUpload(uploadBatch);
+    setLocal((items) =>
+      items.some((m) => m.clientMessageId === message.clientMessageId)
+        ? items.map((m) => (m.clientMessageId === message.clientMessageId ? { ...m, status: 'sending', errorKey: null } : m))
+        : [...items, message],
+    );
+    try {
+      const response = await api.sendGuestMessage(conversationId, {
+        body: message.body,
+        channel: 'chat',
+        clientMessageId: message.clientMessageId,
+      });
+      skipEnterIdsRef.current?.add(response.message.id);
+      setEchoed((items) => [...items, response.message]);
+      setLocal((items) => items.filter((m) => m.clientMessageId !== message.clientMessageId));
+      await uploadPhotoBatch({
+        ...uploadBatch,
+        messageId: response.message.id,
+        textAlreadySent: true,
+      });
+    } catch (err) {
+      const errorKey = err instanceof ApiClientError ? err.messageKey : null;
+      setPhotoUpload(null);
+      setLocal((items) =>
+        items.map((m) => (m.clientMessageId === message.clientMessageId ? { ...m, status: 'failed', errorKey } : m)),
+      );
+    }
+  }
+
   const submit = (event?: FormEvent) => {
     event?.preventDefault();
+    if (isUploadingPhotos) return;
     const body = draft.trim();
-    if (!body) return;
+    const filesToSend = pendingFiles;
+    if (!body && filesToSend.length === 0) return;
+
+    setPhotoValidationErrors([]);
+
+    if (body && filesToSend.length === 0) {
+      setDraft('');
+      void deliver({ clientMessageId: globalThis.crypto.randomUUID(), body, status: 'sending', errorKey: null });
+      return;
+    }
+
+    const sameFailedBatch =
+      photoUpload?.status === 'failed' &&
+      photoUpload.files.length === filesToSend.length &&
+      photoUpload.files.every((file, idx) => file === filesToSend[idx]);
+
+    if (!body && filesToSend.length > 0) {
+      void uploadPhotoBatch(
+        sameFailedBatch
+          ? photoUpload
+          : {
+              status: 'uploading',
+              files: [...filesToSend],
+              clientUploadId: globalThis.crypto.randomUUID(),
+              messageId: null,
+              textAlreadySent: false,
+              errorKey: null,
+            },
+      );
+      return;
+    }
+
     setDraft('');
-    void deliver({ clientMessageId: globalThis.crypto.randomUUID(), body, status: 'sending', errorKey: null });
+    const clientMessageId = globalThis.crypto.randomUUID();
+    const clientUploadId = sameFailedBatch ? photoUpload.clientUploadId : globalThis.crypto.randomUUID();
+    void deliverTextThenPhotos(
+      { clientMessageId, body, status: 'sending', errorKey: null },
+      {
+        status: 'uploading',
+        files: [...filesToSend],
+        clientUploadId,
+        messageId: null,
+        textAlreadySent: false,
+        errorKey: null,
+      },
+    );
+  };
+
+  const retryPhotoUpload = () => {
+    if (!photoUpload || photoUpload.status !== 'failed') return;
+    void uploadPhotoBatch(photoUpload);
   };
 
   const onKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
@@ -119,6 +464,18 @@ export function ConversationPanel({
       submit();
     }
   };
+
+  const attachLabel = isAtPhotoLimit
+    ? tCaseExtra(locale, 'photo.attach_button_limit', {
+        count: totalPhotoCount,
+        max: MAX_PHOTOS_PER_TARGET,
+      })
+    : tCaseExtra(locale, 'photo.attach_button');
+
+  const pendingCounter = tCaseExtra(locale, 'photo.counter', {
+    count: totalPhotoCount,
+    max: MAX_PHOTOS_PER_TARGET,
+  });
 
   const enter = (id: string, system = false) =>
     reduceMotion || skipEnterIdsRef.current?.has(id)
@@ -383,26 +740,274 @@ export function ConversationPanel({
         )}
       </AnimatePresence>
 
-      {/* Sleek Pill Composer with cobalt Send icon button */}
-      <form onSubmit={submit} className="border-t border-border/80 bg-surface-raised p-3 sm:px-4 sm:py-3.5">
+      {/* Composer area with Quick-Reply Chips, drag-and-drop & clipboard paste photo attachments */}
+      <form
+        onSubmit={submit}
+        onDragEnter={handleDragEnter}
+        onDragOver={handleDragOver}
+        onDragLeave={handleDragLeave}
+        onDrop={handleDrop}
+        onPaste={handlePaste}
+        data-composer-dropzone
+        data-drag-active={isDragging ? 'true' : 'false'}
+        className={cn(
+          'flex flex-col gap-2.5 border-t bg-surface-raised p-3 transition-[border-color,background-color,box-shadow] duration-150 ease-standard motion-reduce:transition-none sm:px-4 sm:py-3.5',
+          isDragging ? 'border-accent bg-accent/8 ring-2 ring-inset ring-accent/25' : 'border-border/80',
+        )}
+      >
+        <input
+          id={fileInputId}
+          ref={fileInputRef}
+          type="file"
+          accept={PHOTO_INPUT_ACCEPT}
+          multiple
+          disabled={!canAttachMore}
+          onChange={handleFileInputChange}
+          aria-label={tCaseExtra(locale, 'photo.file_input_label')}
+          className="sr-only"
+        />
+
+        {isDragging && (
+          <div
+            role="status"
+            className="flex items-center justify-center gap-2 rounded-xl border border-dashed border-accent bg-surface-raised/90 px-3 py-2 text-xs font-semibold text-accent-text shadow-2xs"
+          >
+            <ImagePlus className="size-4 shrink-0" aria-hidden="true" />
+            <span>{tCaseExtra(locale, 'photo.drop_overlay')}</span>
+          </div>
+        )}
+
+        {/* Photo validation errors */}
+        <AnimatePresence initial={false}>
+          {photoValidationErrors.length > 0 && (
+            <motion.div
+              key="composer-photo-validation"
+              role="alert"
+              data-photo-validation-error
+              initial={reduceMotion ? false : { opacity: 0, y: -4 }}
+              animate={{ opacity: 1, y: 0 }}
+              exit={
+                reduceMotion
+                  ? { opacity: 0, transition: TRANSITION_INSTANT }
+                  : { opacity: 0, y: -4, transition: TRANSITION_EXIT }
+              }
+              transition={reduceMotion ? TRANSITION_INSTANT : { duration: DURATION_ENTER_S, ease: EASE_OUT }}
+              className="flex items-start justify-between gap-2 rounded-xl border border-changed/35 bg-changed-tint px-3 py-2 text-xs text-changed-text"
+            >
+              <div className="flex items-start gap-2 pt-0.5">
+                <AlertCircle className="mt-0.5 size-4 shrink-0" aria-hidden="true" />
+                <ul className="flex flex-col gap-0.5">
+                  {photoValidationErrors.map((msg) => (
+                    <li key={msg}>{msg}</li>
+                  ))}
+                </ul>
+              </div>
+              <button
+                type="button"
+                onClick={() => setPhotoValidationErrors([])}
+                aria-label={tCaseExtra(locale, 'photo.dismiss')}
+                className="inline-flex size-11 -my-2 -mr-2 shrink-0 cursor-pointer items-center justify-center rounded-lg text-changed-text hover:bg-changed/15"
+              >
+                <X className="size-4" aria-hidden="true" />
+              </button>
+            </motion.div>
+          )}
+        </AnimatePresence>
+
+        {/* Honest upload progress or error with idempotent retry */}
+        {photoUpload?.status === 'uploading' && (
+          <div
+            role="status"
+            data-photo-uploading
+            className="flex items-center gap-2 rounded-xl border border-accent/25 bg-accent/8 px-3 py-2 text-xs font-medium text-accent-text"
+          >
+            <span className="relative flex size-2 shrink-0" aria-hidden="true">
+              <span className="absolute inline-flex size-full animate-ping rounded-full bg-accent opacity-55 motion-reduce:hidden" />
+              <span className="relative inline-flex size-2 rounded-full bg-accent" />
+            </span>
+            <span>{tCaseExtra(locale, 'photo.uploading')}</span>
+          </div>
+        )}
+
+        {photoUpload?.status === 'failed' && (
+          <div
+            role="alert"
+            data-photo-upload-error
+            className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-changed/35 bg-changed-tint px-3 py-2 text-xs text-changed-text"
+          >
+            <div className="flex min-w-0 flex-1 items-start gap-2">
+              <AlertCircle className="mt-0.5 size-4 shrink-0" aria-hidden="true" />
+              <div className="min-w-0">
+                <p className="font-semibold">
+                  {photoUpload.textAlreadySent
+                    ? tCaseExtra(locale, 'photo.upload_partial_text_sent')
+                    : tCaseExtra(locale, 'photo.upload_failed')}
+                </p>
+                {photoUpload.errorKey && (
+                  <p className="mt-0.5 text-changed-text/90">{tDynamic(photoUpload.errorKey)}</p>
+                )}
+              </div>
+            </div>
+            <Button size="sm" variant="secondary" type="button" onClick={retryPhotoUpload}>
+              {tCaseExtra(locale, 'photo.retry_upload')}
+            </Button>
+          </div>
+        )}
+
+        {/* Pending attachments preview strip */}
+        {pendingFiles.length > 0 && (
+          <div
+            data-pending-photos
+            className="flex flex-col gap-2 rounded-2xl border border-border/85 bg-surface-sunken/55 p-2.5"
+          >
+            <div className="flex items-center justify-between gap-2 px-1">
+              <span className="text-xs font-medium text-text-muted">
+                {tCaseExtra(locale, 'photo.pending_list_label', {
+                  count: totalPhotoCount,
+                  max: MAX_PHOTOS_PER_TARGET,
+                })}
+              </span>
+              <span
+                data-pending-photo-count
+                className="rounded-full border border-border/80 bg-surface-raised px-2 py-0.5 font-code text-[11px] font-medium text-text-muted tabular-nums"
+              >
+                {pendingCounter}
+              </span>
+            </div>
+
+            <ul
+              aria-label={tCaseExtra(locale, 'photo.pending_list_label', {
+                count: totalPhotoCount,
+                max: MAX_PHOTOS_PER_TARGET,
+              })}
+              className="flex flex-wrap gap-2.5"
+            >
+              {pendingFiles.map((file, index) => {
+                const previewUrl = previewUrls.get(file) ?? null;
+                const fileName = file.name || `photo-${index + 1}`;
+                const removeLabel = tCaseExtra(locale, 'photo.remove', { name: fileName });
+
+                return (
+                  <li
+                    key={`${file.name}-${file.size}-${file.lastModified}-${index}`}
+                    className="relative flex w-24 flex-col rounded-xl border border-border/90 bg-surface-raised shadow-2xs"
+                  >
+                    <div className="aspect-[4/3] w-full overflow-hidden rounded-t-[11px] bg-surface-sunken">
+                      {previewUrl ? (
+                        <img src={previewUrl} alt={fileName} className="size-full object-cover" />
+                      ) : (
+                        <div className="flex size-full items-center justify-center text-text-subtle">
+                          <ImagePlus className="size-4" aria-hidden="true" />
+                        </div>
+                      )}
+                    </div>
+
+                    <button
+                      type="button"
+                      disabled={isUploadingPhotos}
+                      onClick={() => handleRemovePendingFile(index)}
+                      aria-label={removeLabel}
+                      className="absolute -top-2 -right-2 inline-flex size-11 cursor-pointer items-center justify-center disabled:cursor-not-allowed disabled:opacity-45"
+                    >
+                      <span className="inline-flex size-6 items-center justify-center rounded-full border border-border-strong/85 bg-surface-raised/95 text-text shadow-xs backdrop-blur-sm transition-transform duration-150 ease-standard hover:scale-105 motion-reduce:transition-none motion-reduce:hover:scale-100">
+                        <X className="size-3.5" aria-hidden="true" />
+                      </span>
+                    </button>
+
+                    <div className="flex items-center justify-between gap-1 px-1.5 py-1">
+                      <span className="truncate text-[10.5px] font-medium text-text" title={fileName}>
+                        {fileName}
+                      </span>
+                      <span className="shrink-0 font-code text-[10px] text-text-subtle tabular-nums">
+                        {formatPhotoSize(file.size)}
+                      </span>
+                    </div>
+                  </li>
+                );
+              })}
+            </ul>
+          </div>
+        )}
+
+        {/* 3 subtle Quick-Reply Chips when the case is open */}
+        {isCaseOpen && (
+          <div
+            role="group"
+            aria-label={tCaseExtra(locale, 'quick_replies.label')}
+            data-quick-replies
+            className="flex flex-wrap items-center gap-1.5"
+          >
+            <button
+              type="button"
+              disabled={isUploadingPhotos}
+              onClick={() => populateQuickReply(tCaseExtra(locale, 'quick_replies.timing'))}
+              className="inline-flex min-h-11 cursor-pointer items-center gap-1.5 rounded-full border border-border/85 bg-surface-sunken/55 px-3 text-xs font-medium text-text-muted transition-colors duration-150 ease-standard hover:border-border-strong hover:bg-surface-sunken hover:text-text motion-reduce:transition-none disabled:cursor-not-allowed disabled:opacity-45"
+            >
+              <Clock className="size-3.5 shrink-0 text-text-subtle" aria-hidden="true" />
+              <span>{tCaseExtra(locale, 'quick_replies.timing')}</span>
+            </button>
+            <button
+              type="button"
+              disabled={!canAttachMore}
+              onClick={handleOpenFilePicker}
+              className="inline-flex min-h-11 cursor-pointer items-center gap-1.5 rounded-full border border-border/85 bg-surface-sunken/55 px-3 text-xs font-medium text-text-muted transition-colors duration-150 ease-standard hover:border-border-strong hover:bg-surface-sunken hover:text-text motion-reduce:transition-none disabled:cursor-not-allowed disabled:opacity-45"
+            >
+              <Camera className="size-3.5 shrink-0 text-text-subtle" aria-hidden="true" />
+              <span>{tCaseExtra(locale, 'quick_replies.attach_photo')}</span>
+            </button>
+            <button
+              type="button"
+              disabled={isUploadingPhotos}
+              onClick={() => populateQuickReply(tCaseExtra(locale, 'quick_replies.speak_human'))}
+              className="inline-flex min-h-11 cursor-pointer items-center gap-1.5 rounded-full border border-border/85 bg-surface-sunken/55 px-3 text-xs font-medium text-text-muted transition-colors duration-150 ease-standard hover:border-border-strong hover:bg-surface-sunken hover:text-text motion-reduce:transition-none disabled:cursor-not-allowed disabled:opacity-45"
+            >
+              <UserRound className="size-3.5 shrink-0 text-text-subtle" aria-hidden="true" />
+              <span>{tCaseExtra(locale, 'quick_replies.speak_human')}</span>
+            </button>
+          </div>
+        )}
+
         <label htmlFor="guest-composer" className="sr-only">
           {t('guest.chat.composer_label')}
         </label>
-        <div className="flex items-end gap-2 rounded-[26px] border border-border-strong/80 bg-surface-sunken/55 p-1.5 pl-4 shadow-2xs transition-[border-color,background-color,box-shadow] duration-150 ease-standard focus-within:border-focus focus-within:bg-surface-raised focus-within:ring-2 focus-within:ring-focus/15 motion-reduce:transition-none">
+        <div className="flex items-end gap-1.5 rounded-[26px] border border-border-strong/80 bg-surface-sunken/55 p-1.5 shadow-2xs transition-[border-color,background-color,box-shadow] duration-150 ease-standard focus-within:border-focus focus-within:bg-surface-raised focus-within:ring-2 focus-within:ring-focus/15 motion-reduce:transition-none">
+          <button
+            type="button"
+            disabled={!canAttachMore}
+            onClick={handleOpenFilePicker}
+            aria-label={attachLabel}
+            title={attachLabel}
+            className={cn(
+              'inline-flex size-11 shrink-0 cursor-pointer items-center justify-center rounded-full text-text-muted',
+              'transition-colors duration-150 ease-standard hover:bg-surface-sunken hover:text-text motion-reduce:transition-none',
+              'disabled:cursor-not-allowed disabled:opacity-35',
+            )}
+          >
+            <ImagePlus className="size-4.5" aria-hidden="true" />
+          </button>
+
           <textarea
             id="guest-composer"
+            ref={textareaRef}
             rows={1}
             value={draft}
             maxLength={MAX_BODY}
+            disabled={isUploadingPhotos}
             placeholder={t('guest.chat.composer_placeholder')}
             onChange={(event) => setDraft(event.target.value)}
             onKeyDown={onKeyDown}
-            className="max-h-36 min-h-11 flex-1 resize-none bg-transparent py-2.5 text-base leading-normal text-text outline-none [field-sizing:content] placeholder:text-text-subtle"
+            className="max-h-36 min-h-11 flex-1 resize-none bg-transparent py-2.5 pl-1 text-base leading-normal text-text outline-none [field-sizing:content] placeholder:text-text-subtle disabled:opacity-60"
           />
+
           <button
             type="submit"
-            disabled={draft.trim().length === 0}
+            disabled={!canSend}
             aria-label={t('guest.chat.send')}
+            title={
+              draft.trim().length === 0 && pendingFiles.length > 0
+                ? tCaseExtra(locale, 'photo.send_photos')
+                : t('guest.chat.send')
+            }
             className={cn(
               'inline-flex size-11 shrink-0 cursor-pointer items-center justify-center rounded-full bg-accent text-on-accent shadow-xs',
               'transition-[background-color,opacity,transform] duration-150 ease-standard hover:bg-accent-hover active:scale-95',

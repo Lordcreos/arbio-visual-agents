@@ -4,6 +4,8 @@ import {
   StartGuestConversationRequest,
   type Channel,
   type GuestCatalog,
+  type IntakeCategory,
+  type UiLocale,
 } from '@arbio/contracts';
 import { Compass, LifeBuoy, MessageSquare, ShieldAlert, X } from 'lucide-react';
 import { Badge } from '../../components/ui/badge';
@@ -12,12 +14,57 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from '../../components/ui/ta
 import { useI18n } from '../../i18n';
 import { ApiClientError, type ApiClient, type SubmitIntakeResponseType } from '../../lib/api-client';
 import { cn } from '../../lib/cn';
+import { MAX_PHOTOS_PER_TARGET, PHOTO_UPLOADER_VARIANTS, PhotoUploader } from '../media';
 import { getHelpCenterCopy, interpolateCopy } from './help-guides';
 import { AlertIcon, SendIcon } from './intake/CategoryIcon';
-import { IntakeFlow } from './intake/IntakeFlow';
+import { getPhotoUploaderLabels, IntakeFlow } from './intake/IntakeFlow';
 import { formatStay, type GuestReservation } from './StayBand';
 
 export type HelpAssistantTab = 'guided' | 'quick-chat';
+
+interface QuickChatPhotoCopy {
+  readonly sectionLabel: string;
+  readonly optionalHint: string;
+  readonly uploadingCta: string;
+  readonly uploadErrorTitle: string;
+  readonly uploadErrorBody: string;
+  readonly retryUploadCta: string;
+  readonly continueWithoutPhotosCta: string;
+}
+
+const QUICK_CHAT_PHOTO_COPY: Readonly<Record<UiLocale, QuickChatPhotoCopy>> = {
+  en: {
+    sectionLabel: 'Attach photos',
+    optionalHint: 'Optional · up to 5 photos',
+    uploadingCta: 'Uploading photos…',
+    uploadErrorTitle: "Your chat is open, but we couldn't upload your photos",
+    uploadErrorBody: 'Retry uploading your photos or continue to your chat without them.',
+    retryUploadCta: 'Retry upload',
+    continueWithoutPhotosCta: 'Continue to chat without photos',
+  },
+  es: {
+    sectionLabel: 'Adjuntar fotos',
+    optionalHint: 'Opcional · hasta 5 fotos',
+    uploadingCta: 'Subiendo fotos…',
+    uploadErrorTitle: 'Tu chat está abierto, pero no pudimos subir tus fotos',
+    uploadErrorBody: 'Reintenta subir las fotos o continúa a tu chat sin ellas.',
+    retryUploadCta: 'Reintentar subida',
+    continueWithoutPhotosCta: 'Continuar al chat sin fotos',
+  },
+  de: {
+    sectionLabel: 'Fotos anhängen',
+    optionalHint: 'Optional · bis zu 5 Fotos',
+    uploadingCta: 'Fotos werden hochgeladen…',
+    uploadErrorTitle: 'Ihr Chat ist geöffnet, aber die Fotos konnten nicht hochgeladen werden',
+    uploadErrorBody: 'Versuchen Sie den Upload erneut oder wechseln Sie ohne Fotos in Ihren Chat.',
+    retryUploadCta: 'Upload wiederholen',
+    continueWithoutPhotosCta: 'Ohne Fotos zum Chat',
+  },
+};
+
+function getQuickChatPhotoCopy(locale: UiLocale): QuickChatPhotoCopy {
+  return QUICK_CHAT_PHOTO_COPY[locale] ?? QUICK_CHAT_PHOTO_COPY.en;
+}
 
 export interface HelpLauncherButtonProps {
   readonly open: boolean;
@@ -62,6 +109,7 @@ export interface HelpAssistantSheetProps {
   readonly reservation: GuestReservation;
   readonly guestName: string | null;
   readonly intakeFlowKey: number;
+  readonly initialCategory?: IntakeCategory | null;
   readonly initialQuickChatText?: string;
   readonly initialQuickChatUrgent?: boolean;
   readonly onIntakeSubmitted: (response: SubmitIntakeResponseType, channel: Channel) => void;
@@ -70,10 +118,15 @@ export interface HelpAssistantSheetProps {
 
 const QUICK_CHAT_MAX = 4000;
 
+interface StartedQuickChatCase {
+  readonly caseId: string;
+  readonly messageId: string;
+}
+
 /**
  * Interactive Help Assistant modal/drawer with two clear modes:
  * 1) Guided Assistant (full IntakeFlow with draft persistence, urgent path, and live Case Pass)
- * 2) Quick Chat (Direct Concierge free-text message via apiClient.startGuestConversation)
+ * 2) Quick Chat (Direct Concierge free-text message + optional photo attachments via apiClient.startGuestConversation)
  */
 export function HelpAssistantSheet({
   open,
@@ -87,6 +140,7 @@ export function HelpAssistantSheet({
   reservation,
   guestName,
   intakeFlowKey,
+  initialCategory = null,
   initialQuickChatText = '',
   initialQuickChatUrgent = false,
   onIntakeSubmitted,
@@ -94,16 +148,23 @@ export function HelpAssistantSheet({
 }: HelpAssistantSheetProps) {
   const { t, tDynamic, locale } = useI18n();
   const copy = getHelpCenterCopy(locale);
+  const photoCopy = getQuickChatPhotoCopy(locale);
+  const uploaderLabels = getPhotoUploaderLabels(locale);
   const textareaId = useId();
   const hintId = useId();
   const errorId = useId();
 
   const [message, setMessage] = useState(initialQuickChatText);
   const [urgent, setUrgent] = useState(initialQuickChatUrgent);
+  const [photos, setPhotos] = useState<File[]>([]);
   const [submitting, setSubmitting] = useState(false);
+  const [uploadingPhotos, setUploadingPhotos] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
+  const [photoUploadError, setPhotoUploadError] = useState<string | null>(null);
+  const [startedCase, setStartedCase] = useState<StartedQuickChatCase | null>(null);
 
   const clientMessageIdRef = useRef<string | null>(null);
+  const clientUploadIdRef = useRef<string | null>(null);
   const inFlightRef = useRef(false);
 
   // Sync quick-chat prefill whenever the sheet opens or stay changes.
@@ -111,8 +172,13 @@ export function HelpAssistantSheet({
     if (!open) return;
     setMessage(initialQuickChatText);
     setUrgent(initialQuickChatUrgent);
+    setPhotos([]);
+    setUploadingPhotos(false);
     setErrorMessage(null);
+    setPhotoUploadError(null);
+    setStartedCase(null);
     clientMessageIdRef.current = null;
+    clientUploadIdRef.current = null;
   }, [open, initialQuickChatText, initialQuickChatUrgent, reservation.reservationId]);
 
   const stayDates = formatStay(reservation, locale, t);
@@ -127,8 +193,78 @@ export function HelpAssistantSheet({
     clientMessageIdRef.current = null;
   };
 
+  const handlePhotosChange = (nextFiles: File[]) => {
+    setPhotos(nextFiles);
+    if (photoUploadError) setPhotoUploadError(null);
+    clientUploadIdRef.current = null;
+  };
+
+  const finishQuickChat = (caseId: string) => {
+    clientMessageIdRef.current = null;
+    clientUploadIdRef.current = null;
+    setStartedCase(null);
+    setMessage('');
+    setPhotos([]);
+    setUrgent(false);
+    setErrorMessage(null);
+    setPhotoUploadError(null);
+    onQuickChatStarted(caseId);
+  };
+
+  const uploadQuickChatPhotos = async (
+    caseId: string,
+    messageId: string,
+    filesToUpload: readonly File[],
+  ): Promise<boolean> => {
+    setUploadingPhotos(true);
+    setPhotoUploadError(null);
+    try {
+      const clientUploadId = clientUploadIdRef.current ?? globalThis.crypto.randomUUID();
+      clientUploadIdRef.current = clientUploadId;
+
+      await api.uploadGuestMedia({
+        targetType: 'case',
+        targetId: caseId,
+        messageId,
+        files: filesToUpload,
+        clientUploadId,
+      });
+      return true;
+    } catch (err) {
+      if (err instanceof ApiClientError) {
+        setPhotoUploadError(tDynamic(err.messageKey));
+      } else {
+        setPhotoUploadError(photoCopy.uploadErrorBody);
+      }
+      return false;
+    } finally {
+      setUploadingPhotos(false);
+    }
+  };
+
   const handleQuickChatSubmit = async () => {
     if (inFlightRef.current) return;
+
+    // If the conversation was already opened and only photo upload failed, retry photo upload only.
+    if (startedCase) {
+      if (photos.length === 0) {
+        finishQuickChat(startedCase.caseId);
+        return;
+      }
+      inFlightRef.current = true;
+      setSubmitting(true);
+      try {
+        const uploaded = await uploadQuickChatPhotos(startedCase.caseId, startedCase.messageId, photos);
+        if (uploaded) {
+          finishQuickChat(startedCase.caseId);
+        }
+      } finally {
+        inFlightRef.current = false;
+        setSubmitting(false);
+      }
+      return;
+    }
+
     const trimmed = message.trim();
     if (!trimmed) {
       setErrorMessage(copy.quickChatEmptyError);
@@ -138,6 +274,7 @@ export function HelpAssistantSheet({
     inFlightRef.current = true;
     setSubmitting(true);
     setErrorMessage(null);
+    setPhotoUploadError(null);
 
     try {
       const clientMessageId = clientMessageIdRef.current ?? globalThis.crypto.randomUUID();
@@ -153,10 +290,15 @@ export function HelpAssistantSheet({
 
       const result = await api.startGuestConversation(reservation.reservationId, payload);
 
-      clientMessageIdRef.current = null;
-      setMessage('');
-      setUrgent(false);
-      onQuickChatStarted(result.caseId);
+      if (photos.length > 0) {
+        setStartedCase({ caseId: result.caseId, messageId: result.message.id });
+        const uploaded = await uploadQuickChatPhotos(result.caseId, result.message.id, photos);
+        if (!uploaded) {
+          return;
+        }
+      }
+
+      finishQuickChat(result.caseId);
     } catch (err) {
       if (err instanceof ApiClientError) {
         setErrorMessage(tDynamic(err.messageKey));
@@ -175,6 +317,8 @@ export function HelpAssistantSheet({
       void handleQuickChatSubmit();
     }
   };
+
+  const isBusy = submitting || uploadingPhotos;
 
   return (
     <Dialog.Root
@@ -261,6 +405,7 @@ export function HelpAssistantSheet({
                   onRetryCatalog={onRetryCatalog}
                   reservation={reservation}
                   guestName={guestName}
+                  initialCategory={initialCategory}
                   onSubmitted={onIntakeSubmitted}
                 />
               </TabsContent>
@@ -300,7 +445,7 @@ export function HelpAssistantSheet({
                         placeholder={copy.quickChatPlaceholder}
                         maxLength={QUICK_CHAT_MAX}
                         rows={5}
-                        disabled={submitting}
+                        disabled={isBusy || startedCase !== null}
                         aria-invalid={errorMessage ? true : undefined}
                         aria-describedby={errorMessage ? `${hintId} ${errorId}` : hintId}
                         className="min-h-36 w-full resize-y rounded-xl border border-border-strong bg-surface-sunken/50 px-4 py-3 text-base leading-relaxed text-text placeholder:text-text-subtle transition-[border-color,background-color] duration-150 ease-standard hover:border-border-strong focus:border-focus focus:bg-surface-raised disabled:cursor-not-allowed disabled:opacity-55 motion-reduce:transition-none"
@@ -316,7 +461,7 @@ export function HelpAssistantSheet({
                     </div>
 
                     {/* Quick starter chips when empty */}
-                    {message.trim().length === 0 && (
+                    {message.trim().length === 0 && startedCase === null && (
                       <div className="flex flex-col gap-2">
                         <p className="text-xs font-medium text-text-muted">{copy.quickChatStartersLabel}</p>
                         <div className="flex flex-wrap gap-2">
@@ -324,7 +469,7 @@ export function HelpAssistantSheet({
                             <button
                               key={starter}
                               type="button"
-                              disabled={submitting}
+                              disabled={isBusy}
                               onClick={() => handleMessageChange(starter)}
                               className="inline-flex min-h-10 cursor-pointer items-center rounded-full border border-border bg-surface-sunken/70 px-3.5 py-1.5 text-[13px] font-medium text-text transition-colors duration-150 hover:border-border-strong hover:bg-surface-sunken motion-reduce:transition-none"
                             >
@@ -335,13 +480,32 @@ export function HelpAssistantSheet({
                       </div>
                     )}
 
+                    {/* Optional compact photo uploader */}
+                    <div className="flex flex-col gap-2">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <span className="text-xs font-semibold tracking-[0.01em] text-text-muted">
+                          {photoCopy.sectionLabel}
+                        </span>
+                        <span className="text-xs text-text-subtle">{photoCopy.optionalHint}</span>
+                      </div>
+                      <PhotoUploader
+                        files={photos}
+                        onFilesChange={handlePhotosChange}
+                        maxFiles={MAX_PHOTOS_PER_TARGET}
+                        disabled={isBusy}
+                        isUploading={uploadingPhotos}
+                        variant={PHOTO_UPLOADER_VARIANTS.COMPACT}
+                        labels={uploaderLabels}
+                      />
+                    </div>
+
                     {/* Calm urgent toggle */}
                     <div className="flex flex-col gap-2.5 rounded-xl border border-border bg-surface-sunken/45 p-3.5">
                       <label className="flex min-h-11 cursor-pointer items-start gap-3">
                         <input
                           type="checkbox"
                           checked={urgent}
-                          disabled={submitting}
+                          disabled={isBusy || startedCase !== null}
                           onChange={(event) => setUrgent(event.target.checked)}
                           className="mt-1 size-5 shrink-0 cursor-pointer accent-changed"
                         />
@@ -375,17 +539,55 @@ export function HelpAssistantSheet({
                       </div>
                     )}
 
+                    {startedCase && photoUploadError && (
+                      <div
+                        role="alert"
+                        className="flex flex-col gap-3 rounded-xl border border-blocked/35 border-l-4 border-l-blocked bg-surface-sunken/70 px-4 py-3.5 text-sm text-text"
+                      >
+                        <div className="flex flex-col gap-1">
+                          <p className="font-semibold text-text">{photoCopy.uploadErrorTitle}</p>
+                          <p className="text-text-muted">{photoUploadError}</p>
+                        </div>
+                        <div className="flex flex-wrap items-center gap-2.5">
+                          <Button
+                            type="button"
+                            variant="primary"
+                            disabled={isBusy}
+                            onClick={() => void handleQuickChatSubmit()}
+                            className="min-h-11"
+                          >
+                            {photoCopy.retryUploadCta}
+                          </Button>
+                          <Button
+                            type="button"
+                            variant="secondary"
+                            disabled={isBusy}
+                            onClick={() => finishQuickChat(startedCase.caseId)}
+                            className="min-h-11"
+                          >
+                            {photoCopy.continueWithoutPhotosCta}
+                          </Button>
+                        </div>
+                      </div>
+                    )}
+
                     <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
                       <span className="hidden text-xs text-text-subtle sm:inline">{copy.quickChatShortcutHint}</span>
                       <Button
                         type="submit"
                         variant={urgent ? 'urgent' : 'primary'}
-                        disabled={submitting}
-                        aria-busy={submitting || undefined}
+                        disabled={isBusy}
+                        aria-busy={isBusy || undefined}
                         className="min-h-12 w-full px-6 text-[15px] sm:w-auto"
                       >
                         <SendIcon className="size-4 shrink-0" />
-                        <span>{submitting ? copy.quickChatSubmittingCta : copy.quickChatSubmitCta}</span>
+                        <span>
+                          {uploadingPhotos
+                            ? photoCopy.uploadingCta
+                            : submitting
+                              ? copy.quickChatSubmittingCta
+                              : copy.quickChatSubmitCta}
+                        </span>
                       </Button>
                     </div>
                   </div>

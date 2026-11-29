@@ -1,17 +1,19 @@
 import { useEffect, useRef, useState } from 'react';
 import { Link, useSearchParams } from 'react-router';
+import { Camera } from 'lucide-react';
 import { MotionConfig, useReducedMotion } from 'motion/react';
 import type { GuestNotificationKind, PublicCase } from '@arbio/contracts';
 import { useAuth } from '../../../auth/AuthProvider';
 import { Badge } from '../../../components/ui/badge';
 import { Button } from '../../../components/ui/Button';
-import { CasePass, PassField, PassHead, PassSegment, Perforation } from '../../../components/ui/CasePass';
+import { CasePass, PassField, PassSegment, Perforation } from '../../../components/ui/CasePass';
 import { Chip, SimulatedTag } from '../../../components/ui/Chip';
 import { StatePanel } from '../../../components/ui/StatePanel';
 import { StatusTrack, type TrackStep } from '../../../components/ui/StatusTrack';
 import { useI18n, type I18nContextValue } from '../../../i18n';
 import { cn } from '../../../lib/cn';
 import { formatDate, formatDateTime, formatMoney, formatTime } from '../../../lib/format';
+import { MAX_PHOTOS_PER_TARGET, PhotoGallery, type GuestCaseMediaItemType } from '../../media';
 import { categoryLabel, subcategoryLabel } from '../guest-labels';
 import {
   ArrowLeftIcon,
@@ -25,6 +27,12 @@ import {
   WrenchIcon,
 } from '../intake/CategoryIcon';
 import { BrowserCallBar } from './BrowserCallBar';
+import {
+  getCaseGalleryLabels,
+  getCaseLightboxLabels,
+  tCaseExtra,
+  translateExtraTimelineKey,
+} from './case-extras-i18n';
 import {
   COMPENSATION_CHIP_KEYS,
   COMPENSATION_TONES,
@@ -45,12 +53,23 @@ import { useGuestCase, useOnlineStatus, useSeenStatus } from './use-guest-case';
 type I18n = Pick<I18nContextValue, 't' | 'tDynamic' | 'locale'>;
 
 function stepText(i18n: I18n, step: TrackStepModel): string {
-  if (step.text.dynamicKey) return summaryText(i18n, step.text.dynamicKey, step.text.params);
-  const params: Record<string, string> = {};
-  for (const [name, key] of Object.entries(step.text.keyParams ?? {})) params[name] = i18n.t(key);
-  if (step.text.money) params.amount = formatMoney(step.text.money, i18n.locale);
-  if (step.text.dateTime) params.time = formatDateTime(step.text.dateTime, i18n.locale);
-  return i18n.t(step.text.key, params);
+  let base: string;
+  if (step.text.dynamicKey) {
+    base =
+      translateExtraTimelineKey(i18n, step.text.dynamicKey, step.text.params) ??
+      summaryText(i18n, step.text.dynamicKey, step.text.params);
+  } else {
+    const params: Record<string, string> = {};
+    for (const [name, key] of Object.entries(step.text.keyParams ?? {})) params[name] = i18n.t(key);
+    if (step.text.money) params.amount = formatMoney(step.text.money, i18n.locale);
+    if (step.text.dateTime) params.time = formatDateTime(step.text.dateTime, i18n.locale);
+    base = i18n.t(step.text.key, params);
+  }
+
+  if (step.repeatCount && step.repeatCount > 1) {
+    return tCaseExtra(i18n.locale, 'timeline.repeat_count', { text: base, count: step.repeatCount });
+  }
+  return base;
 }
 
 function toTrackSteps(i18n: I18n, steps: readonly TrackStepModel[]): TrackStep[] {
@@ -168,6 +187,8 @@ interface CaseSummaryPassProps {
   readonly publicCase: PublicCase;
   readonly clockOffsetMs: number;
   readonly latestNotification: GuestNotificationKind | null;
+  readonly photos: readonly GuestCaseMediaItemType[];
+  readonly onRefreshPhotoUrl: (attachmentId: string) => Promise<string | void>;
   readonly onRefresh: () => void;
   readonly onCase: (publicCase: PublicCase, serverTime?: string | null) => void;
   readonly onFocusChat?: () => void;
@@ -177,12 +198,14 @@ function CaseSummaryPass({
   publicCase,
   clockOffsetMs,
   latestNotification,
+  photos,
+  onRefreshPhotoUrl,
   onRefresh,
   onCase,
   onFocusChat,
 }: CaseSummaryPassProps) {
   const i18n = useI18n();
-  const { t } = i18n;
+  const { t, locale } = i18n;
   const { apiClient } = useAuth();
   const reduceMotion = useReducedMotion();
   const comp = compensationSummary(publicCase);
@@ -229,21 +252,42 @@ function CaseSummaryPass({
   const showActions = showTalk || canConfirmResolution(publicCase) || canReopen(publicCase);
   const notificationAnnouncement = latestNotification ? t(`guest.notification.${latestNotification}`) : '';
   const combinedAnnouncement = trackAnnouncement || notificationAnnouncement;
-  const passTitle = publicCase.unitName
-    ? `${t('guest.pass.title')} · ${publicCase.unitName}`
-    : t('guest.pass.title');
 
   return (
     <CasePass label={t('guest.pass.label')} reveal>
-      <PassHead
-        title={
-          <span className="inline-flex min-w-0 items-center gap-2">
-            <TicketIcon className="size-4 shrink-0 text-accent-text" />
-            <span className="truncate">{passTitle}</span>
+      {/* Overflow-safe header: apartment name wraps cleanly below title and never collides with the reference pill. */}
+      <header
+        data-case-pass-header
+        className={cn(
+          'flex justify-between gap-3 border-b border-border/80 bg-surface-raised px-4 py-3.5 text-text sm:px-6 sm:py-4',
+          publicCase.unitName ? 'items-start' : 'items-center',
+        )}
+      >
+        <div className="flex min-w-0 flex-1 items-start gap-2.5">
+          <span
+            aria-hidden="true"
+            className="mt-0.5 inline-flex size-7 shrink-0 items-center justify-center rounded-lg bg-surface-sunken text-accent-text"
+          >
+            <TicketIcon className="size-4" />
           </span>
-        }
-        meta={publicCase.reference}
-      />
+          <div className="min-w-0 flex-1">
+            <h2 className="text-[16px] leading-snug font-semibold tracking-[-0.02em] text-text sm:text-[17px]">
+              {t('guest.pass.title')}
+            </h2>
+            {publicCase.unitName && (
+              <p
+                className="mt-0.5 line-clamp-2 text-[13px] leading-snug font-medium break-words text-text-muted"
+                title={publicCase.unitName}
+              >
+                {publicCase.unitName}
+              </p>
+            )}
+          </div>
+        </div>
+        <span className="mt-0.5 shrink-0 rounded-full border border-border bg-surface-sunken px-2.5 py-0.5 text-right font-code text-xs font-medium text-text-muted tabular-nums">
+          {publicCase.reference}
+        </span>
+      </header>
 
       <PassSegment className="px-4 py-3 sm:px-6 sm:py-4">
         <StatusHero
@@ -308,6 +352,48 @@ function CaseSummaryPass({
         ))}
       </PassSegment>
 
+      {photos.length > 0 && (
+        <>
+          <Perforation />
+          <PassSegment className="px-4 py-4 sm:px-6">
+            <section
+              aria-labelledby="case-photos-heading"
+              data-case-photo-gallery
+              className="flex flex-col gap-3"
+            >
+              <div className="flex items-center justify-between gap-2 border-b border-border/75 pb-2.5">
+                <h3
+                  id="case-photos-heading"
+                  className="inline-flex items-center gap-2 text-[15px] font-semibold tracking-[-0.015em] text-text"
+                >
+                  <span
+                    aria-hidden="true"
+                    className="inline-flex size-6 shrink-0 items-center justify-center rounded-lg bg-surface-sunken text-accent-text"
+                  >
+                    <Camera className="size-3.5" />
+                  </span>
+                  <span>{tCaseExtra(locale, 'gallery.title')}</span>
+                </h3>
+                <span className="rounded-full border border-border/80 bg-surface-sunken px-2.5 py-0.5 font-code text-xs font-medium text-text-muted tabular-nums">
+                  {tCaseExtra(locale, 'gallery.count', {
+                    count: photos.length,
+                    max: MAX_PHOTOS_PER_TARGET,
+                  })}
+                </span>
+              </div>
+              <PhotoGallery
+                photos={photos}
+                locale={locale}
+                onRefreshUrl={onRefreshPhotoUrl}
+                labels={getCaseGalleryLabels(locale)}
+                lightboxLabels={getCaseLightboxLabels(locale)}
+                className="grid-cols-2 gap-2.5 sm:grid-cols-3 min-[1100px]:grid-cols-2"
+              />
+            </section>
+          </PassSegment>
+        </>
+      )}
+
       {showActions && (
         <>
           <Perforation />
@@ -371,8 +457,44 @@ export function GuestCaseView({ caseId }: { readonly caseId: string }) {
   const online = useOnlineStatus();
   const voiceRequested = searchParams.get('channel') === 'voice';
   const [callBarOpen, setCallBarOpen] = useState(() => voiceRequested);
+  const [casePhotos, setCasePhotos] = useState<readonly GuestCaseMediaItemType[]>([]);
+  const [mediaRefreshTick, setMediaRefreshTick] = useState(0);
   const reduceMotion = useReducedMotion();
   const chatRef = useRef<HTMLDivElement | null>(null);
+
+  const isCaseReady = load.status === 'ready';
+  const caseSyncedAt = load.status === 'ready' ? load.syncedAt : 0;
+
+  useEffect(() => {
+    setCasePhotos([]);
+  }, [caseId]);
+
+  useEffect(() => {
+    if (!isCaseReady) return;
+    const controller = new AbortController();
+    apiClient
+      .listGuestCaseMedia(caseId, controller.signal)
+      .then((response) => {
+        if (!controller.signal.aborted) {
+          setCasePhotos(response.photos);
+        }
+      })
+      .catch(() => {
+        // Degrade gracefully when media lookup fails or is unavailable so the case page stays usable.
+      });
+    return () => controller.abort();
+  }, [apiClient, caseId, isCaseReady, caseSyncedAt, mediaRefreshTick]);
+
+  const refreshPhotos = () => setMediaRefreshTick((n) => n + 1);
+
+  const refreshPhotoUrl = async (attachmentId: string): Promise<string | void> => {
+    try {
+      const response = await apiClient.getGuestMediaUrl(attachmentId);
+      return response.signedUrl;
+    } catch {
+      return undefined;
+    }
+  };
 
   const back = (
     <Link
@@ -536,9 +658,12 @@ export function GuestCaseView({ caseId }: { readonly caseId: string }) {
             <ConversationPanel
               key={conversationId}
               api={apiClient}
+              caseId={publicCase.id}
               conversationId={conversationId}
               messages={publicCase.messages}
               humanInControl={publicCase.humanInControl}
+              isCaseOpen={publicCase.status !== 'resolved'}
+              existingPhotoCount={casePhotos.length}
               waitingStatus={waitingLine}
               activeProcessing={activeProcessing}
               emptyNotice={emptyNotice}
@@ -548,6 +673,7 @@ export function GuestCaseView({ caseId }: { readonly caseId: string }) {
                 ) : null
               }
               onSent={refresh}
+              onPhotosUploaded={refreshPhotos}
             />
           </div>
 
@@ -556,6 +682,8 @@ export function GuestCaseView({ caseId }: { readonly caseId: string }) {
               publicCase={publicCase}
               clockOffsetMs={clockOffsetMs}
               latestNotification={latestNotification}
+              photos={casePhotos}
+              onRefreshPhotoUrl={refreshPhotoUrl}
               onRefresh={refresh}
               onCase={applyCase}
               onFocusChat={openChat}
