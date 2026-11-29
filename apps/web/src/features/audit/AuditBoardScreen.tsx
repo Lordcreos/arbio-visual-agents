@@ -1,8 +1,10 @@
 import './audit.css';
 import { useEffect, useRef, useState } from 'react';
+import { useSearchParams } from 'react-router';
 import { MotionConfig } from 'motion/react';
 import { Activity, Bot, Columns3, Inbox, ShieldAlert, Table2 } from 'lucide-react';
 import type { CaseCard } from '@arbio/contracts';
+import { useAuth } from '../../auth/AuthProvider';
 import { Badge } from '../../components/ui/badge';
 import { Card } from '../../components/ui/card';
 import { useI18n } from '../../i18n';
@@ -22,7 +24,14 @@ import {
   summarizeBoard,
   type BoardSnapshotSummary,
 } from './lib/board-announcements';
-import { defaultBoardView, presenceByCase, type BoardView } from './lib/board-model';
+import {
+  defaultBoardView,
+  parseBoardView,
+  presenceByCase,
+  readSavedBoardView,
+  writeSavedBoardView,
+  type BoardView,
+} from './lib/board-model';
 import { hasLiveSlaClock } from './lib/handling-timer';
 import { formatList, keys } from './lib/labels';
 
@@ -33,8 +42,10 @@ import { formatList, keys } from './lib/labels';
  * server-computed SLA clocks, warm-amber decision queue, live activity stream, and aria-live parity.
  */
 export function AuditBoardScreen() {
+  const { me } = useAuth();
   const { t, tDynamic, locale } = useI18n();
   const { name: agentName } = useAgentLabels();
+  const [searchParams, setSearchParams] = useSearchParams();
   const {
     board,
     status,
@@ -54,11 +65,27 @@ export function AuditBoardScreen() {
 
   const cases = board?.cases ?? [];
   const agents = board?.agents ?? [];
+  const queues = board?.queues ?? [];
   const anyLiveTimer = cases.some((c) => hasLiveSlaClock(c));
   // Ticks every second only while a server SLA timer is live — otherwise each minute.
   const localNow = useNow(true, anyLiveTimer ? 1000 : 60_000);
   const now = localNow + clockOffsetMs;
-  const view = chosenView ?? defaultBoardView(cases);
+  const urlView = parseBoardView(searchParams.get('view'));
+  const savedView = readSavedBoardView(me?.userId);
+  const view = urlView ?? chosenView ?? savedView ?? defaultBoardView(cases);
+
+  const selectView = (option: BoardView) => {
+    setChosenView(option);
+    writeSavedBoardView(me?.userId, option);
+    setSearchParams(
+      (prev) => {
+        const next = new URLSearchParams(prev);
+        next.set('view', option);
+        return next;
+      },
+      { replace: true },
+    );
+  };
   const presence = presenceByCase(agents);
   const caseRefs = new Map(cases.map((c) => [c.case.id, c.case.reference]));
   const roster = agentRoster(board?.agents);
@@ -106,6 +133,7 @@ export function AuditBoardScreen() {
   const viewProps = {
     cases,
     agents,
+    queues,
     presence,
     roster,
     tracks,
@@ -158,7 +186,7 @@ export function AuditBoardScreen() {
                       key={option}
                       type="button"
                       aria-pressed={active}
-                      onClick={() => setChosenView(option)}
+                      onClick={() => selectView(option)}
                       className={cn(
                         'inline-flex min-h-11 cursor-pointer items-center justify-center gap-1.5 rounded-[10px] px-3.5 text-[13px] font-semibold tracking-[-0.01em] select-none',
                         'transition-[background-color,color,box-shadow,transform] duration-150 ease-standard',
@@ -202,7 +230,9 @@ export function AuditBoardScreen() {
                 </span>
                 <span className="inline-flex min-w-0 items-center gap-1.5 truncate text-[11.5px] font-medium text-text-muted">
                   <span aria-hidden="true" className="size-1.5 shrink-0 rounded-full bg-accent" />
-                  <span className="truncate">{t('audit.board.view_stages')}</span>
+                  <span className="truncate">
+                    {t(view === 'stages' ? 'audit.board.view_stages' : 'audit.board.view_departures')}
+                  </span>
                 </span>
               </div>
             </Card>
@@ -349,7 +379,7 @@ export function AuditBoardScreen() {
         )}
 
         {status === 'ready' && board && (
-          <div className="grid grid-cols-1 items-start gap-3.5 xl:grid-cols-[minmax(0,1fr)_clamp(260px,19.5vw,316px)]">
+          <div className="grid grid-cols-1 items-start gap-3.5 xl:grid-cols-[minmax(0,1fr)_clamp(248px,19vw,308px)]">
             <section
               aria-labelledby="audit-board-panel"
               className="min-w-0 overflow-hidden rounded-2xl border border-board-border bg-board text-board-text shadow-raised"

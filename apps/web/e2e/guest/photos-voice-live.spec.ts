@@ -110,7 +110,7 @@ test.describe.serial('Live Guest Photos + Auditor Evidence + Voice Call', () => 
       await expect(page.getByRole('heading', { level: 1, name: 'Check your pass' })).toBeVisible();
 
       // Attach real JPEG photo
-      await page.getByLabel('Add photos').setInputFiles(PHOTO_PATH);
+      await page.locator('[data-photo-input="files"]').setInputFiles(PHOTO_PATH);
       const queueList = page.locator('[data-photo-queue]');
       await expect(queueList).toBeVisible();
       await expect(queueList.locator('img').first()).toBeVisible();

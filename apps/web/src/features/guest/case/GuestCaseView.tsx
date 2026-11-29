@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { Link, useSearchParams } from 'react-router';
+import { Camera, Clock } from 'lucide-react';
 import { MotionConfig, useReducedMotion } from 'motion/react';
 import type { GuestNotificationKind, PublicCase } from '@arbio/contracts';
 import { useAuth } from '../../../auth/AuthProvider';
@@ -30,6 +31,7 @@ import { BrowserCallBar } from './BrowserCallBar';
 import {
   COMPENSATION_CHIP_KEYS,
   COMPENSATION_TONES,
+  collapseRepeatedTrackSteps,
   compensationSteps,
   compensationSummary,
   repairSteps,
@@ -40,8 +42,17 @@ import { ConversationPanel } from './ConversationPanel';
 import { GuestPhotoGallery } from './GuestPhotoGallery';
 import { OfflineBanner } from './OfflineBanner';
 import { ResolutionFeedbackBar } from './ResolutionFeedbackBar';
-import { StatusHero, summaryText } from './StatusHero';
-import { alreadyWithPerson, canConfirmResolution, canReopen, canRequestHuman, heroChipKey, serviceKindKey } from './status-model';
+import { StatusHero, heroSentenceText, summaryText } from './StatusHero';
+import {
+  alreadyWithPerson,
+  canConfirmResolution,
+  canReopen,
+  canRequestHuman,
+  heroChipKey,
+  heroTone,
+  nextUpdatePhase,
+  serviceKindKey,
+} from './status-model';
 import { TalkToPersonAction } from './TalkToPersonAction';
 import { useGuestCase, useOnlineStatus, useSeenStatus } from './use-guest-case';
 
@@ -57,7 +68,8 @@ function stepText(i18n: I18n, step: TrackStepModel): string {
 }
 
 function toTrackSteps(i18n: I18n, steps: readonly TrackStepModel[]): TrackStep[] {
-  return steps.map((step) => {
+  const collapsed = collapseRepeatedTrackSteps(steps, (step) => stepText(i18n, step));
+  return collapsed.map((step) => {
     const extras = [
       step.code ? i18n.t('guest.track.benefit.code', { code: step.code }) : null,
       step.expiresAt ? i18n.t('guest.track.benefit.expires', { date: formatDate(step.expiresAt, i18n.locale) }) : null,
@@ -68,7 +80,21 @@ function toTrackSteps(i18n: I18n, steps: readonly TrackStepModel[]): TrackStep[]
       id: step.id,
       state: step.state,
       time: step.at ? formatTime(step.at, i18n.locale) : null,
-      text: stepText(i18n, step),
+      text:
+        step.repeatCount > 1 ? (
+          <span className="inline-flex flex-wrap items-baseline gap-1.5">
+            <span>{step.resolvedText}</span>
+            <span
+              data-repeat-count={step.repeatCount}
+              aria-label={i18n.t('guest.track.repeat_count_label', { count: step.repeatCount })}
+              className="inline-flex items-center rounded-full border border-border/80 bg-surface-sunken px-1.5 py-0.5 font-code text-[11px] leading-none font-semibold text-text-muted tabular-nums"
+            >
+              {i18n.t('guest.track.repeat_count', { count: step.repeatCount })}
+            </span>
+          </span>
+        ) : (
+          step.resolvedText
+        ),
       extra: hasExtra ? (
         <>
           {extras.map((extra) => (
@@ -171,6 +197,8 @@ interface CaseSummaryPassProps {
   readonly publicCase: PublicCase;
   readonly photos: readonly GuestCaseMediaItem[];
   readonly clockOffsetMs: number;
+  readonly changed: boolean;
+  readonly onSeen: () => void;
   readonly latestNotification: GuestNotificationKind | null;
   readonly onRefresh: () => void;
   readonly onCase: (publicCase: PublicCase, serverTime?: string | null) => void;
@@ -181,6 +209,8 @@ function CaseSummaryPass({
   publicCase,
   photos,
   clockOffsetMs,
+  changed,
+  onSeen,
   latestNotification,
   onRefresh,
   onCase,
@@ -191,7 +221,6 @@ function CaseSummaryPass({
   const { apiClient } = useAuth();
   const reduceMotion = useReducedMotion();
   const comp = compensationSummary(publicCase);
-  const { changed, markSeen } = useSeenStatus(publicCase.id, seenSignature(publicCase, comp));
   const heroHeadingRef = useRef<HTMLHeadingElement | null>(null);
   const talkRef = useRef<HTMLDivElement | null>(null);
   const prevTracksRef = useRef<{ status: string; comp: string } | null>(null);
@@ -244,7 +273,7 @@ function CaseSummaryPass({
         title={
           <span className="inline-flex min-w-0 items-center gap-2">
             <TicketIcon className="size-4 shrink-0 text-accent-text" />
-            <span className="truncate">{passTitle}</span>
+            <span className="min-w-0 break-words">{passTitle}</span>
           </span>
         }
         meta={publicCase.reference}
@@ -255,7 +284,7 @@ function CaseSummaryPass({
           publicCase={publicCase}
           clockOffsetMs={clockOffsetMs}
           changed={changed}
-          onSeen={markSeen}
+          onSeen={onSeen}
           onRefresh={onRefresh}
           onTalkToPerson={canRequestHuman(publicCase) ? openTalk : undefined}
           onFocusChat={onFocusChat}
@@ -375,6 +404,105 @@ function CaseSummaryPass({
   );
 }
 
+interface MobileCaseStatusStripProps {
+  readonly publicCase: PublicCase;
+  readonly photoCount: number;
+  readonly clockOffsetMs: number;
+  readonly changed: boolean;
+  readonly onSeen: () => void;
+  readonly open: boolean;
+  readonly onToggle: () => void;
+}
+
+/** Compact mobile summary above the chat so the conversation stays above the fold without hiding status. */
+function MobileCaseStatusStrip({
+  publicCase,
+  photoCount,
+  clockOffsetMs,
+  changed,
+  onSeen,
+  open,
+  onToggle,
+}: MobileCaseStatusStripProps) {
+  const i18n = useI18n();
+  const { t, locale } = i18n;
+  const chipLabel = t(heroChipKey(publicCase));
+  const sentence = heroSentenceText(i18n, publicCase);
+  const phase = nextUpdatePhase(publicCase, Date.now() + clockOffsetMs);
+  const nextUpdateText =
+    phase.kind === 'later' || phase.kind === 'soon' || phase.kind === 'under_minute'
+      ? t('guest.hero.next_update_by', { time: formatTime(phase.at, locale) })
+      : phase.kind === 'overdue'
+        ? t('guest.hero.next_update_overdue', { time: formatTime(phase.at, locale) })
+        : phase.kind === 'checking'
+          ? t('guest.hero.next_update_checking')
+          : null;
+
+  return (
+    <div
+      data-mobile-status-strip
+      className="flex flex-col gap-1 rounded-2xl border border-border/90 bg-surface-raised px-3 py-1.5 shadow-raised min-[1100px]:hidden"
+    >
+      <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1">
+        <div className="flex min-w-0 flex-wrap items-center gap-1.5">
+          <Chip tone={changed ? 'changed' : heroTone(publicCase)}>
+            {changed && <span className="sr-only">{t('guest.changed')}: </span>}
+            {chipLabel}
+          </Chip>
+          {changed && (
+            <button
+              type="button"
+              onClick={onSeen}
+              className="relative inline-flex h-7 cursor-pointer items-center rounded-full border border-border-strong bg-surface-raised px-2.5 text-xs font-semibold text-text shadow-2xs transition-colors duration-150 hover:bg-surface-sunken before:absolute before:-inset-y-2 before:inset-x-0 before:content-[''] motion-reduce:transition-none"
+            >
+              {t('guest.seen')}
+            </button>
+          )}
+          {nextUpdateText && (
+            <span
+              className={cn(
+                'inline-flex items-center gap-1 rounded-full px-2 py-0.5 font-code text-[11px] font-medium tabular-nums',
+                phase.kind === 'overdue'
+                  ? 'bg-blocked text-on-blocked'
+                  : 'border border-border/80 bg-surface-sunken/70 text-text-muted',
+              )}
+            >
+              <Clock className="size-3 shrink-0" aria-hidden="true" />
+              <span>{nextUpdateText}</span>
+            </span>
+          )}
+          {photoCount > 0 && (
+            <span className="inline-flex items-center gap-1 rounded-full border border-border/80 bg-surface-sunken/70 px-2 py-0.5 font-code text-[11px] font-medium text-text-muted tabular-nums">
+              <Camera className="size-3 shrink-0" aria-hidden="true" />
+              <span>{photoCount}</span>
+            </span>
+          )}
+        </div>
+
+        <button
+          type="button"
+          aria-expanded={open}
+          aria-controls="guest-case-pass-region"
+          onClick={onToggle}
+          className="inline-flex min-h-11 shrink-0 cursor-pointer items-center gap-1 rounded-xl px-2 text-xs font-semibold text-accent-text transition-colors duration-150 hover:bg-surface-sunken/70 motion-reduce:transition-none"
+        >
+          <span>{t(open ? 'guest.pass.mobile_toggle_close' : 'guest.pass.mobile_toggle_open')}</span>
+          <ChevronIcon
+            className={cn(
+              'size-3.5 shrink-0 transition-transform duration-150 ease-standard motion-reduce:transition-none',
+              open ? '-rotate-90' : 'rotate-90',
+            )}
+          />
+        </button>
+      </div>
+
+      {!open && (
+        <p className="line-clamp-1 text-xs leading-snug text-text-muted">{sentence}</p>
+      )}
+    </div>
+  );
+}
+
 /** /guest/case/:id — live Concierge chat, Browser Call, and sticky luxury Case Pass tracker. */
 export function GuestCaseView({ caseId }: { readonly caseId: string }) {
   const { apiClient, supabase } = useAuth();
@@ -385,14 +513,18 @@ export function GuestCaseView({ caseId }: { readonly caseId: string }) {
   const online = useOnlineStatus();
   const voiceRequested = searchParams.get('channel') === 'voice';
   const [callBarOpen, setCallBarOpen] = useState(() => voiceRequested);
+  const [mobilePassOpen, setMobilePassOpen] = useState(false);
   const [photos, setPhotos] = useState<readonly GuestCaseMediaItem[]>([]);
   const [photoTick, setPhotoTick] = useState(0);
   const [liveTranscript, setLiveTranscript] = useState<readonly LiveTranscriptEntry[]>([]);
   const reduceMotion = useReducedMotion();
   const chatRef = useRef<HTMLDivElement | null>(null);
 
-  const readyCaseVersion = load.status === 'ready' ? load.publicCase.version : null;
-  const readyTimelineCount = load.status === 'ready' ? (load.publicCase.timeline?.length ?? 0) : 0;
+  const readyCase = load.status === 'ready' ? load.publicCase : null;
+  const readyCaseVersion = readyCase ? readyCase.version : null;
+  const readyTimelineCount = readyCase ? (readyCase.timeline?.length ?? 0) : 0;
+  const readySeenSig = readyCase ? seenSignature(readyCase, compensationSummary(readyCase)) : null;
+  const { changed, markSeen } = useSeenStatus(caseId, readySeenSig);
 
   useEffect(() => {
     if (readyCaseVersion === null) return;
@@ -409,10 +541,11 @@ export function GuestCaseView({ caseId }: { readonly caseId: string }) {
   const back = (
     <Link
       to="/guest"
-      className="inline-flex min-h-11 min-w-0 items-center gap-1.5 rounded-xl border border-border/80 bg-surface-sunken/70 px-3 text-[13px] font-semibold text-text transition-colors duration-150 ease-standard hover:border-border-strong hover:bg-surface-sunken motion-reduce:transition-none sm:px-3.5 sm:text-sm"
+      aria-label={t('guest.case.back_to_portal')}
+      className="inline-flex min-h-11 min-w-11 shrink-0 items-center justify-center gap-1.5 rounded-xl border border-border/80 bg-surface-sunken/70 px-2.5 text-[13px] font-semibold text-text transition-colors duration-150 ease-standard hover:border-border-strong hover:bg-surface-sunken motion-reduce:transition-none sm:px-3.5 sm:text-sm"
     >
       <ArrowLeftIcon className="size-4 shrink-0 text-text-muted" />
-      <span className="truncate">{t('guest.case.back_to_portal')}</span>
+      <span className="hidden truncate sm:inline">{t('guest.case.back_to_portal')}</span>
     </Link>
   );
 
@@ -470,7 +603,7 @@ export function GuestCaseView({ caseId }: { readonly caseId: string }) {
     ? t('guest.chat.empty_case_by', { reference: publicCase.reference, time: formatTime(firstReplyBy, locale) })
     : t('guest.chat.empty_case', { reference: publicCase.reference });
 
-  /** On narrow screens the chat sits below the Case Summary: bring it into view without hiding the summary. */
+  /** Bring the chat into view on narrow screens and collapse any expanded mobile status sheet. */
   const scrollToChat = () => {
     if (typeof window === 'undefined' || !window.matchMedia?.('(max-width: 1099px)').matches) return;
     requestAnimationFrame(() => chatRef.current?.scrollIntoView({ block: 'start', behavior: reduceMotion ? 'auto' : 'smooth' }));
@@ -478,11 +611,15 @@ export function GuestCaseView({ caseId }: { readonly caseId: string }) {
 
   const openChat = () => {
     setCallBarOpen(false);
-    scrollToChat();
+    setMobilePassOpen(false);
+    if (typeof window !== 'undefined' && window.matchMedia?.('(max-width: 1099px)').matches) {
+      window.scrollTo({ top: 0, behavior: reduceMotion ? 'auto' : 'smooth' });
+    }
   };
 
   const openCall = () => {
     setCallBarOpen(true);
+    setMobilePassOpen(false);
     scrollToChat();
   };
 
@@ -495,26 +632,60 @@ export function GuestCaseView({ caseId }: { readonly caseId: string }) {
     );
 
   const isLive = !offline && feedStatus === 'live';
+  const feedStatusKey = offline ? 'reconnecting' : feedStatus;
 
   return (
     <MotionConfig reducedMotion="user">
-      <div className="mx-auto flex w-full max-w-[1200px] flex-col gap-2.5 min-[1100px]:gap-4">
-        {/* Compact luxury context strip: stays tight on mobile so StatusHero fits cleanly inside 390x844 (UX-AC01). */}
-        <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-border/90 bg-surface-raised px-3 py-2 shadow-raised sm:px-4 sm:py-2.5 min-[1100px]:gap-3">
-          <div className="flex min-w-0 flex-[1_1_0%] items-center gap-2.5 min-[1100px]:flex-initial">
+      <div
+        className={cn(
+          'mx-auto flex w-full max-w-[1200px] flex-col gap-1.5 min-[1100px]:h-auto min-[1100px]:gap-4',
+          !mobilePassOpen && 'max-[1099px]:h-[calc(100dvh-4.75rem)] max-[1099px]:min-h-[34rem]',
+        )}
+      >
+        {/* Compact context bar: pills wrap cleanly and use concise mobile copy so nothing truncates at 390–430px. */}
+        <div className="flex flex-wrap items-center justify-between gap-1.5 rounded-2xl border border-border/90 bg-surface-raised px-2.5 py-1.5 shadow-raised sm:gap-2 sm:px-4 sm:py-2.5 min-[1100px]:gap-3">
+          <div className="flex min-w-0 flex-wrap items-center gap-2 min-[1100px]:flex-nowrap min-[1100px]:gap-2.5">
             {back}
             <span aria-hidden="true" className="hidden h-5 w-px bg-border min-[1100px]:inline-block" />
-            <div className="hidden min-w-0 items-center gap-2 min-[1100px]:flex">
-              <Badge variant="default" className="px-2.5 py-0.5 font-code text-xs font-semibold text-text tabular-nums">
+            <div className="flex min-w-0 items-center gap-2">
+              <Badge variant="default" className="px-2 py-0.5 font-code text-xs font-semibold text-text tabular-nums sm:px-2.5">
                 {publicCase.reference}
               </Badge>
-              <span className="truncate text-sm font-medium text-text-muted">
+              <span className="hidden truncate text-sm font-medium text-text-muted min-[1100px]:inline">
                 {categoryLabel(i18n, publicCase.category) ?? publicCase.category}
               </span>
             </div>
           </div>
 
-          {/* Segmented Control: Chat | Call in browser (never truncates in EN/ES/DE at 360px/390px). */}
+          {/* Live connection badge: concise on narrow screens, full copy on desktop, never clipped mid-word. */}
+          <p
+            className={cn(
+              'inline-flex shrink-0 items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs font-medium whitespace-nowrap sm:px-3 sm:py-1.5',
+              isLive
+                ? 'border-success/25 bg-success-tint text-success'
+                : 'border-border/80 bg-surface-sunken/80 text-text-muted',
+              offline && 'max-[1099px]:hidden',
+            )}
+            title={t(`feed.status.${feedStatusKey}`)}
+            data-feed-status={offline ? 'offline' : feedStatus}
+          >
+            <span className="relative flex size-2 shrink-0" aria-hidden="true">
+              {isLive && (
+                <span className="absolute inline-flex size-full animate-ping rounded-full bg-success opacity-55 motion-reduce:hidden" />
+              )}
+              <span
+                className={
+                  isLive
+                    ? 'relative inline-flex size-2 rounded-full bg-success'
+                    : 'relative inline-flex size-2 rounded-full border border-border-strong'
+                }
+              />
+            </span>
+            <span className="sm:hidden">{t(`feed.status.short.${feedStatusKey}`)}</span>
+            <span className="hidden sm:inline">{t(`feed.status.${feedStatusKey}`)}</span>
+          </p>
+
+          {/* Segmented Control: Chat | Call in browser */}
           <div
             role="group"
             aria-label={t('guest.intake.step.channel')}
@@ -530,41 +701,35 @@ export function GuestCaseView({ caseId }: { readonly caseId: string }) {
               <span>{t('guest.intake.channel_call')}</span>
             </button>
           </div>
-
-          {/* Live emerald connection badge */}
-          <p
-            className={cn(
-              'inline-flex max-w-[50%] min-w-0 items-center gap-2 rounded-full border px-3 py-1.5 text-xs font-medium min-[1100px]:max-w-none',
-              isLive
-                ? 'border-success/25 bg-success-tint text-success'
-                : 'border-border/80 bg-surface-sunken/80 text-text-muted',
-              // The offline banner already states the reconnecting status on mobile; keep the bar compact.
-              offline && 'max-[1099px]:hidden',
-            )}
-            title={t(offline ? 'feed.status.reconnecting' : `feed.status.${feedStatus}`)}
-            data-feed-status={offline ? 'offline' : feedStatus}
-          >
-            <span className="relative flex size-2 shrink-0" aria-hidden="true">
-              {isLive && (
-                <span className="absolute inline-flex size-full animate-ping rounded-full bg-success opacity-55 motion-reduce:hidden" />
-              )}
-              <span
-                className={
-                  isLive
-                    ? 'relative inline-flex size-2 rounded-full bg-success'
-                    : 'relative inline-flex size-2 rounded-full border border-border-strong'
-                }
-              />
-            </span>
-            <span className="truncate">{t(offline ? 'feed.status.reconnecting' : `feed.status.${feedStatus}`)}</span>
-          </p>
         </div>
 
         {offline && <OfflineBanner syncedAt={syncedAt} onRefresh={refresh} />}
 
-        {/* Desktop: Concierge chat left, sticky 396px Case Pass right. Mobile: Case Pass (StatusHero) above always-visible chat. */}
-        <div className="grid items-start gap-4 min-[1100px]:grid-cols-[minmax(0,1fr)_396px] min-[1100px]:gap-6">
-          <div ref={chatRef} className="min-w-0 scroll-mt-3">
+        {/* Mobile compact status strip above the chat: expands full CaseSummaryPass on demand. */}
+        <MobileCaseStatusStrip
+          publicCase={publicCase}
+          photoCount={photos.length}
+          clockOffsetMs={clockOffsetMs}
+          changed={changed}
+          onSeen={markSeen}
+          open={mobilePassOpen}
+          onToggle={() => setMobilePassOpen((open) => !open)}
+        />
+
+        {/* Desktop: Concierge chat left, sticky 396px Case Pass right. Mobile: chat fills remaining viewport cleanly, full pass collapsible above it. */}
+        <div
+          className={cn(
+            'grid items-start gap-3 min-[1100px]:flex-initial min-[1100px]:grid-cols-[minmax(0,1fr)_396px] min-[1100px]:gap-6',
+            !mobilePassOpen && 'max-[1099px]:flex max-[1099px]:min-h-0 max-[1099px]:flex-1 max-[1099px]:flex-col',
+          )}
+        >
+          <div
+            ref={chatRef}
+            className={cn(
+              'min-w-0 scroll-mt-3',
+              !mobilePassOpen && 'max-[1099px]:flex max-[1099px]:min-h-0 max-[1099px]:w-full max-[1099px]:flex-1 max-[1099px]:flex-col',
+            )}
+          >
             <ConversationPanel
               key={conversationId}
               api={apiClient}
@@ -597,11 +762,19 @@ export function GuestCaseView({ caseId }: { readonly caseId: string }) {
             />
           </div>
 
-          <div className="order-first min-w-0 min-[1100px]:sticky min-[1100px]:top-22 min-[1100px]:order-none">
+          <div
+            id="guest-case-pass-region"
+            className={cn(
+              'min-w-0 min-[1100px]:sticky min-[1100px]:top-22 min-[1100px]:order-none min-[1100px]:block',
+              mobilePassOpen ? 'order-first block' : 'hidden',
+            )}
+          >
             <CaseSummaryPass
               publicCase={publicCase}
               photos={photos}
               clockOffsetMs={clockOffsetMs}
+              changed={changed}
+              onSeen={markSeen}
               latestNotification={latestNotification}
               onRefresh={refresh}
               onCase={applyCase}

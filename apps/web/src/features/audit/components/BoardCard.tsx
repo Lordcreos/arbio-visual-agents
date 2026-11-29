@@ -2,13 +2,13 @@ import { useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router';
 import { motion, useReducedMotion } from 'motion/react';
 import { AlertCircle, Check, CheckCircle2, Clock, Sparkles, UserCheck } from 'lucide-react';
-import type { CaseCard } from '@arbio/contracts';
+import type { CaseCard, EscalationQueue } from '@arbio/contracts';
 import { useI18n } from '../../../i18n';
 import { cn } from '../../../lib/cn';
 import { formatTime } from '../../../lib/format';
 import { assignedAgents, isOverdue, slaDueAt } from '../lib/board-model';
 import { agentFillStyle, useAgentLabels, type AgentKey } from '../lib/agents';
-import { formatList, keys } from '../lib/labels';
+import { formatList, keys, resolveWaitingOnLabel } from '../lib/labels';
 import { DURATION_FLAP_S, EASE_OUT, INSTANT, SPRING_SETTLE, SPRING_TRAVEL } from '../lib/motion';
 import type { ChangeInfo } from '../lib/seen-store';
 import { HandlingTimer, TriageInfo } from './TriageInfo';
@@ -41,6 +41,7 @@ function FlapTime({ value }: { readonly value: string }) {
 
 export interface BoardCardProps {
   readonly card: CaseCard;
+  readonly queues?: readonly EscalationQueue[];
   readonly present: readonly AgentKey[];
   readonly roster: readonly AgentKey[];
   readonly change: ChangeInfo;
@@ -56,6 +57,7 @@ export interface BoardCardProps {
 
 export function BoardCard({
   card,
+  queues = [],
   present,
   roster,
   change,
@@ -247,7 +249,9 @@ export function BoardCard({
 
             {c.waitingOn && (
               <p className="relative text-[11.5px] leading-snug text-board-text-muted">
-                {t('audit.board.waiting_on', { who: c.waitingOn })}
+                {t('audit.board.waiting_on', {
+                  who: resolveWaitingOnLabel(c.waitingOn, c.operationalStatus, queues, t),
+                })}
               </p>
             )}
 

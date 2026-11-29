@@ -107,7 +107,7 @@ export function AgentStrip({
         </h2>
         <ul
           data-agent-count={roster.length}
-          className="audit-strip-scroll flex snap-x snap-proximity items-center gap-2 overflow-x-auto"
+          className="grid grid-cols-1 gap-2 min-[480px]:grid-cols-2 md:grid-cols-3 lg:grid-cols-4"
         >
           {roster.map((agentId) => {
             const card = agents?.find((a) => a.agentId === agentId) ?? null;
@@ -146,7 +146,7 @@ export function AgentStrip({
                     onBlur={clearSpotlight}
                     style={isSpotlight ? agentBorderStyle(agentId) : undefined}
                     className={cn(
-                      'relative inline-flex min-h-11 shrink-0 snap-start items-center gap-2 overflow-hidden rounded-xl border px-3 py-1.5',
+                      'relative flex min-h-11 min-w-0 flex-col justify-center gap-1 overflow-hidden rounded-xl border px-2.5 py-2',
                       'transition-[background-color,border-color,box-shadow,transform] duration-150 ease-standard motion-reduce:transition-none',
                       isSpotlight
                         ? 'bg-surface-raised shadow-raised'
@@ -156,44 +156,53 @@ export function AgentStrip({
                       isActing && 'cursor-pointer',
                     )}
                   >
-                    {/* Crisp 3-letter agent identity code badge + live working dot */}
-                    <span className="relative flex shrink-0 items-center">
-                      <AgentAvatar agentId={agentId} size="xs" />
-                      {isWorking && (
-                        <span
-                          aria-hidden="true"
-                          className="audit-live-dot absolute -top-0.5 -right-0.5 size-2 rounded-full bg-success ring-[1.5px] ring-surface-raised"
-                        />
-                      )}
-                    </span>
+                    <div className="flex min-w-0 items-center justify-between gap-1.5">
+                      <div className="flex min-w-0 items-center gap-1.5">
+                        {/* Crisp 3-letter agent identity code badge + live working dot */}
+                        <span className="relative flex shrink-0 items-center">
+                          <AgentAvatar agentId={agentId} size="xs" />
+                          {isWorking && (
+                            <span
+                              aria-hidden="true"
+                              className="audit-live-dot absolute -top-0.5 -right-0.5 size-2 rounded-full bg-success ring-[1.5px] ring-surface-raised"
+                            />
+                          )}
+                        </span>
 
-                    <h3 className="text-[13px] leading-none font-semibold tracking-[-0.01em] whitespace-nowrap text-text">
-                      {name(agentId)}
-                    </h3>
+                        <h3 className="truncate text-[12.5px] leading-snug font-semibold tracking-[-0.01em] text-text xl:text-[13px]">
+                          {name(agentId)}
+                        </h3>
+                      </div>
 
-                    <motion.span
-                      key={`${agentId}:${card?.status ?? 'unknown'}`}
-                      initial={reduceMotion || !statusChanged ? false : { scale: 0.92, opacity: 0.6 }}
-                      animate={{ scale: 1, opacity: 1 }}
-                      transition={reduceMotion ? INSTANT : SPRING_SETTLE}
-                      className={cn(
-                        'audit-cap-trim inline-flex shrink-0 items-center text-[11.5px] leading-none font-medium whitespace-nowrap',
-                        card ? STATUS_BADGE_CLASSES[card.status] : 'text-text-subtle',
-                      )}
-                    >
-                      {statusText}
-                    </motion.span>
+                      <motion.span
+                        key={`${agentId}:${card?.status ?? 'unknown'}`}
+                        initial={reduceMotion || !statusChanged ? false : { scale: 0.92, opacity: 0.6 }}
+                        animate={{ scale: 1, opacity: 1 }}
+                        transition={reduceMotion ? INSTANT : SPRING_SETTLE}
+                        className={cn(
+                          'audit-cap-trim inline-flex shrink-0 items-center text-[10.5px] leading-none font-medium whitespace-nowrap',
+                          card ? STATUS_BADGE_CLASSES[card.status] : 'text-text-subtle',
+                        )}
+                      >
+                        {statusText}
+                      </motion.span>
+                    </div>
 
-                    {actionText && (
-                      <span className="max-w-[16ch] truncate text-[12px] leading-none text-text-muted">
-                        {actionText}
-                      </span>
-                    )}
-
-                    {ref && (
-                      <span className="audit-cap-trim shrink-0 rounded-md border border-border/70 bg-surface-sunken px-1.5 py-1 font-code text-[10.5px] leading-none font-semibold text-text tabular-nums">
-                        {ref}
-                      </span>
+                    {(actionText || ref) && (
+                      <div className="flex min-w-0 items-center justify-between gap-1.5">
+                        {actionText ? (
+                          <span className="min-w-0 flex-1 truncate text-[11.5px] leading-tight text-text-muted">
+                            {actionText}
+                          </span>
+                        ) : (
+                          <span aria-hidden="true" className="flex-1" />
+                        )}
+                        {ref && (
+                          <span className="audit-cap-trim shrink-0 rounded-md border border-border/70 bg-surface-sunken px-1.5 py-0.5 font-code text-[10.5px] leading-none font-semibold text-text tabular-nums">
+                            {ref}
+                          </span>
+                        )}
+                      </div>
                     )}
 
                     {isWorking && (

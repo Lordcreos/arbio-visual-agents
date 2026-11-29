@@ -1,4 +1,4 @@
-import { render, screen, waitFor, within } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter } from 'react-router';
 import { GuestCaseResponse, GuestUpdatesResponse, ROLE_HOME, SendMessageResponse } from '@arbio/contracts';
@@ -8,6 +8,7 @@ import { I18nProvider } from '../../../i18n';
 import { ApiClientError, type ApiClient } from '../../../lib/api-client';
 import { formatTime } from '../../../lib/format';
 import { buildApi, buildPublicCase, IDS } from '../__tests__/fixtures';
+import { ConversationPanel, isNearBottom } from './ConversationPanel';
 import { GuestCaseView } from './GuestCaseView';
 
 const ME = {
@@ -260,8 +261,9 @@ describe('GuestCaseView live status (GUEST_STATUS_UX UX-AC07/08/09)', () => {
         }),
       ),
     );
-    expect(await screen.findByRole('heading', { level: 3, name: /taking longer than usual/ })).toBeInTheDocument();
-    const chip = screen.getByText('Passed to a person');
+    const pass = await screen.findByRole('article', { name: 'Your case pass' });
+    expect(within(pass).getByRole('heading', { level: 3, name: /taking longer than usual/ })).toBeInTheDocument();
+    const chip = within(pass).getByText('Passed to a person');
     expect(chip.closest('[data-tone]')).toHaveAttribute('data-tone', 'blocked');
   });
 
@@ -444,11 +446,12 @@ describe('GuestCaseView live status (GUEST_STATUS_UX UX-AC07/08/09)', () => {
     );
 
     await screen.findByRole('article', { name: 'Your case pass' });
-    const fileInput = screen.getByLabelText('Add photos') as HTMLInputElement;
+    const fileInput = document.querySelector<HTMLInputElement>('input[type="file"][data-photo-input="files"]');
+    expect(fileInput).not.toBeNull();
     const jpeg = new File([new Uint8Array([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10])], 'leak.jpg', {
       type: 'image/jpeg',
     });
-    await user.upload(fileInput, jpeg);
+    await user.upload(fileInput!, jpeg);
     expect(await screen.findByText('leak.jpg')).toBeInTheDocument();
 
     await user.click(screen.getByRole('button', { name: 'Send photos' }));
@@ -460,6 +463,96 @@ describe('GuestCaseView live status (GUEST_STATUS_UX UX-AC07/08/09)', () => {
         messageId: null,
         files: [jpeg],
       }),
+    );
+  });
+
+  it('groups repeated "Case updated" repair track rows and toggles the compact mobile status strip', async () => {
+    const user = userEvent.setup();
+    renderCase(
+      apiFor(
+        caseResponse({
+          status: 'service_requested',
+          timeline: [
+            { id: '0e6f1a2b-3c4d-4e5f-8a9b-0c1d2e3f4a01', seq: 1, track: 'general', at: iso(-6 * 60_000), summary: { key: 'guest.timeline.case_created', params: {} } },
+            { id: '0e6f1a2b-3c4d-4e5f-8a9b-0c1d2e3f4a02', seq: 2, track: 'repair', at: iso(-5 * 60_000), summary: { key: 'guest.timeline.updated', params: {} } },
+            { id: '0e6f1a2b-3c4d-4e5f-8a9b-0c1d2e3f4a03', seq: 3, track: 'repair', at: iso(-4 * 60_000), summary: { key: 'guest.timeline.updated', params: {} }, simulated: true },
+            { id: '0e6f1a2b-3c4d-4e5f-8a9b-0c1d2e3f4a04', seq: 4, track: 'repair', at: iso(-3 * 60_000), summary: { key: 'guest.timeline.updated', params: {} } },
+            { id: '0e6f1a2b-3c4d-4e5f-8a9b-0c1d2e3f4a05', seq: 5, track: 'repair', at: iso(-2 * 60_000), summary: { key: 'guest.timeline.updated', params: {} } },
+          ],
+        }),
+      ),
+    );
+
+    const pass = await screen.findByRole('article', { name: 'Your case pass' });
+    const repeatedBadge = pass.querySelector('[data-repeat-count="4"]');
+    expect(repeatedBadge).not.toBeNull();
+    expect(repeatedBadge).toHaveTextContent('×4');
+    expect(within(pass).getByText('Test provider')).toBeInTheDocument();
+
+    const toggle = screen.getByRole('button', { name: 'Status & details' });
+    expect(toggle).toHaveAttribute('aria-expanded', 'false');
+    await user.click(toggle);
+    expect(screen.getByRole('button', { name: 'Hide status' })).toHaveAttribute('aria-expanded', 'true');
+  });
+
+  it('shows a "New messages" control instead of yanking scroll when the guest scrolled up', async () => {
+    const user = userEvent.setup();
+    const initialMessages = buildPublicCase().messages;
+    const api = buildApi();
+    const { rerender } = render(
+      <I18nProvider initialLocale="en">
+        <ConversationPanel
+          api={api}
+          caseId={IDS.case}
+          conversationId={IDS.conversation}
+          messages={initialMessages}
+          humanInControl={false}
+          onSent={vi.fn()}
+        />
+      </I18nProvider>,
+    );
+
+    const log = screen.getByRole('log', { name: 'Conversation' });
+    const scrollTo = vi.fn();
+    log.scrollTo = scrollTo;
+    Object.defineProperty(log, 'scrollHeight', { value: 900, configurable: true });
+    Object.defineProperty(log, 'clientHeight', { value: 300, configurable: true });
+    Object.defineProperty(log, 'scrollTop', { value: 40, writable: true, configurable: true });
+    expect(isNearBottom(log)).toBe(false);
+    fireEvent.scroll(log);
+
+    scrollTo.mockClear();
+    rerender(
+      <I18nProvider initialLocale="en">
+        <ConversationPanel
+          api={api}
+          caseId={IDS.case}
+          conversationId={IDS.conversation}
+          messages={[
+            ...initialMessages,
+            {
+              id: IDS.message3,
+              author: 'assistant',
+              channel: 'chat',
+              body: 'A plumber can come at 14:00.',
+              seq: 3,
+              createdAt: iso(0),
+            },
+          ]}
+          humanInControl={false}
+          onSent={vi.fn()}
+        />
+      </I18nProvider>,
+    );
+
+    expect(scrollTo).not.toHaveBeenCalled();
+    const jumpBtn = await screen.findByRole('button', { name: 'Jump to latest messages' });
+    expect(jumpBtn).toHaveTextContent('New messages');
+
+    await user.click(jumpBtn);
+    expect(scrollTo).toHaveBeenCalled();
+    await waitFor(() =>
+      expect(screen.queryByRole('button', { name: 'Jump to latest messages' })).not.toBeInTheDocument(),
     );
   });
 });

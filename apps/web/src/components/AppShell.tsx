@@ -123,6 +123,7 @@ export function AppShell() {
   const roleLabel = me ? t(ROLE_LABEL_KEYS[me.role]) : '';
   const isAuditRoute = location.pathname.startsWith('/audit');
   const isGuestRoute = location.pathname.startsWith('/guest');
+  const isGuestCaseRoute = location.pathname.startsWith('/guest/case/');
   const initials = me ? initialsFromName(me.displayName) : '·';
 
   const handleSignOut = async () => {
@@ -152,7 +153,7 @@ export function AppShell() {
           </a>
 
           {/* Desktop Enterprise Left Sidebar (Linear / Attio style) */}
-          <aside className="sticky top-0 hidden h-dvh w-[208px] shrink-0 flex-col border-r border-sidebar-border bg-sidebar lg:flex">
+          <aside className="sticky top-0 hidden h-dvh w-[196px] shrink-0 flex-col border-r border-sidebar-border bg-sidebar lg:flex 2xl:w-[208px]">
             {/* Brand & Workspace Lockup */}
             <div className="flex h-16 items-center gap-2.5 border-b border-sidebar-border/80 px-4">
               <Link
@@ -320,7 +321,7 @@ export function AppShell() {
             <main
               id="main-content"
               tabIndex={-1}
-              className="mx-auto w-full max-w-[1680px] flex-1 px-4 py-5 outline-none sm:px-6 sm:py-6"
+              className="mx-auto w-full max-w-[1680px] flex-1 px-4 py-5 outline-none sm:px-5 sm:py-5 2xl:px-6 2xl:py-6"
             >
               <Outlet />
             </main>
@@ -342,7 +343,12 @@ export function AppShell() {
         </a>
 
         <header className="apple-glass sticky top-0 z-30 border-b border-border/70">
-          <div className="relative mx-auto flex h-16 w-full max-w-[1220px] items-center justify-between gap-3 px-4 sm:px-6">
+          <div
+            className={cn(
+              'relative mx-auto flex w-full max-w-[1220px] items-center justify-between gap-3 px-4 sm:px-6',
+              isGuestCaseRoute ? 'h-14 sm:h-16' : 'h-16',
+            )}
+          >
             <div className="flex min-w-0 items-center gap-3">
               <Link
                 to={homePath}
@@ -463,7 +469,10 @@ export function AppShell() {
         <main
           id="main-content"
           tabIndex={-1}
-          className="mx-auto w-full max-w-[1220px] flex-1 px-4 py-5 outline-none sm:px-6 sm:py-8"
+          className={cn(
+            'mx-auto w-full max-w-[1220px] flex-1 outline-none',
+            isGuestCaseRoute ? 'px-3 py-2.5 sm:px-6 sm:py-6' : 'px-4 py-5 sm:px-6 sm:py-8',
+          )}
         >
           <Outlet />
         </main>

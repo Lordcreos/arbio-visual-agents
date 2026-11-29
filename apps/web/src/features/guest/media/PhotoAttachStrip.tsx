@@ -125,8 +125,10 @@ export function PhotoAttachStrip({
         multiple
         disabled={disabled || atLimit}
         onChange={onInputChange}
-        className="sr-only"
-        aria-label={t('guest.photos.add_button')}
+        className="hidden"
+        tabIndex={-1}
+        aria-hidden="true"
+        data-photo-input="files"
       />
       <input
         ref={cameraInputRef}
@@ -136,8 +138,10 @@ export function PhotoAttachStrip({
         capture="environment"
         disabled={disabled || atLimit}
         onChange={onInputChange}
-        className="sr-only"
-        aria-label={t('guest.photos.camera_button')}
+        className="hidden"
+        tabIndex={-1}
+        aria-hidden="true"
+        data-photo-input="camera"
       />
     </>
   );

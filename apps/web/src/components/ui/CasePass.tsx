@@ -49,8 +49,8 @@ export function CasePass({
 
 export function PassHead({ title, meta }: { readonly title: ReactNode; readonly meta?: ReactNode }) {
   return (
-    <header className="flex items-center justify-between gap-3 border-b border-border/80 bg-surface-raised px-6 py-4 text-text">
-      <h2 className="truncate text-[17px] leading-snug font-semibold tracking-[-0.02em] text-text">
+    <header className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1.5 border-b border-border/80 bg-surface-raised px-4 py-3.5 text-text sm:px-6 sm:py-4">
+      <h2 className="min-w-0 text-[16px] leading-snug font-semibold tracking-[-0.02em] break-words text-text sm:text-[17px]">
         {title}
       </h2>
       {meta && (

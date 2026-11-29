@@ -33,6 +33,48 @@ export interface TrackStepModel {
   readonly code?: string | null;
   readonly expiresAt?: string | null;
   readonly reference?: string | null;
+  /** Count of consecutive identical steps merged into this row (default 1). */
+  readonly repeatCount?: number;
+}
+
+/**
+ * Collapses consecutive steps that resolve to the exact same visible label and state (e.g.
+ * repeated "Case updated" timeline entries) into a single row with an honest `repeatCount`.
+ * Preserves `simulated: true` if any step in the group was simulated, keeps the latest timestamp,
+ * and never merges steps carrying distinct codes, expiries, or payment references.
+ */
+export function collapseRepeatedTrackSteps(
+  steps: readonly TrackStepModel[],
+  resolveLabel: (step: TrackStepModel) => string,
+): Array<TrackStepModel & { readonly repeatCount: number; readonly resolvedText: string }> {
+  const result: Array<TrackStepModel & { readonly repeatCount: number; readonly resolvedText: string }> = [];
+  for (const step of steps) {
+    const resolvedText = resolveLabel(step);
+    const hasUniqueMeta = Boolean(step.code || step.expiresAt || step.reference);
+    const prev = result[result.length - 1];
+    const prevHasUniqueMeta = Boolean(prev && (prev.code || prev.expiresAt || prev.reference));
+    if (
+      prev &&
+      !hasUniqueMeta &&
+      !prevHasUniqueMeta &&
+      prev.state === step.state &&
+      prev.resolvedText === resolvedText
+    ) {
+      result[result.length - 1] = {
+        ...prev,
+        at: step.at ?? prev.at,
+        simulated: Boolean(prev.simulated || step.simulated),
+        repeatCount: prev.repeatCount + 1,
+      };
+      continue;
+    }
+    result.push({
+      ...step,
+      repeatCount: step.repeatCount ?? 1,
+      resolvedText,
+    });
+  }
+  return result;
 }
 
 

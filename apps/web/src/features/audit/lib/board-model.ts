@@ -52,6 +52,30 @@ export const DENSITY_THRESHOLD = 8;
 
 export type BoardView = 'stages' | 'departures';
 
+const BOARD_VIEW_STORAGE_PREFIX = 'arbio.audit.board_view.';
+
+export function parseBoardView(raw: string | null | undefined): BoardView | null {
+  return raw === 'stages' || raw === 'departures' ? raw : null;
+}
+
+export function readSavedBoardView(userId: string | null | undefined): BoardView | null {
+  if (!userId || typeof window === 'undefined') return null;
+  try {
+    return parseBoardView(window.localStorage.getItem(`${BOARD_VIEW_STORAGE_PREFIX}${userId}`));
+  } catch {
+    return null;
+  }
+}
+
+export function writeSavedBoardView(userId: string | null | undefined, view: BoardView): void {
+  if (!userId || typeof window === 'undefined') return;
+  try {
+    window.localStorage.setItem(`${BOARD_VIEW_STORAGE_PREFIX}${userId}`, view);
+  } catch {
+    // Ignore storage quota/privacy errors; URL search param still keeps the view.
+  }
+}
+
 export function defaultBoardView(cards: readonly CaseCard[]): BoardView {
   const groups = groupByColumn(cards);
   return KANBAN_COLUMNS.some((c) => groups[c].length > DENSITY_THRESHOLD) ? 'departures' : 'stages';

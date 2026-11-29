@@ -33,11 +33,14 @@ import {
   defaultBoardView,
   groupByColumn,
   isOverdue,
+  parseBoardView,
   presenceByCase,
+  readSavedBoardView,
   slaDueAt,
   sortByDue,
+  writeSavedBoardView,
 } from './board-model';
-import { keys, proposalAmount } from './labels';
+import { isOpaqueId, keys, proposalAmount, resolveWaitingOnLabel } from './labels';
 import { EMPTY_TRACKS, changeInfo, isCardChanged, markTrackSeen, syncTrackHistory } from './seen-store';
 
 describe('board model', () => {
@@ -109,6 +112,30 @@ describe('board model', () => {
       currency: 'EUR',
     });
     expect(proposalAmount({ amount: 25 })).toBeNull();
+  });
+
+  it('persists and parses board view preferences per viewer', () => {
+    window.localStorage.clear();
+    expect(parseBoardView('stages')).toBe('stages');
+    expect(parseBoardView('departures')).toBe('departures');
+    expect(parseBoardView('other')).toBeNull();
+    expect(readSavedBoardView('user-1')).toBeNull();
+    writeSavedBoardView('user-1', 'stages');
+    expect(readSavedBoardView('user-1')).toBe('stages');
+    expect(readSavedBoardView('user-2')).toBeNull();
+  });
+
+  it('masks opaque IDs in waitingOn while keeping human-readable names', () => {
+    const t = (key: keyof (typeof DICTIONARIES)['en']) => DICTIONARIES.en[key];
+    expect(isOpaqueId('6213096e4461829f88a1b2c3')).toBe(true);
+    expect(isOpaqueId('550e8400-e29b-41d4-a716-446655440000')).toBe(true);
+    expect(isOpaqueId('ppl-6213096e4461')).toBe(true);
+    expect(isOpaqueId('Hausverwaltung Brandl')).toBe(false);
+
+    expect(resolveWaitingOnLabel('6213096e4461829f88a1b2c3', 'waiting_provider', [], t)).toBe('service provider');
+    expect(resolveWaitingOnLabel('b3ec11eccd4788afed123456', 'waiting_human', [], t)).toBe('team member');
+    expect(resolveWaitingOnLabel('Hausverwaltung Brandl', 'waiting_provider', [], t)).toBe('Hausverwaltung Brandl');
+    expect(resolveWaitingOnLabel('building_management', 'waiting_provider', [], t)).toBe('Building management');
   });
 });
 

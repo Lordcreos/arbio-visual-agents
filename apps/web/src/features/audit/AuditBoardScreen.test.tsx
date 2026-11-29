@@ -355,4 +355,53 @@ describe('AuditBoardScreen (WP-P4 / WP-P6 / contracts v2)', () => {
     expect(await screen.findByRole('region', { name: /^In Bearbeitung/ })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Abfahrten' })).toBeInTheDocument();
   });
+
+  it('remembers the auditor chosen Stages view across remounts even with >8 cases in a column', async () => {
+    const user = userEvent.setup();
+    const manyWaiting = Array.from({ length: 10 }, (_, idx) =>
+      buildCard({ reference: `ARB-${4000 + idx}`, operationalStatus: 'waiting_provider' }),
+    );
+    const board = buildBoard({ cases: manyWaiting });
+    const api = {
+      getAuditBoard: vi.fn().mockResolvedValue(board),
+      getAuditEvents: vi.fn().mockResolvedValue({ events: [], nextAfterSeq: 0 }),
+    };
+
+    const first = renderAudit(<AuditBoardScreen />, api);
+    // Without any prior preference, >8 cases in Waiting defaults to Departures.
+    expect(await screen.findByRole('table', { name: 'Cases ordered by SLA due time' })).toBeInTheDocument();
+
+    // Auditor switches to Stages.
+    await user.click(screen.getByRole('button', { name: 'Stages' }));
+    expect(screen.getByRole('region', { name: /^Waiting/ })).toBeInTheDocument();
+    first.unmount();
+
+    // Returning from a case to /audit restores Stages instead of resetting to Departures.
+    renderAudit(<AuditBoardScreen />, api, { path: '/audit', route: '/audit' });
+    expect(await screen.findByRole('region', { name: /^Waiting/ })).toBeInTheDocument();
+    expect(screen.queryByRole('table')).not.toBeInTheDocument();
+  });
+
+  it('replaces raw opaque IDs in waitingOn with a neutral i18n label while preserving human names', async () => {
+    const rawIdCard = buildCard({
+      reference: 'ARB-5001',
+      operationalStatus: 'waiting_provider',
+      waitingOn: '6213096e4461829f88a1b2c3',
+    });
+    const namedCard = buildCard({
+      reference: 'ARB-5002',
+      operationalStatus: 'waiting_provider',
+      waitingOn: 'Hausverwaltung Brandl',
+    });
+
+    renderAudit(<AuditBoardScreen />, {
+      getAuditBoard: vi.fn().mockResolvedValue(buildBoard({ cases: [rawIdCard, namedCard] })),
+      getAuditEvents: vi.fn().mockResolvedValue({ events: [], nextAfterSeq: 0 }),
+    });
+
+    const waiting = await screen.findByRole('region', { name: /^Waiting/ });
+    expect(within(waiting).queryByText(/6213096e44/)).not.toBeInTheDocument();
+    expect(within(waiting).getByText('Waiting on service provider')).toBeInTheDocument();
+    expect(within(waiting).getByText('Waiting on Hausverwaltung Brandl')).toBeInTheDocument();
+  });
 });

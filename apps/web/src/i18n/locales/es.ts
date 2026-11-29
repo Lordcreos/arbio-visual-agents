@@ -134,6 +134,11 @@ export const es: TranslationDictionary = {
   'feed.status.live': 'Actualizaciones en vivo conectadas',
   'feed.status.reconnecting': 'Reconectando a actualizaciones en vivo…',
   'feed.status.error': 'Actualizaciones en vivo no disponibles',
+  'feed.status.short.idle': 'En espera',
+  'feed.status.short.connecting': 'Conectando…',
+  'feed.status.short.live': 'En vivo',
+  'feed.status.short.reconnecting': 'Reconectando…',
+  'feed.status.short.error': 'Sin conexión',
   'feed.reconnect': 'Reconectar',
 
   // Errors

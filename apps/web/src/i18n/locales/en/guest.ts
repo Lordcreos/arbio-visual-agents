@@ -86,6 +86,8 @@ export const guestEn = {
   'guest.pass.status': 'Status',
   'guest.pass.handled_by': 'Handled by',
   'guest.pass.updated': 'Updated {{time}}',
+  'guest.pass.mobile_toggle_open': 'Status & details',
+  'guest.pass.mobile_toggle_close': 'Hide status',
 
   // Tracks
   'guest.track.repair': 'Repair',
@@ -93,6 +95,8 @@ export const guestEn = {
   'guest.track.repair_note': 'Compensation never closes the repair.',
   'guest.track.compensation_note': 'An amount is only shown once it has actually been issued.',
   'guest.track.updated': '{{track}} updated: {{status}}',
+  'guest.track.repeat_count': '×{{count}}',
+  'guest.track.repeat_count_label': '{{count}} similar updates grouped',
   'guest.track.state.done': 'Done',
   'guest.track.state.current': 'Now',
   'guest.track.state.future': 'Not yet',
@@ -170,6 +174,9 @@ export const guestEn = {
   'guest.chat.failed': 'Not sent',
   'guest.chat.retry': 'Retry',
   'guest.chat.via_voice': 'From the call',
+  'guest.chat.new_messages': 'New messages',
+  'guest.chat.new_messages_count': '{{count}} new messages',
+  'guest.chat.jump_to_latest': 'Jump to latest messages',
 
   // Photos (intake + chat + case gallery)
   'guest.photos.heading': 'Photos (optional)',

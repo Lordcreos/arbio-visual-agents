@@ -4,6 +4,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { Evidence, ReviewDecision } from '@arbio/contracts';
 import { ApiClientError } from '../../lib/api-client';
 import { AuditCaseScreen } from './AuditCaseScreen';
+import { PENDING_ANALYSIS_POLL_MS } from './hooks/use-audit-case';
 import { CONFLICT_KIND, classifyConflict } from './hooks/use-case-actions';
 import {
   AUDITOR,
@@ -12,6 +13,7 @@ import {
   at,
   buildCard,
   buildCaseResponse,
+  buildEvent,
   buildReview,
   renderAudit,
   uuid,
@@ -563,5 +565,94 @@ describe('AuditCaseScreen (WP-P5)', () => {
       HTMLDialogElement.prototype.showModal = origShowModal;
       HTMLDialogElement.prototype.close = origClose;
     }
+  });
+
+  it('polls while photo AI analysis is pending and stops automatically once completed (D-08)', async () => {
+    const card = buildCard({ reference: 'ARB-2114' });
+    const attachmentId = uuid();
+    const pendingEvidence = Evidence.parse({
+      id: uuid(),
+      organizationId: ORG,
+      caseId: card.case.id,
+      taskId: null,
+      kind: 'photo',
+      source: { type: 'guest', userId: uuid() },
+      summary: 'Guest photo pending analysis',
+      storagePath: `${ORG}/${card.case.id}/${attachmentId}.jpg`,
+      data: {
+        source: 'guest_photo',
+        observedBy: 'model',
+        verifiedFact: false,
+        attachmentId,
+        sha256: 'c'.repeat(64),
+        mimeType: 'image/jpeg',
+        byteSize: 120_000,
+        exifStripped: true,
+        analysisStatus: 'pending',
+        signedUrl: 'https://storage.example.test/signed/pending.jpg',
+        signedUrlExpiresAt: at(900),
+      },
+      guestVisible: true,
+      recordedAt: at(30),
+    });
+    const completedEvidence = Evidence.parse({
+      ...pendingEvidence,
+      data: {
+        ...pendingEvidence.data,
+        analysisStatus: 'completed',
+        observation: {
+          photoIndex: 0,
+          sceneType: 'living room radiator',
+          observations: ['Radiator valve is turned off'],
+          issuesDetected: [],
+          consistentWithGuestClaim: 'partly',
+          safetyHazard: false,
+          peopleVisible: false,
+          textInImage: null,
+          confidence: 0.85,
+        },
+      },
+    });
+
+    const getAuditCase = vi
+      .fn()
+      .mockResolvedValueOnce(buildCaseResponse({ card, evidence: [pendingEvidence] }))
+      .mockResolvedValue(buildCaseResponse({ card, evidence: [completedEvidence] }));
+
+    await renderCase({ getAuditCase }, card.case.id);
+
+    expect(await screen.findByText('Guest photo · AI visual analysis pending')).toBeInTheDocument();
+    expect(
+      await screen.findByText(
+        'Guest photo · observed by AI, not verified',
+        {},
+        { timeout: PENDING_ANALYSIS_POLL_MS + 2000 },
+      ),
+    ).toBeInTheDocument();
+    const callsAfterComplete = getAuditCase.mock.calls.length;
+    expect(callsAfterComplete).toBe(2);
+
+    // Wait one more poll interval to verify polling stopped once analysis completed.
+    await new Promise((resolve) => setTimeout(resolve, PENDING_ANALYSIS_POLL_MS + 300));
+    expect(getAuditCase).toHaveBeenCalledTimes(callsAfterComplete);
+  }, 12_000);
+
+  it('refreshes auditor case detail when a live event arrives for the case (D-08)', async () => {
+    const card = buildCard({ reference: 'ARB-2115', version: 1 });
+    const updatedCard = {
+      ...card,
+      case: { ...card.case, version: 2, operationalStatus: 'verifying' as const },
+    };
+    const event = buildEvent({ seq: 15, caseId: card.case.id, type: 'case.status_changed' });
+    const getAuditCase = vi
+      .fn()
+      .mockResolvedValueOnce(buildCaseResponse({ card }))
+      .mockResolvedValue(buildCaseResponse({ card: updatedCard, events: [event] }));
+    const getAuditEvents = vi.fn().mockResolvedValue({ events: [event], nextAfterSeq: 15 });
+
+    await renderCase({ getAuditCase, getAuditEvents }, card.case.id);
+
+    expect((await screen.findAllByText('v2', {}, { timeout: 3000 })).length).toBeGreaterThanOrEqual(1);
+    expect(getAuditCase).toHaveBeenCalledTimes(2);
   });
 });

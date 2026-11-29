@@ -133,6 +133,11 @@ export const en = {
   'feed.status.live': 'Live updates connected',
   'feed.status.reconnecting': 'Reconnecting to live updates…',
   'feed.status.error': 'Live updates unavailable',
+  'feed.status.short.idle': 'Idle',
+  'feed.status.short.connecting': 'Connecting…',
+  'feed.status.short.live': 'Live',
+  'feed.status.short.reconnecting': 'Reconnecting…',
+  'feed.status.short.error': 'Offline',
   'feed.reconnect': 'Reconnect',
 
   // Errors (API_ERROR_CODES + client errors)

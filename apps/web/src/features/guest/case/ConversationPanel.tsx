@@ -1,4 +1,5 @@
 import { useEffect, useReducer, useRef, useState, type FormEvent, type KeyboardEvent, type ReactNode } from 'react';
+import { ArrowDown } from 'lucide-react';
 import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
 import type { PublicMessage } from '@arbio/contracts';
 import { Badge } from '../../../components/ui/badge';
@@ -51,6 +52,14 @@ export function mergeMessages(server: readonly PublicMessage[], echoed: readonly
   return [...byId.values()].sort((a, b) => a.seq - b.seq);
 }
 
+/** True when a scroll container is within `thresholdPx` of its bottom edge (or has no overflow). */
+export function isNearBottom(
+  el: Pick<HTMLElement, 'scrollHeight' | 'scrollTop' | 'clientHeight'>,
+  thresholdPx = 64,
+): boolean {
+  return el.scrollHeight - el.scrollTop - el.clientHeight <= thresholdPx;
+}
+
 export interface ConversationPanelProps {
   readonly api: ApiClient;
   readonly caseId?: string;
@@ -95,7 +104,11 @@ export function ConversationPanel({
   const [local, setLocal] = useState<LocalMessage[]>([]);
   const [photoQueue, dispatchPhoto] = useReducer(photoQueueReducer, INITIAL_PHOTO_QUEUE_STATE);
   const [uploadingPhotos, setUploadingPhotos] = useState(false);
+  const [unseenCount, setUnseenCount] = useState(0);
   const logRef = useRef<HTMLOListElement | null>(null);
+  const isPinnedRef = useRef(true);
+  const didInitialScrollRef = useRef(false);
+  const prevMessageCountRef = useRef<number | null>(null);
   const skipEnterIdsRef = useRef<Set<string> | null>(null);
   if (skipEnterIdsRef.current === null) skipEnterIdsRef.current = new Set(messages.map((m) => m.id));
 
@@ -106,13 +119,52 @@ export function ConversationPanel({
   );
   const hasSending = local.some((m) => m.status === 'sending');
   const showTypingBubble = !humanInControl && (activeProcessing || hasSending);
-  const count = merged.length + pendingLiveEntries.length + local.length + (showTypingBubble ? 1 : 0);
+  const messageCount = merged.length + pendingLiveEntries.length + local.length;
+  const tailSignature = `${showTypingBubble ? '1' : '0'}:${waitingStatus ?? ''}`;
+
+  const scrollToBottom = (behavior: ScrollBehavior) => {
+    const log = logRef.current;
+    if (!log) return;
+    if (typeof log.scrollTo === 'function') {
+      log.scrollTo({ top: log.scrollHeight, behavior });
+    } else {
+      log.scrollTop = log.scrollHeight;
+    }
+  };
+
+  const handleLogScroll = () => {
+    const log = logRef.current;
+    if (!log) return;
+    const near = isNearBottom(log);
+    isPinnedRef.current = near;
+    if (near) setUnseenCount(0);
+  };
+
+  const jumpToLatest = () => {
+    isPinnedRef.current = true;
+    setUnseenCount(0);
+    scrollToBottom(reduceMotion ? 'auto' : 'smooth');
+  };
 
   useEffect(() => {
-    const log = logRef.current;
-    if (!log || typeof log.scrollTo !== 'function') return;
-    log.scrollTo({ top: log.scrollHeight, behavior: reduceMotion ? 'auto' : 'smooth' });
-  }, [count, waitingStatus, reduceMotion]);
+    const prevCount = prevMessageCountRef.current;
+    prevMessageCountRef.current = messageCount;
+
+    if (!didInitialScrollRef.current) {
+      didInitialScrollRef.current = true;
+      isPinnedRef.current = true;
+      scrollToBottom('auto');
+      return;
+    }
+
+    const delta = prevCount === null ? 0 : messageCount - prevCount;
+    if (isPinnedRef.current) {
+      scrollToBottom(reduceMotion ? 'auto' : 'smooth');
+      setUnseenCount(0);
+    } else if (delta > 0) {
+      setUnseenCount((n) => n + delta);
+    }
+  }, [messageCount, tailSignature, reduceMotion]);
 
   async function uploadCasePhotos(itemsToUpload: readonly QueuedPhoto[], messageId: string | null): Promise<void> {
     if (!caseId || itemsToUpload.length === 0) return;
@@ -174,6 +226,8 @@ export function ConversationPanel({
   const submit = (event?: FormEvent) => {
     event?.preventDefault();
     if (!canSubmit) return;
+    isPinnedRef.current = true;
+    setUnseenCount(0);
     const body = draft.trim();
     if (body.length > 0) {
       setDraft('');
@@ -207,30 +261,31 @@ export function ConversationPanel({
   return (
     <section
       aria-labelledby="conversation-title"
-      className="flex min-h-[28rem] flex-col overflow-hidden rounded-2xl border border-border/90 bg-surface-raised shadow-raised min-[1100px]:h-[min(78dvh,780px)]"
+      data-conversation-panel
+      className="flex min-h-[22rem] flex-1 flex-col overflow-hidden rounded-2xl border border-border/90 bg-surface-raised shadow-raised max-[1099px]:h-full max-[1099px]:max-h-[40rem] min-[1100px]:h-[min(78dvh,780px)]"
     >
       {/* Luxury Concierge Header with avatar, live emerald dot & AI badge */}
-      <header className="flex items-center justify-between gap-3 border-b border-border/80 bg-surface-raised px-4 py-3.5 sm:px-5">
-        <div className="flex min-w-0 items-center gap-3">
+      <header className="flex shrink-0 items-center justify-between gap-3 border-b border-border/80 bg-surface-raised px-3.5 py-2 sm:px-5 sm:py-3.5">
+        <div className="flex min-w-0 items-center gap-2.5 sm:gap-3">
           <div className="relative shrink-0" aria-hidden="true">
             <span
               className={cn(
-                'inline-flex size-10 items-center justify-center rounded-full text-xs font-semibold tracking-[-0.01em] shadow-xs',
+                'inline-flex size-8 items-center justify-center rounded-full text-[11px] font-semibold tracking-[-0.01em] shadow-xs sm:size-10 sm:text-xs',
                 humanInControl ? 'bg-human text-on-human' : 'bg-agent-concierge text-on-agent',
               )}
             >
-              {humanInControl ? <HeadphonesIcon className="size-4.5" /> : t('audit.agent_code.concierge')}
+              {humanInControl ? <HeadphonesIcon className="size-4 sm:size-4.5" /> : t('audit.agent_code.concierge')}
             </span>
-            <span className="absolute -right-0.5 -bottom-0.5 flex size-3 items-center justify-center rounded-full bg-surface-raised">
-              <span className="size-2 rounded-full bg-success" />
+            <span className="absolute -right-0.5 -bottom-0.5 flex size-2.5 items-center justify-center rounded-full bg-surface-raised sm:size-3">
+              <span className="size-1.5 rounded-full bg-success sm:size-2" />
             </span>
           </div>
 
           <div className="min-w-0">
-            <h2 id="conversation-title" className="text-[16px] leading-tight font-semibold tracking-[-0.015em] text-text">
+            <h2 id="conversation-title" className="text-[15px] leading-tight font-semibold tracking-[-0.015em] text-text sm:text-[16px]">
               {t('guest.chat.title')}
             </h2>
-            <p className="mt-0.5 truncate text-xs text-text-muted">{t('guest.chat.subtitle')}</p>
+            <p className="mt-0.5 hidden truncate text-xs text-text-muted sm:block">{t('guest.chat.subtitle')}</p>
           </div>
         </div>
 
@@ -246,7 +301,7 @@ export function ConversationPanel({
       {!humanInControl && (
         <p
           data-ai-notice
-          className="flex items-start gap-2 border-b border-border/70 bg-surface-sunken/50 px-4 py-2 text-xs leading-relaxed text-text-muted sm:px-5"
+          className="flex shrink-0 items-start gap-2 border-b border-border/70 bg-surface-sunken/50 px-3.5 py-1.5 text-xs leading-snug text-text-muted sm:px-5 sm:py-2 sm:leading-relaxed"
         >
           <InfoIcon className="mt-0.5 size-3.5 shrink-0 text-text-subtle" />
           <span>{t('guest.chat.ai_notice')}</span>
@@ -282,14 +337,16 @@ export function ConversationPanel({
         )}
       </AnimatePresence>
 
-      {/* Conversation Message Log */}
-      <ol
-        ref={logRef}
-        role="log"
-        aria-live="polite"
-        aria-label={t('guest.chat.log_label')}
-        className="flex flex-1 flex-col gap-4 overflow-y-auto px-4 py-5 motion-reduce:scroll-auto sm:px-5"
-      >
+      {/* Conversation Message Log with dedicated scroll container and non-yanking "New messages" control */}
+      <div className="relative flex min-h-0 flex-1 flex-col">
+        <ol
+          ref={logRef}
+          onScroll={handleLogScroll}
+          role="log"
+          aria-live="polite"
+          aria-label={t('guest.chat.log_label')}
+          className="flex min-h-0 flex-1 flex-col gap-3.5 overflow-y-auto overscroll-y-contain px-3.5 py-4 motion-reduce:scroll-auto sm:gap-4 sm:px-5 sm:py-5"
+        >
         {merged.length === 0 && pendingLiveEntries.length === 0 && local.length === 0 && (
           <li className="m-auto max-w-[44ch] rounded-2xl border border-border/80 bg-surface-sunken/60 px-5 py-4 text-center text-sm leading-relaxed text-text-muted">
             {emptyNotice ?? t('guest.chat.empty')}
@@ -499,6 +556,35 @@ export function ConversationPanel({
         </AnimatePresence>
       </ol>
 
+        <AnimatePresence initial={false}>
+          {unseenCount > 0 && (
+            <motion.div
+              key="new-messages-pill"
+              initial={reduceMotion ? false : { opacity: 0, y: 8 }}
+              animate={{ opacity: 1, y: 0 }}
+              exit={reduceMotion ? { opacity: 0, transition: TRANSITION_INSTANT } : { opacity: 0, y: 8, transition: TRANSITION_EXIT }}
+              transition={reduceMotion ? TRANSITION_INSTANT : SPRING_SETTLE}
+              className="pointer-events-none absolute inset-x-0 bottom-3 z-10 flex justify-center px-3"
+            >
+              <button
+                type="button"
+                data-new-messages-button
+                aria-label={t('guest.chat.jump_to_latest')}
+                onClick={jumpToLatest}
+                className="pointer-events-auto inline-flex min-h-11 cursor-pointer items-center gap-1.5 rounded-full bg-accent px-4 text-xs font-semibold text-on-accent shadow-lift transition-[background-color,transform] duration-150 ease-standard hover:bg-accent-hover active:scale-95 motion-reduce:transition-none motion-reduce:active:scale-100"
+              >
+                <ArrowDown className="size-3.5 shrink-0" aria-hidden="true" />
+                <span>
+                  {unseenCount > 1
+                    ? t('guest.chat.new_messages_count', { count: unseenCount })
+                    : t('guest.chat.new_messages')}
+                </span>
+              </button>
+            </motion.div>
+          )}
+        </AnimatePresence>
+      </div>
+
       {/* Honest waiting status bar */}
       <AnimatePresence initial={false}>
         {waitingStatus && (
@@ -510,7 +596,7 @@ export function ConversationPanel({
             animate={{ opacity: 1, y: 0 }}
             exit={reduceMotion ? { opacity: 0, transition: TRANSITION_INSTANT } : { opacity: 0, transition: TRANSITION_EXIT }}
             transition={reduceMotion ? TRANSITION_INSTANT : { duration: DURATION_ENTER_S, ease: EASE_OUT }}
-            className="flex items-center gap-2.5 border-t border-border/75 bg-surface-sunken/55 px-4 py-2 text-xs font-medium text-waiting sm:px-5"
+            className="flex shrink-0 items-center gap-2.5 border-t border-border/75 bg-surface-sunken/55 px-3.5 py-2 text-xs font-medium text-waiting sm:px-5"
           >
             <span className="relative flex size-2 shrink-0" aria-hidden="true">
               {activeProcessing && (
@@ -528,8 +614,11 @@ export function ConversationPanel({
         )}
       </AnimatePresence>
 
-      {/* Sleek Pill Composer with photo attachment + cobalt Send icon button */}
-      <form onSubmit={submit} className="flex flex-col gap-2.5 border-t border-border/80 bg-surface-raised p-3 sm:px-4 sm:py-3.5">
+      {/* Sleek Pill Composer with photo attachment + cobalt Send icon button (sticky, safe-area aware, 16px input) */}
+      <form
+        onSubmit={submit}
+        className="sticky bottom-0 z-10 flex shrink-0 flex-col gap-2 border-t border-border/80 bg-surface-raised p-2.5 pb-[max(0.625rem,env(safe-area-inset-bottom))] sm:gap-2.5 sm:px-4 sm:py-3.5"
+      >
         {caseId && (
           <PhotoAttachStrip
             variant="chat"

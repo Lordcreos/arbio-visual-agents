@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { LayoutGroup, motion, useReducedMotion } from 'motion/react';
-import { Inbox } from 'lucide-react';
-import { KANBAN_COLUMNS, type CaseCard, type KanbanColumn } from '@arbio/contracts';
+import { ChevronLeft, ChevronRight, Inbox } from 'lucide-react';
+import { KANBAN_COLUMNS, type CaseCard, type EscalationQueue, type KanbanColumn } from '@arbio/contracts';
 import type { AgentKey } from '../lib/agents';
 import { useI18n } from '../../../i18n';
 import { cn } from '../../../lib/cn';
@@ -16,6 +16,7 @@ import { PresenceOverlay } from './PresenceOverlay';
 export interface BoardViewProps {
   readonly cases: readonly CaseCard[];
   readonly agents: readonly AgentCardLike[];
+  readonly queues?: readonly EscalationQueue[];
   readonly presence: ReadonlyMap<string, AgentKey[]>;
   /** Agent order for dots and tabs (API roster, else contract registry). */
   readonly roster: readonly AgentKey[];
@@ -52,6 +53,7 @@ const COLUMN_MARKER: Readonly<Record<KanbanColumn, string>> = {
 export function StagesView({
   cases,
   agents,
+  queues = [],
   presence,
   roster,
   tracks,
@@ -64,7 +66,41 @@ export function StagesView({
   const groups = groupByColumn(cases);
   const [lanesEl, setLanesEl] = useState<HTMLDivElement | null>(null);
   const [exiting, setExiting] = useState<readonly ExitingCard[]>([]);
+  const [scrollEdges, setScrollEdges] = useState({ canLeft: false, canRight: false });
   const laneRefs = useRef<Partial<Record<KanbanColumn, HTMLElement | null>>>({});
+
+  useEffect(() => {
+    if (!lanesEl) return;
+    const syncEdges = () => {
+      const canLeft = lanesEl.scrollLeft > 2;
+      const canRight = lanesEl.scrollLeft + lanesEl.clientWidth < lanesEl.scrollWidth - 2;
+      setScrollEdges((prev) =>
+        prev.canLeft === canLeft && prev.canRight === canRight ? prev : { canLeft, canRight },
+      );
+    };
+    syncEdges();
+    lanesEl.addEventListener('scroll', syncEdges, { passive: true });
+    window.addEventListener('resize', syncEdges, { passive: true });
+    const ro = typeof ResizeObserver === 'function' ? new ResizeObserver(syncEdges) : null;
+    ro?.observe(lanesEl);
+    return () => {
+      lanesEl.removeEventListener('scroll', syncEdges);
+      window.removeEventListener('resize', syncEdges);
+      ro?.disconnect();
+    };
+  }, [lanesEl, cases.length]);
+
+  const panLanes = (delta: number) => {
+    if (!lanesEl) return;
+    const nextLeft = Math.max(0, Math.min(lanesEl.scrollWidth - lanesEl.clientWidth, lanesEl.scrollLeft + delta));
+    if (typeof lanesEl.scrollTo === 'function') {
+      lanesEl.scrollTo({ left: nextLeft, behavior: reduceMotion ? 'auto' : 'smooth' });
+    } else {
+      lanesEl.scrollLeft = nextLeft;
+    }
+  };
+
+  const hasHorizontalOverflow = scrollEdges.canLeft || scrollEdges.canRight;
 
   // Track previous snapshot to distinguish initial paint vs entering vs moved vs truly removed cards.
   const prevCardsRef = useRef<Map<string, CaseCard> | null>(null);
@@ -145,13 +181,76 @@ export function StagesView({
         </ul>
       </nav>
 
+      {/* Desktop horizontal pan affordance when 6 lanes overflow narrow desktop widths (e.g. 1280px). */}
+      {hasHorizontalOverflow && (
+        <div
+          data-stages-pan-bar
+          className="hidden items-center justify-between gap-2 border-b border-board-border/80 bg-board-raised/75 px-3 py-1.5 md:flex"
+        >
+          <nav aria-label={t('audit.board.stage_tabs_label')} className="flex min-w-0 flex-wrap items-center gap-1">
+            {KANBAN_COLUMNS.map((column) => (
+              <button
+                key={column}
+                type="button"
+                onClick={() =>
+                  laneRefs.current[column]?.scrollIntoView({
+                    inline: 'nearest',
+                    block: 'nearest',
+                    behavior: reduceMotion ? 'auto' : 'smooth',
+                  })
+                }
+                className="inline-flex min-h-11 cursor-pointer items-center gap-1.5 rounded-lg px-2 text-[12px] font-medium whitespace-nowrap text-board-text-muted transition-colors duration-150 ease-standard hover:bg-board-high hover:text-board-text motion-reduce:transition-none"
+              >
+                <span aria-hidden="true" className={cn('size-[6px] shrink-0 rounded-full', COLUMN_MARKER[column])} />
+                <span>{t(keys.column(column))}</span>
+                <span className="font-code text-[10.5px] font-semibold tabular-nums">{count(groups[column].length)}</span>
+              </button>
+            ))}
+          </nav>
+
+          <div className="flex shrink-0 items-center gap-1">
+            <button
+              type="button"
+              disabled={!scrollEdges.canLeft}
+              aria-label={t('audit.board.scroll_left')}
+              onClick={() => panLanes(-260)}
+              className="inline-flex size-11 cursor-pointer items-center justify-center rounded-lg border border-board-border bg-board-raised text-board-text transition-colors duration-150 hover:bg-board-high disabled:cursor-not-allowed disabled:opacity-40 motion-reduce:transition-none"
+            >
+              <ChevronLeft className="size-4" aria-hidden="true" />
+            </button>
+            <button
+              type="button"
+              disabled={!scrollEdges.canRight}
+              aria-label={t('audit.board.scroll_right')}
+              onClick={() => panLanes(260)}
+              className="inline-flex size-11 cursor-pointer items-center justify-center rounded-lg border border-board-border bg-board-raised text-board-text transition-colors duration-150 hover:bg-board-high disabled:cursor-not-allowed disabled:opacity-40 motion-reduce:transition-none"
+            >
+              <ChevronRight className="size-4" aria-hidden="true" />
+            </button>
+          </div>
+        </div>
+      )}
+
       <LayoutGroup id="audit-board-stages">
+        <div className="relative">
+          {scrollEdges.canLeft && (
+            <span
+              aria-hidden="true"
+              className="pointer-events-none absolute inset-y-0 left-0 z-[3] hidden w-7 bg-gradient-to-r from-board to-transparent md:block"
+            />
+          )}
+          {scrollEdges.canRight && (
+            <span
+              aria-hidden="true"
+              className="pointer-events-none absolute inset-y-0 right-0 z-[3] hidden w-9 bg-gradient-to-l from-board to-transparent md:block"
+            />
+          )}
         <div
           ref={setLanesEl}
           data-stages-grid
           className={cn(
             'audit-board-scroll relative grid snap-x snap-mandatory auto-cols-[84vw] grid-flow-col overflow-x-auto',
-            'md:snap-none md:grid-flow-row md:auto-cols-auto md:grid-cols-[repeat(5,minmax(146px,1fr))_minmax(108px,.72fr)]',
+            'md:snap-none md:grid-flow-row md:auto-cols-auto md:grid-cols-[repeat(5,minmax(156px,1fr))_minmax(120px,.72fr)]',
           )}
         >
           {KANBAN_COLUMNS.map((column, index) => {
@@ -174,7 +273,7 @@ export function StagesView({
                   isResolved && 'bg-board-high/35',
                 )}
               >
-                <h3 className="sticky top-0 z-[2] flex items-center justify-between gap-1.5 border-b border-board-border/80 bg-board/95 px-2.5 py-2.5 text-[12.5px] leading-none font-semibold tracking-[-0.01em] whitespace-nowrap text-board-text backdrop-blur-sm">
+                <h3 className="sticky top-0 z-[2] flex items-center justify-between gap-1.5 border-b border-board-border/80 bg-board/95 px-2.5 py-2 text-[12.5px] leading-snug font-semibold tracking-[-0.01em] whitespace-nowrap text-board-text backdrop-blur-sm">
                   <span className="flex min-w-0 items-center gap-1.5">
                     <span
                       aria-hidden="true"
@@ -214,6 +313,7 @@ export function StagesView({
                     <BoardCard
                       key={card.case.id}
                       card={card}
+                      queues={queues}
                       present={presence.get(card.case.id) ?? []}
                       roster={roster}
                       change={changeInfo(card, tracks)}
@@ -266,6 +366,7 @@ export function StagesView({
             layoutVersion={layoutVersion}
             spotlightAgentId={spotlightAgentId}
           />
+        </div>
         </div>
       </LayoutGroup>
     </div>

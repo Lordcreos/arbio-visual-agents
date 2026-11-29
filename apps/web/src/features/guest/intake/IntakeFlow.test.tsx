@@ -216,10 +216,25 @@ describe('IntakeFlow (WP-P2)', () => {
     }
 
     function getPhotoFileInput(): HTMLInputElement {
-      const input = document.querySelector<HTMLInputElement>('input[type="file"][aria-label="Add photos"]');
+      const input = document.querySelector<HTMLInputElement>('input[type="file"][data-photo-input="files"]');
       if (!input) throw new Error('Expected photo file input');
       return input;
     }
+
+    it('exposes a single accessible "Add photos" button without duplicating hidden file inputs', async () => {
+      const user = userEvent.setup();
+      renderFlow({});
+      await goToCheckStep(user);
+
+      expect(screen.getAllByRole('button', { name: 'Add photos' })).toHaveLength(1);
+      expect(screen.getAllByRole('button', { name: 'Take photo' })).toHaveLength(1);
+      const inputs = document.querySelectorAll<HTMLInputElement>('input[type="file"]');
+      expect(inputs.length).toBeGreaterThanOrEqual(2);
+      for (const input of inputs) {
+        expect(input).toHaveAttribute('aria-hidden', 'true');
+        expect(input).toHaveAttribute('tabindex', '-1');
+      }
+    });
 
     it('shows preview thumbnail, allows removing before sending, and uploads kept photo after saveIntakeDraft before Channel step', async () => {
       const user = userEvent.setup();

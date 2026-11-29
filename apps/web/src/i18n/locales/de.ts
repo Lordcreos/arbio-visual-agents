@@ -134,6 +134,11 @@ export const de: TranslationDictionary = {
   'feed.status.live': 'Live-Updates verbunden',
   'feed.status.reconnecting': 'Verbindung zu Live-Updates wird wiederhergestellt…',
   'feed.status.error': 'Live-Updates nicht verfügbar',
+  'feed.status.short.idle': 'Inaktiv',
+  'feed.status.short.connecting': 'Verbindet…',
+  'feed.status.short.live': 'Live',
+  'feed.status.short.reconnecting': 'Neu verbinden…',
+  'feed.status.short.error': 'Offline',
   'feed.reconnect': 'Erneut verbinden',
 
   // Errors
