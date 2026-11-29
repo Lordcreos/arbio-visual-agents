@@ -37,7 +37,14 @@ import {
 import { useAuditExtrasI18n } from '../lib/audit-extras-i18n';
 import { isOverdue, slaDueAt, type AgentCardLike } from '../lib/board-model';
 import { formatCountdownMmSs, readHandlingWindow } from '../lib/handling-timer';
-import { keys, proposalAmount } from '../lib/labels';
+import {
+  cursorVerbKeyForAgent,
+  formatCursorAction,
+  formatProviderRef,
+  keys,
+  localizeCaseType,
+  proposalAmount,
+} from '../lib/labels';
 import { INSTANT, SPRING_SETTLE } from '../lib/motion';
 import type { ChangeInfo } from '../lib/seen-store';
 import { AgentAvatar } from './AgentStrip';
@@ -132,14 +139,36 @@ function CaseQuickModalContent({
   const reduceMotion = useReducedMotion();
   const closeButtonRef = useRef<HTMLButtonElement | null>(null);
 
-  const { data: detail, status: detailStatus, reload } = useAuditCase(card.case.id);
+  const { data: detail, status: detailStatus, reload } = useAuditCase(card.case.id, { live: false });
   const [approvingId, setApprovingId] = useState<string | null>(null);
   const [feedback, setFeedback] = useState<{ tone: 'success' | 'conflict' | 'error'; text: string } | null>(null);
   const inFlightRef = useRef(false);
+  const lastBoardSeqRef = useRef<number | null>(null);
 
   useEffect(() => {
     closeButtonRef.current?.focus();
+    lastBoardSeqRef.current = null;
   }, [card.case.id]);
+
+  // Refresh modal details when parent board receives a newer persisted event for this case
+  // without opening a duplicate Supabase Realtime subscription.
+  useEffect(() => {
+    if (detailStatus !== 'ready' || !detail) return;
+    const maxDetailSeq = detail.events.reduce((max, ev) => Math.max(max, ev.seq), 0);
+    const maxBoardSeq = boardEvents.reduce(
+      (max, ev) => (ev.caseId === card.case.id ? Math.max(max, ev.seq) : max),
+      0,
+    );
+    if (lastBoardSeqRef.current === null) {
+      lastBoardSeqRef.current = Math.max(maxDetailSeq, maxBoardSeq);
+      return;
+    }
+    if (maxBoardSeq > lastBoardSeqRef.current) {
+      lastBoardSeqRef.current = maxBoardSeq;
+      const timer = window.setTimeout(() => reload(), 350);
+      return () => window.clearTimeout(timer);
+    }
+  }, [boardEvents, card.case.id, detail, detailStatus]);
 
   const activeCard = detail?.card ?? card;
   const c = activeCard.case;
@@ -181,7 +210,13 @@ function CaseQuickModalContent({
         idempotencyKey: createIdempotencyKey(),
       });
       const version = result.proposalVersion ?? review.proposalVersion;
-      setFeedback({ tone: 'success', text: t('audit.decision.done_approve', { version }) });
+      const wasExecuted = 'executed' in result && result.executed === true;
+      setFeedback({
+        tone: 'success',
+        text: t(wasExecuted ? 'audit.decision.done_approve_executed' : 'audit.decision.done_approve', {
+          version,
+        }),
+      });
       reload();
       onApproved();
     } catch (err) {
@@ -288,8 +323,11 @@ function CaseQuickModalContent({
             >
               {t(keys.category(c.category))}
               {c.caseType && (
-                <span className="ml-2 font-code text-[12px] font-medium tracking-normal text-text-subtle">
-                  {c.caseType}
+                <span
+                  title={c.caseType}
+                  className="ml-2 font-code text-[12px] font-medium tracking-normal text-text-subtle"
+                >
+                  {localizeCaseType(c.caseType, t)}
                 </span>
               )}
             </h2>
@@ -349,7 +387,9 @@ function CaseQuickModalContent({
                     <span className="text-[12px] text-text-muted">· {t(keys.agentStatus(agent.status))}</span>
                   </div>
                   {agent.currentAction && (
-                    <span className="font-code text-[11.5px] text-text-muted">{agent.currentAction}</span>
+                    <span className="font-code text-[11.5px] text-text-muted">
+                      {formatCursorAction(agent.currentAction, tx(cursorVerbKeyForAgent(agent.agentId)))}
+                    </span>
                   )}
                 </div>
               ))}
@@ -411,7 +451,13 @@ function CaseQuickModalContent({
                     className="inline-flex min-h-10 shrink-0 cursor-pointer items-center gap-1.5 rounded-lg bg-accent px-3.5 text-[12.5px] font-semibold text-on-accent transition-colors hover:bg-accent-hover disabled:opacity-50"
                   >
                     <Check className="size-3.5" aria-hidden="true" />
-                    <span>{isBusy ? tx('reviews.approving') : tx('reviews.approve')}</span>
+                    <span>
+                      {isBusy
+                        ? tx('reviews.approving')
+                        : amount
+                          ? t('audit.decision.approve_amount', { amount: formatMoney(amount, locale) })
+                          : tx('reviews.approve')}
+                    </span>
                   </button>
                 </div>
               );
@@ -432,8 +478,10 @@ function CaseQuickModalContent({
               <TriageInfo card={activeCard} now={now} surface="paper" detailed />
               <HandlingTimer card={activeCard} now={now} surface="paper" detailed />
               {c.waitingOn && (
-                <p className="text-[12px] text-text-muted">
-                  {t('audit.board.waiting_on', { who: c.waitingOn })}
+                <p className="text-[12px] text-text-muted" title={c.waitingOn}>
+                  {t('audit.board.waiting_on', {
+                    who: formatProviderRef(c.waitingOn, tx('service.provider_assigned')),
+                  })}
                 </p>
               )}
             </section>

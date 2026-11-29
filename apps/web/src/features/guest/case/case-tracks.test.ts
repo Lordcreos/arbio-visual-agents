@@ -1,6 +1,14 @@
 import { describe, expect, it } from 'vitest';
 import { buildPublicCase } from '../__tests__/fixtures';
-import { compensationSteps, compensationSummary, handledByKey, repairSteps, repairTone } from './case-tracks';
+import {
+  COMPENSATION_CHIP_KEYS,
+  compensationSteps,
+  compensationSummary,
+  handledByKey,
+  isGenericUpdateKey,
+  repairSteps,
+  repairTone,
+} from './case-tracks';
 
 describe('repair track (honest state)', () => {
   it('shows triage as pending without handler or time', () => {
@@ -96,12 +104,19 @@ describe('compensation track', () => {
     expect(compensationSummary(c)).toBe('issued');
   });
 
-  it('a requested refund is in flight, not "money returned"', () => {
-    const c = buildPublicCase({
+  it('a requested or processing refund shows "Processing" (in flight, not "Being assessed" or "money returned")', () => {
+    const requested = buildPublicCase({
       refunds: [{ amount: { amountMinor: 4000, currency: 'EUR' }, status: 'requested', reference: null, simulated: true }],
     });
-    expect(compensationSteps(c)[0]).toMatchObject({ state: 'current', text: { key: 'guest.track.refund.requested' } });
-    expect(compensationSummary(c)).toBe('in_progress');
+    expect(compensationSteps(requested)[0]).toMatchObject({ state: 'current', text: { key: 'guest.track.refund.requested' } });
+    expect(compensationSummary(requested)).toBe('processing');
+    expect(COMPENSATION_CHIP_KEYS[compensationSummary(requested)]).toBe('guest.track.chip.comp_processing');
+
+    const processing = buildPublicCase({
+      refunds: [{ amount: { amountMinor: 7317, currency: 'EUR' }, status: 'processing', reference: 'REF-42', simulated: true }],
+    });
+    expect(compensationSteps(processing)[0]).toMatchObject({ state: 'current', text: { key: 'guest.track.refund.processing' } });
+    expect(compensationSummary(processing)).toBe('processing');
   });
 });
 
@@ -165,14 +180,14 @@ describe('repair track times (GUEST_STATUS_UX §3.4)', () => {
             seq: 3,
             track: 'general',
             at: '2026-11-28T10:01:20+01:00',
-            summary: { key: 'guest.updates.triage_auto_resolve', params: {} },
+            summary: { key: 'guest.updates.unknown_internal_a', params: {} },
           },
           {
             id: '0e6f1a2b-3c4d-4e5f-8a9b-0c1d2e3f4a64',
             seq: 4,
             track: 'general',
             at: '2026-11-28T10:01:45+01:00',
-            summary: { key: 'guest.updates.next_update_scheduled', params: {} },
+            summary: { key: 'guest.updates.unknown_internal_b', params: {} },
           },
           {
             id: '0e6f1a2b-3c4d-4e5f-8a9b-0c1d2e3f4a65',
@@ -239,5 +254,23 @@ describe('repair track times (GUEST_STATUS_UX §3.4)', () => {
       text: { dynamicKey: 'guest.timeline.updated' },
     });
     expect(timelineSteps[5]?.repeatCount).toBeUndefined();
+  });
+
+  it('recognizes server-emitted guest.updates.* milestones instead of treating them as generic updates (W1-P1)', () => {
+    const keys = [
+      'guest.updates.first_reply_sent',
+      'guest.updates.next_update_scheduled',
+      'guest.updates.handled_A_closed',
+      'guest.updates.handled_B_handled_fix_pending',
+      'guest.updates.handled_C_needs_person',
+      'guest.updates.triage_autonomous',
+      'guest.updates.triage_auditor_approval',
+      'guest.updates.triage_human_escalation',
+      'guest.updates.resolution_confirmed',
+      'guest.updates.case_reopened',
+    ];
+    for (const key of keys) {
+      expect(isGenericUpdateKey(key), `${key} should be a distinct translated milestone`).toBe(false);
+    }
   });
 });

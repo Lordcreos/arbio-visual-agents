@@ -1,7 +1,7 @@
 import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { Message, ReviewDecision } from '@arbio/contracts';
+import { Message, ReviewDecision, ServiceRequest } from '@arbio/contracts';
 import { ApiClientError } from '../../lib/api-client';
 import { AuditCaseScreen } from './AuditCaseScreen';
 import { CONFLICT_KIND, classifyConflict } from './hooks/use-case-actions';
@@ -9,8 +9,10 @@ import {
   AUDITOR,
   ORG,
   T0,
+  at,
   buildCard,
   buildCaseResponse,
+  buildEvent,
   buildEvidence,
   buildReview,
   renderAudit,
@@ -259,7 +261,7 @@ describe('AuditCaseScreen (WP-P5)', () => {
     await user.click(await screen.findByRole('button', { name: 'Take control' }));
     expect(takeoverConversation).toHaveBeenCalledWith(
       card.case.conversationId,
-      expect.objectContaining({ idempotencyKey: expect.any(String) }),
+      expect.objectContaining({ idempotencyKey: expect.any(String), caseId: card.case.id }),
     );
     expect(await screen.findByRole('heading', { name: 'You are in control · agents paused' })).toBeInTheDocument();
     expect(screen.getByLabelText('Message to the guest')).toBeInTheDocument();
@@ -273,7 +275,10 @@ describe('AuditCaseScreen (WP-P5)', () => {
     await user.click(screen.getAllByRole('button', { name: 'Hand back to agents' }).at(-1)!);
     expect(releaseConversation).toHaveBeenCalledWith(
       card.case.conversationId,
-      expect.objectContaining({ handbackSummary: 'Guest accepted the plumber slot.' }),
+      expect.objectContaining({
+        handbackSummary: 'Guest accepted the plumber slot.',
+        caseId: card.case.id,
+      }),
     );
     expect(await screen.findByText('Conversation handed back to the agents.')).toBeInTheDocument();
   });
@@ -546,6 +551,7 @@ describe('AuditCaseScreen (WP-P5)', () => {
       card.case.conversationId,
       expect.objectContaining({
         body: 'Could you share a photo of the issue so our technician brings the right parts?',
+        caseId: card.case.id,
       }),
     );
   });
@@ -665,5 +671,116 @@ describe('AuditCaseScreen (WP-P5)', () => {
       'Take control to reply to the guest',
     );
     expect(screen.queryByLabelText('Message to the guest')).not.toBeInTheDocument();
+  });
+
+  it('hides Take control on resolved cases, formats flat proposals + audit drawer, differentiates executed approval, humanizes provider ObjectIds, and filters noisy run events', async () => {
+    const user = userEvent.setup();
+    const card = buildCard({ reference: 'ARB-8100' });
+    const compId = uuid();
+    const payId = uuid();
+    const evidenceId = 'dfa10310-1234-4567-89ab-cdef0123df21';
+    const flatReview = buildReview(card.case.id, {
+      action: 'request_refund',
+      params: {
+        amountMinor: 6833,
+        currency: 'EUR',
+        percentOfAccommodation: 12.5,
+        caseId: card.case.id,
+        compensationId: compId,
+        paymentRecordId: payId,
+      },
+      evidenceIds: [evidenceId],
+      verifierResult: { passed: true, reasons: ['OK: triage_within_60s'] },
+    });
+    const sr = ServiceRequest.parse({
+      id: uuid(),
+      organizationId: ORG,
+      caseId: card.case.id,
+      taskId: uuid(),
+      kind: 'maintenance',
+      providerRef: '9b16942684b928b98f33f5f4',
+      description: 'Inspect boiler pressure valve',
+      status: 'requested',
+      scheduledFor: null,
+      acceptedAt: null,
+      simulation: null,
+      createdAt: T0,
+      updatedAt: at(30),
+    });
+    const events = [
+      buildEvent({ seq: 1, caseId: card.case.id, type: 'case.status_changed', createdAt: at(10) }),
+      buildEvent({ seq: 2, caseId: card.case.id, type: 'case.status_changed', createdAt: at(20) }),
+      buildEvent({ seq: 3, caseId: card.case.id, type: 'run.started', createdAt: at(25) }),
+      buildEvent({ seq: 4, caseId: card.case.id, type: 'run.completed', createdAt: at(30) }),
+    ];
+    const submitReviewDecision = vi.fn().mockResolvedValue({
+      requestStatus: 'approved',
+      executed: true,
+      proposalVersion: 2,
+      replayed: false,
+    });
+
+    const { unmount } = await renderCase(
+      {
+        getAuditCase: vi.fn().mockResolvedValue(
+          buildCaseResponse({
+            card,
+            reviews: [flatReview],
+            serviceRequests: [sr],
+            events,
+          }),
+        ),
+        submitReviewDecision,
+      },
+      card.case.id,
+    );
+
+    // Hero euro amount, formatted percent, tucked UUIDs, truncated evidence, humanized Verifier
+    const pass = await screen.findByRole('article', { name: 'Proposal from Compensation' });
+    expect(within(pass).getByTestId('proposal-amount')).toHaveTextContent('€68.33');
+    expect(within(pass).getByText('12.5%')).toBeInTheDocument();
+    expect(within(pass).getByText('dfa10310…df21')).toBeInTheDocument();
+    expect(within(pass).getByText('Triage within 60s')).toBeInTheDocument();
+    const drawer = pass.querySelector('[data-audit-metadata-drawer]');
+    expect(drawer).not.toBeNull();
+    expect(drawer).toHaveTextContent('Audit metadata (3)');
+    expect(within(pass).queryByText('amountMinor')).not.toBeInTheDocument();
+
+    // Executed approval shows honest submitted-to-provider copy
+    await user.click(screen.getByRole('button', { name: 'Approve €68.33' }));
+    expect(await screen.findByRole('status')).toHaveTextContent(
+      'Proposal v2 approved and submitted to the provider for execution.',
+    );
+
+    // Raw 24-hex provider ObjectId is humanized
+    const serviceSection = screen.getByRole('region', { name: 'Service requests' });
+    expect(serviceSection).toHaveTextContent('Assigned provider (#9b1694)');
+    expect(serviceSection).not.toHaveTextContent('9b16942684b928b98f33f5f4');
+
+    // Consecutive duplicate TwoTracks events are collapsed
+    const tracksSection = screen.getByRole('region', { name: 'Two tracks' });
+    expect(within(tracksSection).getByText('Status changed ×2')).toBeInTheDocument();
+
+    // Timeline hides run.started / run.completed behind a compact toggle
+    const timeline = screen.getByRole('region', { name: 'Timeline' });
+    expect(within(timeline).queryByText('Run started')).not.toBeInTheDocument();
+    await user.click(within(timeline).getByRole('button', { name: 'Show agent runs (+2)' }));
+    expect(within(timeline).getByText('Run started')).toBeInTheDocument();
+    expect(within(timeline).getByText('Run completed')).toBeInTheDocument();
+
+    unmount();
+
+    // Resolved case hides Take control button
+    const resolvedCard = buildCard({
+      reference: 'ARB-8101',
+      operationalStatus: 'resolved',
+      resolvedAt: at(120),
+    });
+    await renderCase(
+      { getAuditCase: vi.fn().mockResolvedValue(buildCaseResponse({ card: resolvedCard })) },
+      resolvedCard.case.id,
+    );
+    await screen.findByText('ARB-8101');
+    expect(screen.queryByRole('button', { name: 'Take control' })).not.toBeInTheDocument();
   });
 });

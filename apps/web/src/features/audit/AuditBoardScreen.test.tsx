@@ -1,5 +1,6 @@
 import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
+import type { SupabaseClient } from '@supabase/supabase-js';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { AGENT_IDS, KANBAN_COLUMNS, Message, ReviewDecision, computeCaseSla } from '@arbio/contracts';
 import { ApiClientError } from '../../lib/api-client';
@@ -721,5 +722,137 @@ describe('AuditBoardScreen (Full-Viewport 6-Col Kanban + Operations Tab + Floati
     expect(search).not.toHaveFocus();
     await user.keyboard('{Control>}k{/Control}');
     expect(search).toHaveFocus();
+  });
+
+  it('opens CaseQuickModal alongside a live Supabase Realtime board without duplicate channel subscription crashes (W2-B1)', async () => {
+    const user = userEvent.setup();
+    const card = buildCard({ reference: 'ARB-2098' });
+    const subscribedNames = new Set<string>();
+    const channels = new Map<string, { subscribed: boolean }>();
+
+    const mockSupabase = {
+      channel: vi.fn((name: string) => {
+        const state = channels.get(name) ?? { subscribed: false };
+        channels.set(name, state);
+        const handle = {
+          on: vi.fn(() => {
+            if (state.subscribed) {
+              throw new Error(
+                `cannot add 'postgres_changes' callbacks for realtime:${name} after 'subscribe()'.`,
+              );
+            }
+            return handle;
+          }),
+          subscribe: vi.fn((cb?: (status: string) => void) => {
+            state.subscribed = true;
+            subscribedNames.add(name);
+            cb?.('SUBSCRIBED');
+            return handle;
+          }),
+        };
+        return handle;
+      }),
+      removeChannel: vi.fn().mockResolvedValue('ok'),
+    } as unknown as SupabaseClient;
+
+    renderAudit(
+      <AuditBoardScreen />,
+      {
+        getAuditBoard: vi.fn().mockResolvedValue(buildBoard({ cases: [card] })),
+        getAuditEvents: vi.fn().mockResolvedValue({ events: [], nextAfterSeq: 0 }),
+        getAuditCase: vi.fn().mockResolvedValue(buildCaseResponse({ card })),
+      },
+      { supabaseClient: mockSupabase },
+    );
+
+    const inProgress = await screen.findByRole('region', { name: /^In progress/ });
+    await user.click(within(inProgress).getByRole('button', { name: /Apartment equipment/ }));
+
+    const dialog = await screen.findByRole('dialog');
+    expect(dialog).toHaveAttribute('data-case-quick-modal', card.case.id);
+    expect(subscribedNames.size).toBe(1);
+    expect([...subscribedNames][0]).toMatch(/^audit-action-events:audit-board:/);
+  });
+
+  it('displays live 7-agent status dock with case refs in Stages, compact multi-agent cursors on shared cards, and Spanish caseType labels', async () => {
+    const sharedCard = buildCard({
+      reference: 'ARB-2557',
+      category: 'other',
+      caseType: 'stay_extension',
+      operationalStatus: 'in_progress',
+    });
+
+    renderAudit(
+      <AuditBoardScreen />,
+      {
+        getAuditBoard: vi.fn().mockResolvedValue(
+          buildBoard({
+            cases: [sharedCard],
+            agents: buildAgents({
+              concierge: {
+                status: 'working',
+                currentCaseId: sharedCard.case.id,
+                currentAction: 'R-STAY-EXT: drafting reply',
+                targetRef: `case:${sharedCard.case.reference}`,
+              },
+              operations: {
+                status: 'waiting',
+                currentCaseId: sharedCard.case.id,
+                currentAction: 'Attic 5th floor, Top 12 — lift to 4th floor',
+                targetRef: `case:${sharedCard.case.reference}`,
+              },
+            }),
+          }),
+        ),
+        getAuditEvents: vi.fn().mockResolvedValue({ events: [], nextAfterSeq: 0 }),
+      },
+      { locale: 'es' },
+    );
+
+    const inProgress = await screen.findByRole('region', { name: /^En curso/ });
+    const dock = screen.getByRole('region', { name: 'Agentes' });
+    expect(within(dock).getAllByText('ARB-2557')).toHaveLength(2);
+    expect(within(dock).getByText('Trabajando')).toBeInTheDocument();
+
+    // Spanish localized caseType title instead of English slug
+    expect(within(inProgress).getByRole('button', { name: /Extensión de estancia/ })).toBeInTheDocument();
+
+    // 2+ agents on the same card render as compact code-only pills to prevent overlap
+    const conTab = document.querySelector('[data-presence-tab="concierge"]');
+    const opsTab = document.querySelector('[data-presence-tab="operations"]');
+    expect(conTab).toHaveAttribute('data-presence-compact', 'true');
+    expect(opsTab).toHaveAttribute('data-presence-compact', 'true');
+  });
+
+  it('aligns Activity KPI count with ActivityFeed limit and displays flat euro amounts + short fallback ref in ReviewQueue', async () => {
+    const user = userEvent.setup();
+    const externalCaseId = '12345678-1111-4111-8111-111111111111';
+    const flatReview = buildReview(externalCaseId, {
+      action: 'request_refund',
+      params: { amountMinor: 6833, currency: 'EUR', caseId: externalCaseId },
+    });
+    const manyEvents = Array.from({ length: 43 }, (_, idx) =>
+      buildEvent({ seq: idx + 1, type: 'case.status_changed' }),
+    );
+
+    renderAudit(<AuditBoardScreen />, {
+      getAuditBoard: vi.fn().mockResolvedValue(
+        buildBoard({
+          cases: [buildCard()],
+          pendingReviews: [flatReview],
+          lastEventSeq: 43,
+        }),
+      ),
+      getAuditEvents: vi.fn().mockResolvedValue({ events: manyEvents, nextAfterSeq: 43 }),
+    });
+
+    await user.click(await screen.findByRole('button', { name: /Overview/ }));
+    const kpiCount = document.querySelector('[data-activity-kpi-count]');
+    expect(kpiCount).toHaveTextContent('30 / 43');
+
+    const queue = screen.getByRole('region', { name: /Needs your decision/ });
+    expect(within(queue).getByText('12345678')).toBeInTheDocument();
+    expect(within(queue).getByText('€68.33')).toBeInTheDocument();
+    expect(within(queue).getByRole('button', { name: 'Approve 12345678' })).toHaveTextContent('Approve €68.33');
   });
 });

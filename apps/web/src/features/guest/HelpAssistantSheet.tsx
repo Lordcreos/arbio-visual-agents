@@ -87,7 +87,7 @@ export function HelpLauncherButton({ open, onClick }: HelpLauncherButtonProps) {
       aria-label={copy.launcherAriaLabel}
       aria-haspopup="dialog"
       aria-expanded={open}
-      className="fixed right-5 bottom-5 z-40 inline-flex min-h-12 min-w-12 cursor-pointer items-center justify-center gap-2.5 rounded-full border border-transparent bg-accent px-5 py-3 text-[14px] font-semibold tracking-[-0.01em] text-on-accent shadow-lift ring-1 ring-on-accent/20 transition-[background-color,box-shadow,transform] duration-150 ease-standard hover:-translate-y-0.5 hover:bg-accent-hover active:scale-[0.98] motion-reduce:transition-none motion-reduce:hover:translate-y-0 motion-reduce:active:scale-100"
+      className="fixed right-5 bottom-5 z-40 hidden min-h-12 min-w-12 cursor-pointer items-center justify-center gap-2.5 rounded-full border border-transparent bg-accent px-5 py-3 text-[14px] font-semibold tracking-[-0.01em] text-on-accent shadow-lift ring-1 ring-on-accent/20 transition-[background-color,box-shadow,transform] duration-150 ease-standard hover:-translate-y-0.5 hover:bg-accent-hover active:scale-[0.98] motion-reduce:transition-none motion-reduce:hover:translate-y-0 motion-reduce:active:scale-100 sm:inline-flex"
     >
       <LifeBuoy aria-hidden="true" className="size-5 shrink-0" />
       <span className="hidden sm:inline">{copy.launcherText}</span>

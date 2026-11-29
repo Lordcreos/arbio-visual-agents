@@ -355,6 +355,7 @@ export function ConversationPanel({
         channel: 'chat',
         // Same key on retry: the API replays instead of posting twice.
         clientMessageId: message.clientMessageId,
+        caseId,
       });
       // Prevent double-animating when the confirmed server message replaces the local optimistic item.
       skipEnterIdsRef.current?.add(response.message.id);
@@ -409,6 +410,7 @@ export function ConversationPanel({
         body: message.body,
         channel: 'chat',
         clientMessageId: message.clientMessageId,
+        caseId,
       });
       skipEnterIdsRef.current?.add(response.message.id);
       setEchoed((items) => [...items, response.message]);
@@ -515,15 +517,18 @@ export function ConversationPanel({
   return (
     <section
       aria-labelledby="conversation-title"
-      className="flex min-h-[28rem] flex-col overflow-hidden rounded-2xl border border-border/90 bg-surface-raised shadow-raised min-[1100px]:h-[min(78dvh,780px)]"
+      className={cn(
+        'flex flex-col overflow-hidden rounded-2xl border border-border/90 bg-surface-raised shadow-raised min-[1100px]:h-[min(78dvh,780px)]',
+        callBar ? 'min-h-[28rem]' : 'h-[clamp(14rem,34dvh,22rem)] min-[1100px]:h-[clamp(23rem,47dvh,32rem)]',
+      )}
     >
       {/* Luxury Concierge Header with avatar, live emerald dot & AI badge */}
-      <header className="flex items-center justify-between gap-3 border-b border-border/80 bg-surface-raised px-4 py-3.5 sm:px-5">
-        <div className="flex min-w-0 items-center gap-3">
+      <header className="flex items-center justify-between gap-3 border-b border-border/80 bg-surface-raised px-3.5 py-2.5 min-[1100px]:px-5 min-[1100px]:py-3.5">
+        <div className="flex min-w-0 items-center gap-2.5 min-[1100px]:gap-3">
           <div className="relative shrink-0" aria-hidden="true">
             <span
               className={cn(
-                'inline-flex size-10 items-center justify-center rounded-xl font-code text-xs font-bold tracking-tight shadow-xs',
+                'inline-flex size-9 items-center justify-center rounded-xl font-code text-xs font-bold tracking-tight shadow-xs min-[1100px]:size-10',
                 humanInControl
                   ? 'border border-changed/35 bg-changed-tint text-changed-text'
                   : 'bg-accent text-on-accent',
@@ -537,7 +542,7 @@ export function ConversationPanel({
           </div>
 
           <div className="min-w-0">
-            <h2 id="conversation-title" className="text-[16px] leading-tight font-semibold tracking-[-0.015em] text-text">
+            <h2 id="conversation-title" className="text-[15px] leading-tight font-semibold tracking-[-0.015em] text-text min-[1100px]:text-[16px]">
               {t('guest.chat.title')}
             </h2>
             <p className="mt-0.5 truncate text-xs text-text-muted">{t('guest.chat.subtitle')}</p>
@@ -556,15 +561,15 @@ export function ConversationPanel({
       {!humanInControl && (
         <div
           data-ai-notice
-          className="flex items-start gap-2.5 border-b border-border/70 bg-surface-sunken/55 px-4 py-2.5 sm:items-center sm:px-5"
+          className="flex items-start gap-2 border-b border-border/70 bg-surface-sunken/55 px-3.5 py-1.5 sm:items-center min-[1100px]:gap-2.5 min-[1100px]:px-5 min-[1100px]:py-2.5"
         >
           <span
             aria-hidden="true"
-            className="mt-0.5 inline-flex size-6.5 shrink-0 items-center justify-center rounded-lg border border-accent/25 bg-accent/10 text-accent-text sm:mt-0"
+            className="mt-0.5 inline-flex size-6 shrink-0 items-center justify-center rounded-lg border border-accent/25 bg-accent/10 text-accent-text sm:mt-0 min-[1100px]:size-6.5"
           >
             <InfoIcon className="size-3.5" />
           </span>
-          <p className="text-xs leading-relaxed text-text-muted">{t('guest.chat.ai_notice')}</p>
+          <p className="text-[11.5px] leading-snug text-text-muted min-[1100px]:text-xs min-[1100px]:leading-relaxed">{t('guest.chat.ai_notice')}</p>
         </div>
       )}
 
@@ -576,7 +581,7 @@ export function ConversationPanel({
         role="log"
         aria-live="polite"
         aria-label={t('guest.chat.log_label')}
-        className="flex flex-1 flex-col gap-5 overflow-y-auto px-4 py-5 motion-reduce:scroll-auto sm:px-5"
+        className="flex flex-1 flex-col gap-3.5 overflow-y-auto px-3.5 py-3 motion-reduce:scroll-auto min-[1100px]:gap-5 min-[1100px]:px-5 min-[1100px]:py-5"
       >
         {merged.length === 0 && local.length === 0 && (
           <li className="m-auto max-w-[44ch] rounded-2xl border border-border/80 bg-surface-sunken/60 px-5 py-4 text-center text-sm leading-relaxed text-text-muted">
@@ -640,17 +645,14 @@ export function ConversationPanel({
                   {isStaff ? <HeadphonesIcon className="size-3.5" /> : t('audit.agent_code.concierge')}
                 </span>
                 <span className="text-xs font-semibold text-text">{t(authorKey)}</span>
-                <span
-                  aria-hidden="true"
-                  className={cn(
-                    'inline-flex items-center rounded-md border px-1.5 py-0.5 font-code text-[10px] leading-none font-semibold uppercase',
-                    isStaff
-                      ? 'border-changed/30 bg-changed-tint text-changed-text'
-                      : 'border-accent/25 bg-accent/10 text-accent-text',
-                  )}
-                >
-                  {isStaff ? t('roles.auditor').slice(0, 3) : t('guest.chat.ai_badge')}
-                </span>
+                {isStaff && (
+                  <span
+                    aria-hidden="true"
+                    className="inline-flex items-center rounded-md border border-changed/30 bg-changed-tint px-1.5 py-0.5 font-code text-[10px] leading-none font-semibold text-changed-text uppercase"
+                  >
+                    {t('guest.chat.staff_badge')}
+                  </span>
+                )}
                 <span className="font-code text-[11px] text-text-subtle tabular-nums">{time}</span>
                 {message.channel === 'voice' && <span className="text-[11px] text-text-muted">· {t('guest.chat.via_voice')}</span>}
               </div>
@@ -712,12 +714,6 @@ export function ConversationPanel({
                   {t('audit.agent_code.concierge')}
                 </span>
                 <span className="text-xs font-semibold text-text">{t('guest.chat.author.assistant')}</span>
-                <span
-                  aria-hidden="true"
-                  className="inline-flex items-center rounded-md border border-accent/25 bg-accent/10 px-1.5 py-0.5 font-code text-[10px] leading-none font-semibold text-accent-text uppercase"
-                >
-                  {t('guest.chat.ai_badge')}
-                </span>
               </div>
               <div className="inline-flex items-center gap-2.5 rounded-2xl rounded-tl-sm border border-border/80 bg-surface-sunken/85 px-4 py-3 text-text shadow-2xs">
                 <span aria-hidden="true" className="inline-flex items-center gap-1">
@@ -810,7 +806,7 @@ export function ConversationPanel({
         data-composer-dropzone
         data-drag-active={isDragging ? 'true' : 'false'}
         className={cn(
-          'flex flex-col gap-2.5 bg-surface-raised p-3 transition-[border-color,background-color,box-shadow] duration-150 ease-standard motion-reduce:transition-none sm:px-4 sm:py-3.5',
+          'flex flex-col gap-2 bg-surface-raised p-2.5 transition-[border-color,background-color,box-shadow] duration-150 ease-standard motion-reduce:transition-none min-[1100px]:gap-2.5 min-[1100px]:px-4 min-[1100px]:py-3.5',
           humanInControl ? 'border-t-0 pt-2' : 'border-t',
           isDragging ? 'border-accent bg-accent/8 ring-2 ring-inset ring-accent/25' : 'border-border/80',
         )}
@@ -995,7 +991,7 @@ export function ConversationPanel({
             role="group"
             aria-label={tCaseExtra(locale, 'quick_replies.label')}
             data-quick-replies
-            className="-mx-1 flex items-center gap-2 overflow-x-auto px-1 pb-0.5 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden min-[1100px]:mx-0 min-[1100px]:flex-wrap min-[1100px]:overflow-visible min-[1100px]:px-0"
+            className="-mx-1 flex items-center gap-2 overflow-x-auto py-0.5 pl-1 pr-6 [mask-image:linear-gradient(to_right,black_0%,black_88%,transparent_100%)] [scrollbar-width:none] [&::-webkit-scrollbar]:hidden min-[1100px]:mx-0 min-[1100px]:flex-wrap min-[1100px]:overflow-visible min-[1100px]:px-0 min-[1100px]:[mask-image:none]"
           >
             <button
               type="button"

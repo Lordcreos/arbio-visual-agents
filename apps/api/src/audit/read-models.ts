@@ -41,6 +41,13 @@ import {
 import type { z } from 'zod';
 import type postgres from 'postgres';
 import { AppError } from '../errors.js';
+import {
+  buildStructuredServiceDescription,
+  formatHumanRefLabel,
+  isPlaybookDirectiveText,
+  isRawTechnicalRef,
+  replaceRawRefsInText,
+} from '../engine/ref-labels.js';
 import { enrichAuditEvidenceWithSignedUrls } from '../media/service.js';
 import type { MediaStorageAdapter } from '../media/storage.js';
 import { loadEscalationQueues } from './queues.js';
@@ -143,6 +150,7 @@ interface RawApprovalRow {
   id: string;
   organization_id: string;
   case_id: string;
+  case_reference?: string | null;
   task_id: string | null;
   run_id: string | null;
   requested_by_agent: ApprovalRequest['requestedByAgent'];
@@ -238,7 +246,21 @@ function extractGuestName(guest: RawCaseJoinRow['guest_json']): string {
   return combined.length > 0 ? combined : 'Guest';
 }
 
-function mapCase(r: RawCaseJoinRow): Case {
+async function loadStaffDirectory(
+  sql: Queryable,
+  organizationId: string,
+): Promise<Map<string, string>> {
+  const rows = await sql<{ external_ref: string; name: string }[]>`
+    select external_ref, name
+    from public.staff_members
+    where organization_id = ${organizationId}::uuid
+  `.catch(() => [] as { external_ref: string; name: string }[]);
+  return new Map(rows.map((r) => [r.external_ref, r.name]));
+}
+
+function mapCase(r: RawCaseJoinRow, staffDir: ReadonlyMap<string, string>): Case {
+  const waitingOn = formatHumanRefLabel(r.waiting_on, staffDir, 'queue');
+  const waitingReason = replaceRawRefsInText(r.waiting_reason, staffDir, 'queue');
   return Case.parse({
     id: r.id,
     organizationId: r.organization_id,
@@ -256,8 +278,8 @@ function mapCase(r: RawCaseJoinRow): Case {
     operationalStatus: r.operational_status,
     commercialStatus: r.commercial_status,
     controlMode: r.control_mode,
-    waitingReason: r.waiting_reason,
-    waitingOn: r.waiting_on,
+    waitingReason: waitingReason ? waitingReason.slice(0, 300) : null,
+    waitingOn: waitingOn ? waitingOn.slice(0, 120) : null,
     version: Number(r.version),
     createdAt: iso(r.created_at),
     updatedAt: iso(r.updated_at),
@@ -307,6 +329,7 @@ function mapApproval(r: RawApprovalRow): ApprovalRequest {
     id: r.id,
     organizationId: r.organization_id,
     caseId: r.case_id,
+    ...(r.case_reference ? { caseReference: r.case_reference } : {}),
     taskId: r.task_id,
     runId: r.run_id,
     requestedByAgent: r.requested_by_agent,
@@ -421,6 +444,7 @@ async function loadAgentCards(
   organizationId: string,
   pendingReviews: readonly ApprovalRequest[],
   serverTime: string,
+  staffDir: ReadonlyMap<string, string>,
 ): Promise<AgentCard[]> {
   const latestRuns = await sql<
     {
@@ -472,10 +496,11 @@ async function loadAgentCards(
 
     const currentCaseId = run?.case_id ?? pendingReview?.caseId ?? null;
     const currentTaskId = run?.task_id ?? pendingReview?.taskId ?? null;
-    const currentAction =
+    const rawCurrentAction =
       status === 'awaiting_review' && pendingReview
         ? pendingReview.summary
         : (run?.summary ?? null);
+    const currentAction = replaceRawRefsInText(rawCurrentAction, staffDir);
     const targetRef =
       status === 'awaiting_review' && pendingReview
         ? `review:${pendingReview.id}`
@@ -506,6 +531,7 @@ async function buildCaseCards(
   caseRows: readonly RawCaseJoinRow[],
   caps: V2SchemaCapabilities,
   serverTime: string,
+  staffDir: ReadonlyMap<string, string>,
 ): Promise<CaseCard[]> {
   if (caseRows.length === 0) return [];
   const caseIds = caseRows.map((c) => c.id);
@@ -648,7 +674,7 @@ async function buildCaseCards(
   }
 
   return caseRows.map((row) => {
-    const mappedCase = mapCase(row);
+    const mappedCase = mapCase(row, staffDir);
     const triage = latestTriageByCase.get(mappedCase.id) ?? null;
     const firstReplyEv = firstReplyByCase.get(mappedCase.id);
     const sla = computeCaseSla({
@@ -685,7 +711,7 @@ export async function loadAuditBoard(
   const serverTime = now.toISOString();
   const org = scope.organizationId;
 
-  const [caps, caseRows, pendingApprovalRows, maxSeqRows, queues] = await Promise.all([
+  const [caps, caseRows, pendingApprovalRows, maxSeqRows, queues, staffDir] = await Promise.all([
     detectV2Schema(sql),
     sql<RawCaseJoinRow[]>`
       select c.*, u.name as unit_name, r.guest as guest_json
@@ -696,15 +722,19 @@ export async function loadAuditBoard(
       order by c.updated_at desc
       limit 200
     `,
+    // W2-B4: Newest pending reviews first + join public.cases for caseReference so ReviewQueue never shows blank refs.
     sql<RawApprovalRow[]>`
       select
-        id, organization_id, case_id, task_id, run_id, requested_by_agent, action, params,
-        summary, proposal_hash, proposal_version, policy_id, policy_version, evidence_ids,
-        verifier_result, status, created_at, decided_at
-      from public.approval_requests
-      where organization_id = ${org}::uuid
-        and status = 'pending'
-      order by created_at asc
+        ar.id, ar.organization_id, ar.case_id, c.reference as case_reference, ar.task_id, ar.run_id,
+        ar.requested_by_agent, ar.action, ar.params, ar.summary, ar.proposal_hash, ar.proposal_version,
+        ar.policy_id, ar.policy_version, ar.evidence_ids, ar.verifier_result, ar.status,
+        ar.created_at, ar.decided_at
+      from public.approval_requests ar
+      join public.cases c
+        on c.id = ar.case_id and c.organization_id = ar.organization_id
+      where ar.organization_id = ${org}::uuid
+        and ar.status = 'pending'
+      order by ar.created_at desc
       limit 100
     `,
     sql<{ max_seq: string | null }[]>`
@@ -713,12 +743,31 @@ export async function loadAuditBoard(
       where organization_id = ${org}::uuid
     `,
     loadEscalationQueues(sql, org, now),
+    loadStaffDirectory(sql, org),
   ]);
+
+  // W2-B4: Ensure every case that has a pending review is included in `cases` even if outside the top-200 updated window.
+  const loadedCaseIds = new Set(caseRows.map((c) => c.id));
+  const missingReviewCaseIds = Array.from(
+    new Set(pendingApprovalRows.map((r) => r.case_id).filter((id) => !loadedCaseIds.has(id))),
+  );
+  const extraReviewCaseRows =
+    missingReviewCaseIds.length > 0
+      ? await sql<RawCaseJoinRow[]>`
+          select c.*, u.name as unit_name, r.guest as guest_json
+          from public.cases c
+          join public.reservations r on r.id = c.reservation_id and r.organization_id = c.organization_id
+          join public.units u on u.id = r.unit_id and u.organization_id = r.organization_id
+          where c.organization_id = ${org}::uuid
+            and c.id = any(${missingReviewCaseIds}::uuid[])
+        `
+      : [];
+  const allCaseRows = extraReviewCaseRows.length > 0 ? [...caseRows, ...extraReviewCaseRows] : caseRows;
 
   const pendingReviews = pendingApprovalRows.map(mapApproval);
   const [agents, cases] = await Promise.all([
-    loadAgentCards(sql, org, pendingReviews, serverTime),
-    buildCaseCards(sql, scope, caseRows, caps, serverTime),
+    loadAgentCards(sql, org, pendingReviews, serverTime, staffDir),
+    buildCaseCards(sql, scope, allCaseRows, caps, serverTime, staffDir),
   ]);
 
   const lastEventSeq = maxSeqRows[0]?.max_seq ? Number(maxSeqRows[0].max_seq) : 0;
@@ -754,10 +803,10 @@ export async function loadAuditCase(
   const caseRow = caseRows[0];
   if (!caseRow) return null;
 
-  const caps = await detectV2Schema(sql);
+  const [caps, staffDir] = await Promise.all([detectV2Schema(sql), loadStaffDirectory(sql, org)]);
   const [cards, eventRows, reviewRows, messageRows, controlRows, serviceRows, compRows, refundRows, evidenceRows, humanTaskRows, triageRows, followUpRows, signalRows] =
     await Promise.all([
-      buildCaseCards(sql, scope, [caseRow], caps, serverTime),
+      buildCaseCards(sql, scope, [caseRow], caps, serverTime, staffDir),
       sql<RawEventRow[]>`
         select
           id, seq::text, organization_id, conversation_id, case_id, task_id, run_id, parent_run_id,
@@ -770,13 +819,14 @@ export async function loadAuditCase(
       `,
       sql<RawApprovalRow[]>`
         select
-          id, organization_id, case_id, task_id, run_id, requested_by_agent, action, params,
-          summary, proposal_hash, proposal_version, policy_id, policy_version, evidence_ids,
-          verifier_result, status, created_at, decided_at
-        from public.approval_requests
-        where organization_id = ${org}::uuid
-          and case_id = ${caseId}::uuid
-        order by created_at desc
+          ar.id, ar.organization_id, ar.case_id, ${caseRow.reference} as case_reference, ar.task_id, ar.run_id,
+          ar.requested_by_agent, ar.action, ar.params, ar.summary, ar.proposal_hash, ar.proposal_version,
+          ar.policy_id, ar.policy_version, ar.evidence_ids, ar.verifier_result, ar.status,
+          ar.created_at, ar.decided_at
+        from public.approval_requests ar
+        where ar.organization_id = ${org}::uuid
+          and ar.case_id = ${caseId}::uuid
+        order by ar.created_at desc
       `,
       sql<
         {
@@ -1064,23 +1114,39 @@ export async function loadAuditCase(
       }),
     ),
     control,
-    serviceRequests: serviceRows.map((s) =>
-      ServiceRequest.parse({
+    serviceRequests: serviceRows.map((s) => {
+      const resolvedProviderName =
+        formatHumanRefLabel(s.provider_ref, staffDir, s.kind) ?? s.provider_ref;
+      const displayProviderRef = isRawTechnicalRef(s.provider_ref)
+        ? resolvedProviderName
+        : s.provider_ref;
+      const cleanDescription = isPlaybookDirectiveText(s.description)
+        ? buildStructuredServiceDescription({
+            category: caseRow.category,
+            subcategory: caseRow.subcategory,
+            caseType: caseRow.case_type,
+            unitName: caseRow.unit_name,
+            caseReference: caseRow.reference,
+            priority: caseRow.priority,
+          })
+        : (replaceRawRefsInText(s.description, staffDir, s.kind) ?? s.description);
+      return ServiceRequest.parse({
         id: s.id,
         organizationId: s.organization_id,
         caseId: s.case_id,
         taskId: s.task_id,
         kind: s.kind,
         status: s.status,
-        providerRef: s.provider_ref,
-        description: s.description,
+        providerRef: displayProviderRef,
+        providerName: resolvedProviderName,
+        description: cleanDescription.slice(0, 1000),
         scheduledFor: isoOrNull(s.scheduled_for),
         acceptedAt: isoOrNull(s.accepted_at),
         simulation: s.simulation,
         createdAt: iso(s.created_at),
         updatedAt: iso(s.updated_at),
-      }),
-    ),
+      });
+    }),
     compensations: compRows.map((c) =>
       Compensation.parse({
         id: c.id,

@@ -9,13 +9,16 @@
  *   transactional).
  * - Review approvals notify the resolution engine via `onReviewDecided(caseId, decision)` AFTER commit.
  */
+import { createHash } from 'node:crypto';
 import {
+  CaseVersion,
   ConversationControl,
   ConversationControlOutput,
   DecisionCard,
   EscalateRequest,
   EscalationQueuesResponse,
   EscalateToHumanOutput,
+  IdempotencyKey,
   MarkCaseSeenRequest,
   MarkCaseSeenResponse,
   MessageVisibility,
@@ -41,6 +44,7 @@ import type { DatabaseSql } from '../db.js';
 import { AppError } from '../errors.js';
 import type { Logger } from '../logger.js';
 import type { MediaStorageAdapter } from '../media/storage.js';
+import { canonicalJson } from '../tools/executor.js';
 import type { ToolExecutor, ToolPrincipal } from '../tools/types.js';
 import { loadEscalationQueues } from './queues.js';
 import {
@@ -87,6 +91,26 @@ const TakeoverRouteBody = TakeoverRequest.extend({
 const ReleaseRouteBody = ReleaseRequest.extend({
   caseId: Uuid.optional(),
 });
+
+const ResolveAuditCaseBody = z.object({
+  expectedCaseVersion: CaseVersion,
+  resolutionSummary: z.string().trim().min(3).max(2000),
+  notifyGuest: z.boolean().optional().default(true),
+  idempotencyKey: IdempotencyKey,
+});
+
+function buildAuditResolutionMessage(language: string, reference: string, summary: string): string {
+  const lang2 = language.toLowerCase().slice(0, 2);
+  const prefixes: Record<string, string> = {
+    en: `Case ${reference} has been resolved: `,
+    es: `El caso ${reference} ha sido resuelto: `,
+    de: `Vorgang ${reference} wurde gelöst: `,
+    fr: `Le dossier ${reference} a été résolu : `,
+    it: `La pratica ${reference} è stata risolta: `,
+  };
+  const prefix = prefixes[lang2] ?? prefixes['en']!;
+  return `${prefix}${summary}`.slice(0, 8000);
+}
 
 function scopeOf(c: AuditContext): AuditScope {
   const { session } = c.get('auth');
@@ -433,6 +457,358 @@ export function createAuditRoutes(deps: AuditRouteDeps): Hono<{ Variables: AppVa
     }
     return c.json({ ...output, replayed: result.replayed }, 200);
   }
+
+  // 5b. POST /api/audit/cases/:caseId/resolve
+  routes.post('/cases/:caseId/resolve', async (c) => {
+    const scope = scopeOf(c);
+    const { session } = c.get('auth');
+    const caseId = pathUuid(c, 'caseId');
+    const body = ResolveAuditCaseBody.parse(await c.req.json());
+
+    const storedKey = `audit-resolve:${scope.auditorUserId}:${caseId}:${createHash('sha256')
+      .update(body.idempotencyKey)
+      .digest('hex')}`;
+    const requestHash = createHash('sha256')
+      .update(
+        canonicalJson({
+          caseId,
+          expectedCaseVersion: body.expectedCaseVersion,
+          resolutionSummary: body.resolutionSummary,
+          notifyGuest: body.notifyGuest,
+        }),
+      )
+      .digest('hex');
+
+    interface ResolveAuditCaseResult {
+      status: 'resolved';
+      caseVersion: number;
+      evidenceId: string | null;
+      messageId: string | null;
+      replayed: boolean;
+    }
+
+    const outcome = await inTx<ResolveAuditCaseResult>(sql, async (tx) => {
+      // 1. Lock case strictly scoped to organization_id (foreign org => 404).
+      const caseRows = await tx<
+        {
+          id: string;
+          conversation_id: string;
+          reference: string;
+          operational_status: string;
+          control_mode: string;
+          version: number;
+          language: string;
+        }[]
+      >`
+        select
+          c.id,
+          c.conversation_id,
+          c.reference,
+          c.operational_status,
+          c.control_mode,
+          c.version,
+          conv.language
+        from public.cases c
+        join public.conversations conv
+          on conv.id = c.conversation_id and conv.organization_id = c.organization_id
+        where c.id = ${caseId}::uuid
+          and c.organization_id = ${scope.organizationId}::uuid
+        for update of c
+      `;
+      const caseRow = caseRows[0];
+      if (!caseRow) throw notFound();
+
+      // 2. Idempotency check BEFORE version check so retries return 200 replayed instead of 409.
+      const reserved = await tx<{ key: string }[]>`
+        insert into public.idempotency_keys (organization_id, key, tool, request_hash, result)
+        values (${scope.organizationId}::uuid, ${storedKey}, 'resolve_case', ${requestHash}, null)
+        on conflict (organization_id, key) do nothing
+        returning key
+      `;
+      if (reserved.length === 0) {
+        const existingRows = await tx<{ request_hash: string; result: unknown }[]>`
+          select request_hash, result
+          from public.idempotency_keys
+          where organization_id = ${scope.organizationId}::uuid
+            and key = ${storedKey}
+          limit 1
+        `;
+        const existing = existingRows[0];
+        if (!existing || existing.request_hash !== requestHash) {
+          throw new AppError({
+            code: 'conflict',
+            messageKey: 'errors.conflict',
+            detail: 'idempotencyKey reused with different resolution payload',
+          });
+        }
+        const stored = (existing.result ?? {}) as Partial<ResolveAuditCaseResult>;
+        return {
+          status: 'resolved',
+          caseVersion: Number(stored.caseVersion ?? caseRow.version),
+          evidenceId: stored.evidenceId ?? null,
+          messageId: stored.messageId ?? null,
+          replayed: true,
+        };
+      }
+
+      // 3 & 4. Optimistic concurrency check.
+      const currentVersion = Number(caseRow.version);
+      if (body.expectedCaseVersion !== currentVersion) {
+        throw new AppError({
+          code: 'conflict',
+          messageKey: 'errors.conflict',
+          detail: `Expected case version ${body.expectedCaseVersion}, but current version is ${currentVersion}`,
+          currentVersion,
+        });
+      }
+
+      // Already resolved with matching version => idempotent 200 without duplicating writes.
+      if (caseRow.operational_status === 'resolved') {
+        const latestEvRows = await tx<{ id: string }[]>`
+          select id
+          from public.evidence
+          where case_id = ${caseId}::uuid
+            and organization_id = ${scope.organizationId}::uuid
+          order by recorded_at desc
+          limit 1
+        `;
+        const latestMsgRows = await tx<{ id: string }[]>`
+          select id
+          from public.messages
+          where conversation_id = ${caseRow.conversation_id}::uuid
+            and organization_id = ${scope.organizationId}::uuid
+            and visibility = 'public'
+          order by seq desc
+          limit 1
+        `;
+        const alreadyResult: ResolveAuditCaseResult = {
+          status: 'resolved',
+          caseVersion: currentVersion,
+          evidenceId: latestEvRows[0]?.id ?? null,
+          messageId: latestMsgRows[0]?.id ?? null,
+          replayed: true,
+        };
+        await tx`
+          update public.idempotency_keys
+          set result = ${tx.json(alreadyResult as unknown as postgres.JSONValue)}
+          where organization_id = ${scope.organizationId}::uuid
+            and key = ${storedKey}
+        `;
+        return alreadyResult;
+      }
+
+      // 5. Persist operator_report evidence row.
+      const evidenceSource = tx.json({
+        type: 'human',
+        userId: scope.auditorUserId,
+      } as unknown as postgres.JSONValue);
+      const evidenceData = tx.json({
+        resolutionSummary: body.resolutionSummary,
+        notifyGuest: body.notifyGuest,
+        resolvedByUserId: scope.auditorUserId,
+      } as unknown as postgres.JSONValue);
+      const insertedEv = await tx<{ id: string }[]>`
+        insert into public.evidence (
+          organization_id, case_id, kind, source, summary, data, guest_visible
+        )
+        values (
+          ${scope.organizationId}::uuid,
+          ${caseId}::uuid,
+          'operator_report',
+          ${evidenceSource},
+          ${body.resolutionSummary.slice(0, 500)},
+          ${evidenceData},
+          true
+        )
+        returning id
+      `;
+      const evidenceId = insertedEv[0]?.id;
+      if (!evidenceId) {
+        throw new AppError({ code: 'internal', messageKey: 'errors.internal' });
+      }
+
+      // 6. Publish localized closing message (or reuse latest public message when notifyGuest is false).
+      let messageId: string | null = null;
+      if (body.notifyGuest) {
+        const closingBody = buildAuditResolutionMessage(
+          caseRow.language,
+          caseRow.reference,
+          body.resolutionSummary,
+        );
+        const insertedMsg = await tx<{ id: string }[]>`
+          insert into public.messages (
+            organization_id, conversation_id, case_id, author_type, author_user_id,
+            channel, visibility, body, delivery_status, seq
+          )
+          values (
+            ${scope.organizationId}::uuid,
+            ${caseRow.conversation_id}::uuid,
+            ${caseId}::uuid,
+            'auditor',
+            ${scope.auditorUserId}::uuid,
+            'chat',
+            'public',
+            ${closingBody},
+            'sent',
+            0
+          )
+          returning id
+        `;
+        messageId = insertedMsg[0]?.id ?? null;
+        if (!messageId) {
+          throw new AppError({ code: 'internal', messageKey: 'errors.internal' });
+        }
+      } else {
+        const latestMsgRows = await tx<{ id: string }[]>`
+          select id
+          from public.messages
+          where conversation_id = ${caseRow.conversation_id}::uuid
+            and organization_id = ${scope.organizationId}::uuid
+            and visibility = 'public'
+          order by seq desc
+          limit 1
+        `;
+        messageId = latestMsgRows[0]?.id ?? null;
+      }
+
+      // 7. Transition case to resolved, release human control (W1-B2), bump version, and cancel scheduled timers.
+      const updatedCase = await tx<{ version: number }[]>`
+        update public.cases
+        set operational_status = 'resolved',
+            control_mode = 'agents',
+            resolved_at = now(),
+            waiting_reason = null,
+            waiting_on = null,
+            version = version + 1
+        where id = ${caseId}::uuid
+          and organization_id = ${scope.organizationId}::uuid
+        returning version
+      `;
+      const newCaseVersion = Number(updatedCase[0]?.version ?? currentVersion + 1);
+
+      // Release conversation human lease when no other open case on this conversation remains under human control.
+      if (caseRow.control_mode === 'human') {
+        await tx`
+          update public.conversation_controls cc
+          set mode = 'agents',
+              owner_user_id = null,
+              lease_expires_at = null,
+              control_version = cc.control_version + 1
+          where cc.conversation_id = ${caseRow.conversation_id}::uuid
+            and cc.organization_id = ${scope.organizationId}::uuid
+            and cc.mode = 'human'
+            and not exists (
+              select 1
+              from public.cases c2
+              where c2.conversation_id = cc.conversation_id
+                and c2.organization_id = cc.organization_id
+                and c2.id <> ${caseId}::uuid
+                and c2.operational_status <> 'resolved'
+                and c2.control_mode = 'human'
+            )
+        `;
+      }
+
+      await tx`
+        update public.followup_timers
+        set status = 'cancelled'
+        where case_id = ${caseId}::uuid
+          and organization_id = ${scope.organizationId}::uuid
+          and status = 'scheduled'
+      `;
+
+      // Emit append-only action events atomically in the same transaction.
+      const actor = tx.json({
+        type: 'user',
+        userId: scope.auditorUserId,
+        role: session.role,
+      } as unknown as postgres.JSONValue);
+
+      await tx`
+        insert into public.action_events (
+          organization_id, conversation_id, case_id, actor, type, target_ref, tool, status,
+          public_summary, payload, case_version
+        )
+        values (
+          ${scope.organizationId}::uuid,
+          ${caseRow.conversation_id}::uuid,
+          ${caseId}::uuid,
+          ${actor},
+          'evidence.recorded',
+          ${`evidence:${evidenceId}`},
+          'record_evidence',
+          'ok',
+          null,
+          ${tx.json({ evidenceId, kind: 'operator_report' })},
+          ${newCaseVersion}
+        )
+      `;
+
+      if (body.notifyGuest && messageId) {
+        await tx`
+          insert into public.action_events (
+            organization_id, conversation_id, case_id, actor, type, target_ref, tool, status,
+            public_summary, payload, case_version
+          )
+          values (
+            ${scope.organizationId}::uuid,
+            ${caseRow.conversation_id}::uuid,
+            ${caseId}::uuid,
+            ${actor},
+            'message.sent',
+            ${`case:${caseId}`},
+            null,
+            'ok',
+            null,
+            ${tx.json({ messageId, channel: 'chat', visibility: 'public' })},
+            ${newCaseVersion}
+          )
+        `;
+      }
+
+      await tx`
+        insert into public.action_events (
+          organization_id, conversation_id, case_id, actor, type, target_ref, tool, status,
+          public_summary, payload, case_version
+        )
+        values (
+          ${scope.organizationId}::uuid,
+          ${caseRow.conversation_id}::uuid,
+          ${caseId}::uuid,
+          ${actor},
+          'case.resolved',
+          ${`case:${caseId}`},
+          'resolve_case',
+          'ok',
+          ${tx.json({ key: 'guest.updates.case_resolved', params: { reference: caseRow.reference } })},
+          ${tx.json({
+            evidenceIds: [evidenceId],
+            guestInformedMessageId: messageId,
+            resolutionSummary: body.resolutionSummary,
+          })},
+          ${newCaseVersion}
+        )
+      `;
+
+      const committedResult: ResolveAuditCaseResult = {
+        status: 'resolved',
+        caseVersion: newCaseVersion,
+        evidenceId,
+        messageId,
+        replayed: false,
+      };
+      await tx`
+        update public.idempotency_keys
+        set result = ${tx.json(committedResult as unknown as postgres.JSONValue)}
+        where organization_id = ${scope.organizationId}::uuid
+          and key = ${storedKey}
+      `;
+
+      return committedResult;
+    });
+
+    return c.json(outcome, 200);
+  });
 
   // 6. POST /api/audit/conversations/:conversationId/takeover (optional body.caseId binds strictly to that case)
   routes.post('/conversations/:conversationId/takeover', async (c) => {

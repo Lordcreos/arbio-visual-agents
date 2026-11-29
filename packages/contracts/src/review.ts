@@ -33,6 +33,8 @@ export const ApprovalRequest = z.object({
   id: Uuid,
   organizationId: Uuid,
   caseId: Uuid,
+  /** Optional human-readable case reference (e.g. "ARB-1042") joined on audit reads so review queues never show blank refs. */
+  caseReference: z.string().min(1).optional(),
   taskId: Uuid.nullable(),
   runId: Uuid.nullable(),
   requestedByAgent: AgentId,

@@ -1,18 +1,16 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
-import { useI18n } from '../../../i18n';
 import { cn } from '../../../lib/cn';
 import { agentBorderStyle, agentColorVar, agentFillStyle, useAgentLabels, type AgentKey } from '../lib/agents';
 import { useAuditExtrasI18n } from '../lib/audit-extras-i18n';
 import type { AgentCardLike } from '../lib/board-model';
-import { keys } from '../lib/labels';
+import { cursorVerbKeyForAgent, formatCursorAction } from '../lib/labels';
 import { EXIT, INSTANT, SPRING_SETTLE, SPRING_TRAVEL } from '../lib/motion';
 import {
   PRESENCE_GEOMETRY,
   getRelativeLayoutRect,
   measurePresenceLayout,
   type FocusRingLayout,
-  type PresenceLayout,
   type PresenceTabLayout,
 } from '../lib/presence-anchor';
 
@@ -37,22 +35,38 @@ export interface PresenceOverlayProps {
   readonly spotlightAgentId?: AgentKey | null;
 }
 
+interface ActiveTabLayout extends PresenceTabLayout {
+  readonly compact: boolean;
+  readonly maxPillWidth: number;
+}
+
 interface TrailTabLayout extends PresenceTabLayout {
   readonly action: string | null;
   readonly mode: 'moving' | 'recent';
+  readonly compact: boolean;
+  readonly maxPillWidth: number;
 }
 
 interface CombinedPresenceLayout {
-  readonly active: PresenceLayout;
+  readonly activeTabs: readonly ActiveTabLayout[];
+  readonly activeRings: readonly FocusRingLayout[];
   readonly trailTabs: readonly TrailTabLayout[];
   readonly trailRings: readonly FocusRingLayout[];
 }
 
 const EMPTY_COMBINED: CombinedPresenceLayout = {
-  active: { tabs: [], rings: [] },
+  activeTabs: [],
+  activeRings: [],
   trailTabs: [],
   trailRings: [],
 };
+
+const COMPACT_TAB_WIDTH = 48;
+const MAX_CURSOR_PILL_WIDTH = 136;
+
+function widthCacheKey(agentId: AgentKey, compact: boolean): string {
+  return `${agentId}:${compact ? 'c' : 'f'}`;
+}
 
 type SyncMode = 'initial' | 'travel' | 'snap';
 
@@ -90,47 +104,123 @@ function measureCombinedLayout(
   agents: readonly AgentCardLike[],
   roster: readonly AgentKey[],
   trails: readonly PresenceTrail[],
-  tabWidths: ReadonlyMap<AgentKey, number>,
+  tabWidths: ReadonlyMap<string, number>,
 ): CombinedPresenceLayout {
-  const rawActive = measurePresenceLayout(container, agents, roster, tabWidths);
+  // Determine visible cards first so scrolled-out cards never spawn floating cursors.
   const visibleCaseIds = new Set<string>();
+  const cardRectsByCase = new Map<string, { left: number; top: number; width: number; height: number; targetRef: string }>();
   for (const el of container.querySelectorAll<HTMLElement>('[data-case-id]')) {
     const id = el.getAttribute('data-case-id');
-    if (id && isCardVisibleInLane(el)) visibleCaseIds.add(id);
+    if (id && isCardVisibleInLane(el)) {
+      visibleCaseIds.add(id);
+      const rect = getRelativeLayoutRect(el, container);
+      cardRectsByCase.set(id, {
+        ...rect,
+        targetRef: el.getAttribute('data-target-ref') ?? `case:${id}`,
+      });
+    }
   }
 
-  const active: PresenceLayout = {
-    tabs: rawActive.tabs.filter((t) => visibleCaseIds.size === 0 || visibleCaseIds.has(t.caseId)),
-    rings: rawActive.rings.filter((r) => visibleCaseIds.size === 0 || visibleCaseIds.has(r.caseId)),
-  };
+  // First pass: measure active layout with solo/fallback widths to learn which agents occupy which case.
+  const probeWidths = new Map<AgentKey, number>();
+  for (const agent of agents) {
+    const measured = tabWidths.get(widthCacheKey(agent.agentId, false));
+    if (measured && measured > 0) probeWidths.set(agent.agentId, measured);
+  }
+  const probeActive = measurePresenceLayout(container, agents, roster, probeWidths);
+  const visibleActiveTabs = probeActive.tabs.filter(
+    (tab) => visibleCaseIds.size === 0 || visibleCaseIds.has(tab.caseId),
+  );
+  const activeRings = probeActive.rings.filter(
+    (ring) => visibleCaseIds.size === 0 || visibleCaseIds.has(ring.caseId),
+  );
+  const activeAgentIds = new Set(visibleActiveTabs.map((tab) => tab.agentId));
 
-  if (trails.length === 0) {
-    return { active, trailTabs: [], trailRings: [] };
+  // Filter trails that will actually render (deduped against active agents and invisible cards).
+  const renderableTrails: PresenceTrail[] = [];
+  const seenTrailAgents = new Set<AgentKey>();
+  for (const trail of trails) {
+    if (activeAgentIds.has(trail.agentId) || seenTrailAgents.has(trail.agentId)) continue;
+    const cardEl = findCardByCaseId(container, trail.caseId);
+    if (!cardEl || !isCardVisibleInLane(cardEl)) continue;
+    seenTrailAgents.add(trail.agentId);
+    renderableTrails.push(trail);
   }
 
-  const activeAgentIds = new Set(active.tabs.map((t) => t.agentId));
-  const activeRingCaseIds = new Set(active.rings.map((r) => r.caseId));
+  // Count total cursors per card (active + trail): 2+ agents on one card switch to compact code-only pills.
+  const cursorsPerCase = new Map<string, number>();
+  for (const tab of visibleActiveTabs) {
+    cursorsPerCase.set(tab.caseId, (cursorsPerCase.get(tab.caseId) ?? 0) + 1);
+  }
+  for (const trail of renderableTrails) {
+    cursorsPerCase.set(trail.caseId, (cursorsPerCase.get(trail.caseId) ?? 0) + 1);
+  }
+
+  // Re-measure active tabs with exact compact vs full widths so side-by-side pills never collide.
+  const exactActiveWidths = new Map<AgentKey, number>();
+  for (const tab of visibleActiveTabs) {
+    const compact = (cursorsPerCase.get(tab.caseId) ?? 1) >= 2;
+    const measured = tabWidths.get(widthCacheKey(tab.agentId, compact));
+    const fallback = compact ? COMPACT_TAB_WIDTH : PRESENCE_GEOMETRY.defaultTabWidth;
+    exactActiveWidths.set(tab.agentId, measured && measured > 0 ? Math.min(measured, MAX_CURSOR_PILL_WIDTH + 16) : fallback);
+  }
+  const finalActive = measurePresenceLayout(container, agents, roster, exactActiveWidths);
+  const finalVisibleActiveTabs = finalActive.tabs.filter(
+    (tab) => visibleCaseIds.size === 0 || visibleCaseIds.has(tab.caseId),
+  );
+
+  const activeTabs: ActiveTabLayout[] = finalVisibleActiveTabs.map((tab) => {
+    const compact = (cursorsPerCase.get(tab.caseId) ?? 1) >= 2;
+    const card = cardRectsByCase.get(tab.caseId);
+    const maxPillWidth =
+      card && card.width > 0
+        ? Math.min(MAX_CURSOR_PILL_WIDTH, Math.max(COMPACT_TAB_WIDTH, Math.floor(card.width - 18)))
+        : MAX_CURSOR_PILL_WIDTH;
+    const clampedX =
+      card && card.width > 0
+        ? Math.round(Math.max(card.left + 2, Math.min(tab.x, card.left + card.width - Math.min(tab.width, card.width - 4))))
+        : tab.x;
+    return {
+      ...tab,
+      x: clampedX,
+      compact,
+      maxPillWidth,
+    };
+  });
+
+  if (renderableTrails.length === 0) {
+    return { activeTabs, activeRings, trailTabs: [], trailRings: [] };
+  }
+
+  const activeRingCaseIds = new Set(activeRings.map((r) => r.caseId));
   const rightmostLeftByCase = new Map<string, number>();
-  for (const tab of active.tabs) {
+  for (const tab of activeTabs) {
     const prev = rightmostLeftByCase.get(tab.caseId);
     if (prev === undefined || tab.x < prev) rightmostLeftByCase.set(tab.caseId, tab.x);
   }
 
   const trailTabs: TrailTabLayout[] = [];
   const trailRings: FocusRingLayout[] = [];
-  const seenTrailAgents = new Set<AgentKey>();
 
-  for (const trail of trails) {
-    if (activeAgentIds.has(trail.agentId) || seenTrailAgents.has(trail.agentId)) continue;
+  for (const trail of renderableTrails) {
     const cardEl = findCardByCaseId(container, trail.caseId);
-    if (!cardEl || !isCardVisibleInLane(cardEl)) continue;
+    if (!cardEl) continue;
 
-    seenTrailAgents.add(trail.agentId);
     const rect = getRelativeLayoutRect(cardEl, container);
     const targetRef = cardEl.getAttribute('data-target-ref') ?? `case:${trail.caseId}`;
     const y = Math.round(rect.top - PRESENCE_GEOMETRY.tabHeight - PRESENCE_GEOMETRY.tabVerticalGap);
-    const measured = tabWidths.get(trail.agentId);
-    const width = measured && measured > 0 ? measured : 88;
+    const compact = (cursorsPerCase.get(trail.caseId) ?? 1) >= 2;
+    const maxPillWidth =
+      rect.width > 0
+        ? Math.min(MAX_CURSOR_PILL_WIDTH, Math.max(COMPACT_TAB_WIDTH, Math.floor(rect.width - 18)))
+        : MAX_CURSOR_PILL_WIDTH;
+    const measured = tabWidths.get(widthCacheKey(trail.agentId, compact));
+    const width =
+      measured && measured > 0
+        ? Math.min(measured, maxPillWidth + 16)
+        : compact
+          ? COMPACT_TAB_WIDTH
+          : 88;
     const existingLeft = rightmostLeftByCase.get(trail.caseId);
     const cursorRight =
       existingLeft !== undefined
@@ -150,6 +240,8 @@ function measureCombinedLayout(
       height: PRESENCE_GEOMETRY.tabHeight,
       action: trail.action,
       mode: trail.mode,
+      compact,
+      maxPillWidth,
     });
 
     if (trail.mode === 'moving' && !activeRingCaseIds.has(trail.caseId)) {
@@ -168,20 +260,20 @@ function measureCombinedLayout(
     }
   }
 
-  return { active, trailTabs, trailRings };
+  return { activeTabs, activeRings, trailTabs, trailRings };
 }
 
 function sameCombinedLayout(a: CombinedPresenceLayout, b: CombinedPresenceLayout): boolean {
   if (
-    a.active.rings.length !== b.active.rings.length ||
-    a.active.tabs.length !== b.active.tabs.length ||
+    a.activeRings.length !== b.activeRings.length ||
+    a.activeTabs.length !== b.activeTabs.length ||
     a.trailTabs.length !== b.trailTabs.length ||
     a.trailRings.length !== b.trailRings.length
   ) {
     return false;
   }
-  const activeRingsEqual = a.active.rings.every((r, i) => {
-    const o = b.active.rings[i]!;
+  const activeRingsEqual = a.activeRings.every((r, i) => {
+    const o = b.activeRings[i]!;
     return (
       r.caseId === o.caseId &&
       r.primaryAgentId === o.primaryAgentId &&
@@ -193,9 +285,16 @@ function sameCombinedLayout(a: CombinedPresenceLayout, b: CombinedPresenceLayout
     );
   });
   if (!activeRingsEqual) return false;
-  const activeTabsEqual = a.active.tabs.every((t, i) => {
-    const o = b.active.tabs[i]!;
-    return t.agentId === o.agentId && t.caseId === o.caseId && t.x === o.x && t.y === o.y;
+  const activeTabsEqual = a.activeTabs.every((t, i) => {
+    const o = b.activeTabs[i]!;
+    return (
+      t.agentId === o.agentId &&
+      t.caseId === o.caseId &&
+      t.compact === o.compact &&
+      t.maxPillWidth === o.maxPillWidth &&
+      t.x === o.x &&
+      t.y === o.y
+    );
   });
   if (!activeTabsEqual) return false;
   const trailTabsEqual = a.trailTabs.every((t, i) => {
@@ -205,6 +304,8 @@ function sameCombinedLayout(a: CombinedPresenceLayout, b: CombinedPresenceLayout
       t.caseId === o.caseId &&
       t.mode === o.mode &&
       t.action === o.action &&
+      t.compact === o.compact &&
+      t.maxPillWidth === o.maxPillWidth &&
       t.x === o.x &&
       t.y === o.y
     );
@@ -229,15 +330,14 @@ export function PresenceOverlay({
   layoutVersion,
   spotlightAgentId = null,
 }: PresenceOverlayProps) {
-  const { t } = useI18n();
   const { tx } = useAuditExtrasI18n();
   const { code } = useAgentLabels();
   const reduceMotion = useReducedMotion();
   const [combined, setCombined] = useState<CombinedPresenceLayout>(EMPTY_COMBINED);
   const [syncMode, setSyncMode] = useState<SyncMode>('initial');
 
-  const tabNodeRefs = useRef<Map<AgentKey, HTMLDivElement>>(new Map());
-  const tabWidthsRef = useRef<Map<AgentKey, number>>(new Map());
+  const tabNodeRefs = useRef<Map<string, HTMLDivElement>>(new Map());
+  const tabWidthsRef = useRef<Map<string, number>>(new Map());
   const agentsRef = useRef(agents);
   const rosterRef = useRef(roster);
   const trailsRef = useRef(trails);
@@ -251,10 +351,10 @@ export function PresenceOverlay({
   const agentById = new Map(agents.map((a) => [a.agentId, a]));
 
   function captureTabWidths() {
-    for (const [agentId, node] of tabNodeRefs.current) {
+    for (const [cacheKey, node] of tabNodeRefs.current) {
       const w = node.offsetWidth;
-      if (w > 0 && tabWidthsRef.current.get(agentId) !== w) {
-        tabWidthsRef.current.set(agentId, w);
+      if (w > 0 && tabWidthsRef.current.get(cacheKey) !== w) {
+        tabWidthsRef.current.set(cacheKey, w);
       }
     }
   }
@@ -376,7 +476,7 @@ export function PresenceOverlay({
   const settleTransition = reduceMotion ? INSTANT : SPRING_SETTLE;
   const exitTransition = reduceMotion ? INSTANT : EXIT;
 
-  const { active, trailTabs, trailRings } = combined;
+  const { activeTabs, activeRings, trailTabs, trailRings } = combined;
 
   return (
     <div
@@ -386,7 +486,7 @@ export function PresenceOverlay({
     >
       {/* Active agent focus rings around targeted cards */}
       <AnimatePresence initial={false}>
-        {active.rings.map((ring) => {
+        {activeRings.map((ring) => {
           const isSpotlightTarget = spotlightAgentId !== null && ring.agentIds.includes(spotlightAgentId);
           const isDimmed = spotlightAgentId !== null && !isSpotlightTarget;
           const activeAgentId = isSpotlightTarget ? spotlightAgentId : ring.primaryAgentId;
@@ -466,26 +566,29 @@ export function PresenceOverlay({
 
       {/* Active Figma-style collaborative cursors: crisp SVG pointer + compact colored pill */}
       <AnimatePresence initial={false}>
-        {active.tabs.map((tab) => {
+        {activeTabs.map((tab) => {
           const fillColor = agentColorVar(tab.agentId);
           const agent = agentById.get(tab.agentId);
           const isWorking = agent?.status === 'working';
           const isSpotlight = spotlightAgentId === tab.agentId;
           const isDimmed = spotlightAgentId !== null && !isSpotlight;
           const targetScale = isSpotlight && !reduceMotion ? 1.06 : 1;
-          const actionDetail = agent?.currentAction?.trim() || (agent ? t(keys.agentStatus(agent.status)) : null);
+          const fallbackVerb = tx(cursorVerbKeyForAgent(tab.agentId));
+          const actionDetail = tab.compact ? null : formatCursorAction(agent?.currentAction, fallbackVerb);
+          const cacheKey = widthCacheKey(tab.agentId, tab.compact);
 
           return (
             <motion.div
               key={`tab:${tab.agentId}`}
               ref={(node) => {
-                if (node) tabNodeRefs.current.set(tab.agentId, node);
-                else tabNodeRefs.current.delete(tab.agentId);
+                if (node) tabNodeRefs.current.set(cacheKey, node);
+                else tabNodeRefs.current.delete(cacheKey);
               }}
               data-presence-tab={tab.agentId}
               data-presence-case={tab.caseId}
               data-presence-target={tab.targetRef}
               data-presence-working={isWorking ? 'true' : undefined}
+              data-presence-compact={tab.compact ? 'true' : undefined}
               data-spotlight={isSpotlight ? 'true' : undefined}
               initial={
                 reduceMotion || syncMode === 'initial'
@@ -510,26 +613,29 @@ export function PresenceOverlay({
                 isSpotlight ? 'audit-z-presence-spotlight' : 'audit-z-presence',
               )}
             >
-              <svg
-                viewBox="0 0 20 20"
-                width="15"
-                height="15"
-                aria-hidden="true"
-                className="audit-cursor-pointer -mr-[2px] -mb-[4px] shrink-0"
-              >
-                <path
-                  d="M3.4 16.6L8.1 3.1L11.4 9.0L17.5 10.6L3.4 16.6Z"
-                  fill={fillColor}
-                  stroke="var(--color-board)"
-                  strokeWidth="1.9"
-                  strokeLinejoin="round"
-                />
-              </svg>
+              {!tab.compact && (
+                <svg
+                  viewBox="0 0 20 20"
+                  width="14"
+                  height="14"
+                  aria-hidden="true"
+                  className="audit-cursor-pointer -mr-[2px] -mb-[3px] shrink-0"
+                >
+                  <path
+                    d="M3.4 16.6L8.1 3.1L11.4 9.0L17.5 10.6L3.4 16.6Z"
+                    fill={fillColor}
+                    stroke="var(--color-board)"
+                    strokeWidth="1.9"
+                    strokeLinejoin="round"
+                  />
+                </svg>
+              )}
               <span
                 data-presence={tab.agentId}
-                style={agentFillStyle(tab.agentId)}
+                style={{ ...agentFillStyle(tab.agentId), maxWidth: `${tab.maxPillWidth}px` }}
                 className={cn(
-                  'audit-cap-trim inline-flex h-[20px] max-w-[162px] items-center gap-1 rounded-full px-2 font-code text-[9.5px] leading-none font-semibold tracking-[0.02em] whitespace-nowrap text-on-agent',
+                  'audit-cap-trim inline-flex h-[19px] max-w-[136px] items-center gap-1 rounded-full font-code text-[9.5px] leading-none font-semibold tracking-[0.02em] whitespace-nowrap text-on-agent',
+                  tab.compact ? 'px-1.5' : 'px-2',
                   isSpotlight ? 'audit-cursor-badge-spotlight' : 'audit-cursor-badge',
                 )}
               >
@@ -554,18 +660,21 @@ export function PresenceOverlay({
           const fillColor = agentColorVar(trail.agentId);
           const isSpotlight = spotlightAgentId === trail.agentId;
           const isDimmed = spotlightAgentId !== null && !isSpotlight;
-          const detail = trail.action?.trim() || tx('card.recent_trail');
+          const fallbackVerb = tx(cursorVerbKeyForAgent(trail.agentId));
+          const detail = trail.compact ? null : formatCursorAction(trail.action, fallbackVerb);
+          const cacheKey = widthCacheKey(trail.agentId, trail.compact);
 
           return (
             <motion.div
               key={`trail:${trail.agentId}`}
               ref={(node) => {
-                if (node) tabNodeRefs.current.set(trail.agentId, node);
-                else tabNodeRefs.current.delete(trail.agentId);
+                if (node) tabNodeRefs.current.set(cacheKey, node);
+                else tabNodeRefs.current.delete(cacheKey);
               }}
               data-presence-trail={trail.agentId}
               data-trail-case={trail.caseId}
               data-trail-mode={trail.mode}
+              data-presence-compact={trail.compact ? 'true' : undefined}
               initial={
                 reduceMotion || syncMode === 'initial'
                   ? { x: trail.x, y: trail.y, opacity: isDimmed ? 0.18 : trail.mode === 'moving' ? 0.96 : 0.82 }
@@ -589,27 +698,32 @@ export function PresenceOverlay({
                 isSpotlight ? 'audit-z-presence-spotlight' : 'audit-z-presence',
               )}
             >
-              <svg
-                viewBox="0 0 20 20"
-                width="14"
-                height="14"
-                aria-hidden="true"
-                className="audit-cursor-pointer -mr-[2px] -mb-[3px] shrink-0"
-              >
-                <path
-                  d="M3.4 16.6L8.1 3.1L11.4 9.0L17.5 10.6L3.4 16.6Z"
-                  fill={fillColor}
-                  stroke="var(--color-board)"
-                  strokeWidth="1.9"
-                  strokeLinejoin="round"
-                />
-              </svg>
+              {!trail.compact && (
+                <svg
+                  viewBox="0 0 20 20"
+                  width="13"
+                  height="13"
+                  aria-hidden="true"
+                  className="audit-cursor-pointer -mr-[2px] -mb-[3px] shrink-0"
+                >
+                  <path
+                    d="M3.4 16.6L8.1 3.1L11.4 9.0L17.5 10.6L3.4 16.6Z"
+                    fill={fillColor}
+                    stroke="var(--color-board)"
+                    strokeWidth="1.9"
+                    strokeLinejoin="round"
+                  />
+                </svg>
+              )}
               <span
-                style={agentFillStyle(trail.agentId)}
-                className="audit-cap-trim audit-cursor-trail inline-flex h-[19px] max-w-[154px] items-center gap-1 rounded-full px-2 font-code text-[9.5px] leading-none font-semibold tracking-[0.02em] whitespace-nowrap text-on-agent"
+                style={{ ...agentFillStyle(trail.agentId), maxWidth: `${trail.maxPillWidth}px` }}
+                className={cn(
+                  'audit-cap-trim audit-cursor-trail inline-flex h-[18px] max-w-[136px] items-center gap-1 rounded-full font-code text-[9.5px] leading-none font-semibold tracking-[0.02em] whitespace-nowrap text-on-agent',
+                  trail.compact ? 'px-1.5' : 'px-2',
+                )}
               >
                 <span className="shrink-0">{code(trail.agentId)}</span>
-                <span className="truncate font-normal opacity-90">· {detail}</span>
+                {detail && <span className="truncate font-normal opacity-90">· {detail}</span>}
               </span>
             </motion.div>
           );

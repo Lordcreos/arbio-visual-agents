@@ -211,7 +211,7 @@ export function repairToneForCase(c: PublicCase): ChipTone {
   return repairTone(c.status);
 }
 
-export type CompensationSummary = 'none' | 'in_progress' | 'issued' | 'declined';
+export type CompensationSummary = 'none' | 'in_progress' | 'processing' | 'issued' | 'declined';
 
 const BENEFIT_KIND_KEYS = {
   coupon: 'guest.track.benefit.kind.coupon',
@@ -268,9 +268,12 @@ export function compensationSteps(c: PublicCase): TrackStepModel[] {
 }
 
 export function compensationSummary(c: PublicCase): CompensationSummary {
+  if (c.refunds.some((r) => r.status === 'processing' || r.status === 'requested')) {
+    return 'processing';
+  }
   const inProgress =
     c.benefits.some((b) => b.status === 'under_review') ||
-    c.refunds.some((r) => r.status === 'under_review' || r.status === 'requested' || r.status === 'processing');
+    c.refunds.some((r) => r.status === 'under_review');
   if (inProgress) return 'in_progress';
   const issued = c.benefits.length > 0 || c.refunds.some((r) => r.status === 'completed');
   if (issued) return 'issued';
@@ -281,6 +284,7 @@ export function compensationSummary(c: PublicCase): CompensationSummary {
 export const COMPENSATION_CHIP_KEYS: Readonly<Record<CompensationSummary, TranslationKey>> = {
   none: 'guest.track.chip.comp_none',
   in_progress: 'guest.track.chip.comp_in_progress',
+  processing: 'guest.track.chip.comp_processing',
   issued: 'guest.track.chip.comp_issued',
   declined: 'guest.track.chip.comp_declined',
 };
@@ -288,6 +292,7 @@ export const COMPENSATION_CHIP_KEYS: Readonly<Record<CompensationSummary, Transl
 export const COMPENSATION_TONES: Readonly<Record<CompensationSummary, ChipTone>> = {
   none: 'neutral',
   in_progress: 'neutral',
+  processing: 'waiting',
   issued: 'success',
   declined: 'neutral',
 };

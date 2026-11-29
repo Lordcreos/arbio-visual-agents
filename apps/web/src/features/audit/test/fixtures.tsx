@@ -4,6 +4,7 @@
  */
 import { render } from '@testing-library/react';
 import type { ReactNode } from 'react';
+import type { SupabaseClient } from '@supabase/supabase-js';
 import { MemoryRouter, Route, Routes } from 'react-router';
 import { vi } from 'vitest';
 import {
@@ -329,13 +330,23 @@ function fakeAuth(): AuthClientLike {
 export function renderAudit(
   ui: ReactNode,
   api: Partial<ApiClient>,
-  { path = '/audit', route = '/audit', locale = 'en' }: { path?: string; route?: string; locale?: UiLocale } = {},
+  {
+    path = '/audit',
+    route = '/audit',
+    locale = 'en',
+    supabaseClient,
+  }: {
+    path?: string;
+    route?: string;
+    locale?: UiLocale;
+    supabaseClient?: SupabaseClient;
+  } = {},
 ) {
   const apiClient = { getMe: vi.fn().mockResolvedValue(AUDITOR), ...api } as unknown as ApiClient;
   return render(
     <ThemeProvider initialTheme="light">
       <I18nProvider initialLocale={locale}>
-        <AuthProvider authClient={fakeAuth()} apiClient={apiClient}>
+        <AuthProvider authClient={fakeAuth()} apiClient={apiClient} supabaseClient={supabaseClient}>
           <MemoryRouter initialEntries={[path]}>
             <Routes>
               <Route path={route} element={ui} />

@@ -38,6 +38,7 @@ import {
 import {
   publishCustomerUpdateHandler,
   requestRefundHandler,
+  resolveCaseHandler,
 } from './tool-handlers.js';
 import { createResolutionWorker } from './worker.js';
 
@@ -329,6 +330,14 @@ function createRecordingToolExecutor(recorded: ToolCallEnvelope[]): ToolExecutor
           return {
             status: 'ok',
             output: { records: [], duplicateCaptureDetected: false, pendingAuthorizations: 0 },
+            caseVersion: nextVersion,
+            eventIds: [id],
+            replayed: false,
+          };
+        case 'check_availability':
+          return {
+            status: 'ok',
+            output: { options: [] },
             caseVersion: nextVersion,
             eventIds: [id],
             replayed: false,
@@ -1376,5 +1385,338 @@ describe('LangGraph resolution engine: parallelism, abort isolation, interrupt/r
     expect(toolCalls).toHaveLength(0);
     expect(modelCalls).toHaveLength(0);
     await worker.stop();
+  });
+
+  it('auto-closes Class A (info_request) cases via resolve_case with operational_status=resolved, case.resolved event, and timer cancellation', async () => {
+    const recorded: ToolCallEnvelope[] = [];
+    const emittedEvents: Array<{ type: string; payload?: Record<string, unknown> }> = [];
+    const caseStatusUpdates: string[] = [];
+    const timerCancelQueries: string[] = [];
+    let currentStatus = 'in_progress';
+
+    const infoPb = loadPlaybook('info_request.yaml');
+    const base = makeBaseContext();
+    const kbEntries = [
+      {
+        id: 'KB-CHECKOUT-1',
+        sourceRef: null,
+        title: 'Standard check-in and check-out times',
+        appliesTo: ['unt-test-1', 'prp-1', 'checkout', 'guest_faq'],
+        reliability: 'trusted' as const,
+        conflictsWith: [],
+        note: null,
+        guestSafe: true,
+        body: 'Standard check-out time is 11:00 and self check-in starts at 15:00.',
+      },
+    ];
+    const playbooks = new Map(base.knowledge.playbooks);
+    playbooks.set(infoPb.id, infoPb);
+
+    const ctx = makeBaseContext({
+      caseData: {
+        ...base.caseData,
+        category: 'booking_schedule',
+        subcategory: 'checkout',
+        caseType: 'info_request',
+        playbookId: infoPb.id,
+        triageMode: 'autonomous',
+        operationalStatus: 'in_progress',
+      },
+      intake: {
+        ...base.intake!,
+        summary: {
+          ...base.intake!.summary,
+          category: 'booking_schedule',
+          subcategory: 'checkout',
+          freeText: 'What time is check-out tomorrow?',
+        },
+      },
+      existingTriage: {
+        ...base.existingTriage!,
+        decision: 'autonomous',
+        caseType: 'info_request',
+        reason: 'Standard check-out info inquiry',
+      },
+      recentMessages: [
+        {
+          id: '00000000-0000-4000-8000-0000000000aa',
+          caseId: base.caseData.id,
+          authorType: 'guest',
+          agentId: null,
+          visibility: 'public',
+          channel: 'chat',
+          body: 'What time is check-out tomorrow?',
+          seq: 1,
+          createdAt: new Date().toISOString(),
+        },
+      ],
+      relevantKbEntries: kbEntries,
+      knowledge: {
+        ...base.knowledge,
+        playbooks,
+        kbEntries,
+      },
+    });
+
+    let runSeq = 1;
+    const sql = Object.assign(
+      async (strings: TemplateStringsArray) => {
+        const q = strings.join(' ');
+        if (q.includes('insert into public.agent_runs')) {
+          return [{ id: `00000000-0000-4000-8100-${String(runSeq++).padStart(12, '0')}` }];
+        }
+        if (q.includes('select version from public.cases')) {
+          return [{ version: 2 }];
+        }
+        if (q.includes('update public.followup_timers') && q.includes('cancelled')) {
+          timerCancelQueries.push(q);
+          return [];
+        }
+        return [];
+      },
+      { json: (v: unknown) => v },
+    ) as unknown as DatabaseSql;
+
+    const baseExecutor = createRecordingToolExecutor(recorded);
+    const toolExecutor: ToolExecutor = {
+      async executeTool(rawEnvelope: unknown, principal) {
+        const env = rawEnvelope as ToolCallEnvelope;
+        if (env.tool === 'resolve_case') {
+          recorded.push(env);
+          const input = env.input as {
+            caseId: string;
+            evidenceIds: string[];
+            guestInformedMessageId: string;
+          };
+          const tx = Object.assign(
+            async (strings: TemplateStringsArray) => {
+              const q = strings.join(' ');
+              if (q.includes('from public.evidence')) {
+                return input.evidenceIds.map((id) => ({ id }));
+              }
+              if (q.includes('from public.messages')) {
+                return [{ id: input.guestInformedMessageId }];
+              }
+              if (q.includes('update public.cases')) {
+                caseStatusUpdates.push(q);
+                if (q.includes("'resolved'")) currentStatus = 'resolved';
+                return [];
+              }
+              return [];
+            },
+            { json: (v: unknown) => v },
+          ) as unknown as ToolTxContext<'resolve_case'>['tx'];
+
+          const outcome = await resolveCaseHandler({
+            tx,
+            envelope: env,
+            input,
+            organizationId: env.organizationId,
+            actorRole: null,
+            lockedCase: null,
+            emitEvent: (ev) => {
+              emittedEvents.push({ type: ev.type, payload: ev.payload });
+            },
+            enqueueOutbox: () => undefined,
+          });
+          if (outcome.kind !== 'ok') {
+            return { status: 'failed', errorCode: 'resolve_failed', message: 'failed', retryable: false };
+          }
+          return {
+            status: 'ok',
+            output: outcome.output,
+            caseVersion: 3,
+            eventIds: ['00000000-0000-4000-8200-000000000999'],
+            replayed: false,
+          };
+        }
+        return baseExecutor.executeTool(rawEnvelope, principal);
+      },
+    };
+
+    const toolCaller = createVersionAwareToolCaller({
+      sql,
+      toolExecutor,
+      organizationId: ctx.organizationId,
+      caseId: ctx.caseData.id,
+      initialVersion: ctx.caseData.version,
+    });
+    const cpHandle = createMemoryLangGraphCheckpointer();
+
+    const graph = buildCaseResolutionGraph(
+      {
+        sql,
+        toolExecutor,
+        modelAdapter: {
+          triageModel: 'fake',
+          agentModel: 'fake',
+          async generateStructured() {
+            throw new Error('No model call needed');
+          },
+        },
+        logger: createLogger(() => undefined),
+        context: ctx,
+        toolCaller,
+        localClock: { day: 'sat', hhmm: '10:00' },
+        useModelForOperations: false,
+        useModelForConsolidatedUpdate: false,
+      },
+      cpHandle.checkpointer,
+    );
+
+    const out = (await graph.invoke(
+      {
+        organizationId: ctx.organizationId,
+        caseId: ctx.caseData.id,
+        conversationId: ctx.caseData.conversationId,
+        caseReference: ctx.caseData.reference,
+        caseType: ctx.caseData.caseType,
+        playbookId: ctx.caseData.playbookId,
+        triageDecision: 'autonomous',
+        triageId: ctx.existingTriage!.id,
+        language: 'en',
+      },
+      { configurable: { thread_id: `class-a-${ctx.caseData.id}` } },
+    )) as {
+      handlingClass: string | null;
+      consolidatedMessageId: string | null;
+      verificationEvidenceId: string | null;
+    };
+
+    expect(out.handlingClass).toBe('A_closed');
+    expect(out.consolidatedMessageId).toBeTruthy();
+    expect(out.verificationEvidenceId).toBeTruthy();
+
+    const resolveCall = recorded.find((e) => e.tool === 'resolve_case');
+    expect(resolveCall).toBeDefined();
+    expect(resolveCall?.idempotencyKey).toBe(`lg-resolve-class-a:${ctx.caseData.id}`);
+    expect(resolveCall?.actor).toMatchObject({ type: 'agent', agentId: 'concierge' });
+    expect(resolveCall?.input).toMatchObject({
+      caseId: ctx.caseData.id,
+      evidenceIds: [out.verificationEvidenceId],
+      guestInformedMessageId: out.consolidatedMessageId,
+    });
+
+    expect(currentStatus).toBe('resolved');
+    expect(caseStatusUpdates.some((q) => q.includes("operational_status = 'resolved'"))).toBe(true);
+    expect(emittedEvents.some((ev) => ev.type === 'case.resolved')).toBe(true);
+    expect(timerCancelQueries.length).toBeGreaterThanOrEqual(1);
+    await cpHandle.close();
+  });
+
+  it('transitions case to verifying in postApprovalNode when auditor approves with no open services or pending approvals', async () => {
+    const recorded: ToolCallEnvelope[] = [];
+    const verifyingUpdates: string[] = [];
+    const toolExecutor = createRecordingToolExecutor(recorded);
+    let runSeq = 1;
+    const sql = Object.assign(
+      async (strings: TemplateStringsArray) => {
+        const q = strings.join(' ');
+        if (q.includes('insert into public.agent_runs')) {
+          return [{ id: `00000000-0000-4000-8100-${String(runSeq++).padStart(12, '0')}` }];
+        }
+        if (q.includes('update public.cases') && q.includes("'verifying'")) {
+          verifyingUpdates.push(q);
+          return [{ version: 4 }];
+        }
+        return [];
+      },
+      { json: (v: unknown) => v },
+    ) as unknown as DatabaseSql;
+
+    const s12Pb = loadPlaybook('compensation_followup.yaml');
+    const ctx = makeBaseContext({
+      caseData: {
+        ...makeBaseContext().caseData,
+        category: 'payments',
+        subcategory: 'compensation_request',
+        caseType: 'compensation_followup',
+        playbookId: s12Pb.id,
+        triageMode: 'auditor_approval',
+      },
+      existingTriage: {
+        id: '00000000-0000-4000-8000-000000000013',
+        decision: 'auditor_approval',
+        caseType: 'compensation_followup',
+        decidedBy: 'rules',
+        reason: 'L2 channel refund needs auditor',
+        confidence: 0.92,
+        latencyMs: 11,
+        decidedAt: new Date().toISOString(),
+      },
+    });
+    const toolCaller = createVersionAwareToolCaller({
+      sql,
+      toolExecutor,
+      organizationId: ctx.organizationId,
+      caseId: ctx.caseData.id,
+      initialVersion: ctx.caseData.version,
+    });
+    const cpHandle = createMemoryLangGraphCheckpointer();
+
+    const graph = buildCaseResolutionGraph(
+      {
+        sql,
+        toolExecutor,
+        modelAdapter: {
+          triageModel: 'fake',
+          agentModel: 'fake',
+          async generateStructured() {
+            throw new Error('No model call needed');
+          },
+        },
+        logger: createLogger(() => undefined),
+        context: ctx,
+        toolCaller,
+        localClock: { day: 'sat', hhmm: '10:00' },
+        useModelForOperations: false,
+        useModelForConsolidatedUpdate: false,
+        pauseOnApprovalInterrupt: true,
+      },
+      cpHandle.checkpointer,
+    );
+
+    const threadConfig = { configurable: { thread_id: `post-appr-${ctx.caseData.id}` } };
+    const firstInvoke = (await graph.invoke(
+      {
+        organizationId: ctx.organizationId,
+        caseId: ctx.caseData.id,
+        conversationId: ctx.caseData.conversationId,
+        caseReference: ctx.caseData.reference,
+        caseType: ctx.caseData.caseType,
+        playbookId: ctx.caseData.playbookId,
+        triageDecision: 'auditor_approval',
+        triageId: ctx.existingTriage!.id,
+        language: 'en',
+      },
+      threadConfig,
+    )) as { approvalRequestId: string | null };
+
+    expect(verifyingUpdates).toHaveLength(0);
+
+    await graph.invoke(
+      new Command({
+        resume: {
+          organizationId: ctx.organizationId,
+          caseId: ctx.caseData.id,
+          requestId: firstInvoke.approvalRequestId!,
+          decisionId: '00000000-0000-4000-8999-000000000002',
+          action: 'request_refund',
+          decision: 'approve',
+          auditorUserId: '00000000-0000-4000-b000-000000000099',
+          proposalVersion: 1,
+          reason: null,
+          executed: true,
+          caseVersion: null,
+        },
+      }),
+      threadConfig,
+    );
+
+    expect(verifyingUpdates).toHaveLength(1);
+    expect(verifyingUpdates[0]).toContain("operational_status = 'verifying'");
+    expect(verifyingUpdates[0]).toContain('public.service_requests');
+    expect(verifyingUpdates[0]).toContain('public.approval_requests');
+    await cpHandle.close();
   });
 });

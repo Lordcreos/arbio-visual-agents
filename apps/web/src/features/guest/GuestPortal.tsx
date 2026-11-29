@@ -277,11 +277,12 @@ export function GuestPortal() {
                 <legend className="text-xs font-semibold tracking-[0.02em] text-text-muted">
                   {t('guest.portal.choose_stay')}
                 </legend>
-                <div className="flex flex-wrap gap-2">
+                <div className="-mx-1 flex flex-nowrap gap-2 overflow-x-auto px-1 pb-0.5 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
                   {reservations.map((r) => (
                     <OptionPill
                       key={r.reservationId}
                       pressed={r.reservationId === reservation.reservationId}
+                      className="shrink-0 whitespace-nowrap px-4 text-[13px] sm:px-5 sm:text-[14px]"
                       onClick={() => {
                         setSelectedId(r.reservationId);
                         setInitialCategory(null);
@@ -299,8 +300,8 @@ export function GuestPortal() {
 
         {openCases.length > 0 && (
           <section aria-labelledby="open-cases-title" className="flex flex-col gap-3.5">
-            <div className="flex flex-wrap items-center justify-between gap-3">
-              <div className="flex min-w-0 items-center gap-2.5">
+            <div className="flex flex-nowrap items-start justify-between gap-3">
+              <div className="flex min-w-0 flex-1 items-start gap-2.5">
                 <span
                   aria-hidden="true"
                   className="inline-flex size-9 shrink-0 items-center justify-center rounded-xl border border-border bg-surface-raised text-accent-text shadow-2xs"
@@ -317,7 +318,7 @@ export function GuestPortal() {
                   <p className="text-[13px] text-text-muted">{copy.openCasesSubtitle}</p>
                 </div>
               </div>
-              <Badge variant="success" className="font-code text-xs font-semibold tabular-nums">
+              <Badge variant="success" className="mt-0.5 shrink-0 font-code text-xs font-semibold tabular-nums">
                 {openCases.length}
               </Badge>
             </div>

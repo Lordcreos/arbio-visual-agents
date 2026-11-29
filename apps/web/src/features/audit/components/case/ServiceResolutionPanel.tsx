@@ -9,6 +9,8 @@ import { Separator } from '../../../../components/ui/separator';
 import { useI18n, type TranslationKey } from '../../../../i18n';
 import { formatDateTime } from '../../../../lib/format';
 import type { PendingAction } from '../../hooks/use-case-actions';
+import { useAuditExtrasI18n } from '../../lib/audit-extras-i18n';
+import { formatProviderRef } from '../../lib/labels';
 
 export interface ServiceResolutionPanelProps {
   readonly caseRecord: Case;
@@ -38,6 +40,14 @@ function serviceStatusVariant(status: ServiceStatus) {
   return 'default' as const;
 }
 
+function readProviderLabel(sr: ServiceRequest, fallback: string): string {
+  const named =
+    'providerName' in sr && typeof sr.providerName === 'string' && sr.providerName.trim()
+      ? sr.providerName
+      : sr.providerRef;
+  return formatProviderRef(named, fallback);
+}
+
 /**
  * Inspector panel for confirming/completing service requests and directly resolving a case.
  */
@@ -49,6 +59,7 @@ export function ServiceResolutionPanel({
   onResolveCase,
 }: ServiceResolutionPanelProps) {
   const { t, locale } = useI18n();
+  const { tx } = useAuditExtrasI18n();
   const notifyCheckboxId = useId();
   const [resolveOpen, setResolveOpen] = useState(false);
   const [summary, setSummary] = useState('');
@@ -124,8 +135,9 @@ export function ServiceResolutionPanel({
                           <Badge variant="outline">{t('audit.service.simulated')}</Badge>
                         )}
                       </div>
-                      <span className="font-code text-[12px] text-text-muted">
-                        {t('audit.service.provider_label')}: {sr.providerRef}
+                      <span className="font-code text-[12px] text-text-muted" title={sr.providerRef}>
+                        {t('audit.service.provider_label')}:{' '}
+                        {readProviderLabel(sr, tx('service.provider_assigned'))}
                       </span>
                     </div>
 

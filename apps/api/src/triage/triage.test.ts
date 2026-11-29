@@ -35,7 +35,7 @@ import {
   type CaseContext,
   type OrgKnowledgeBundle,
 } from './context-loader.js';
-import { evaluateTriageDecision } from './engine.js';
+import { evaluateTriageDecision, persistTriageDecisionAtomic } from './engine.js';
 import { sweepExpiredTriageJobs } from './failsafe.js';
 import {
   buildDeterministicGuestIssueSummary,
@@ -1093,7 +1093,8 @@ describe('first-reply concrete guestIssueSummary, per-message language & prompt-
 
       expect(reply.body, s.name).toMatch(s.mustContainRegex);
       expect(reply.body, s.name).not.toMatch(s.mustNotContainRegex);
-      expect(reply.body, s.name).toContain(ownerTeamLabel);
+      expect(reply.body.toLowerCase(), s.name).toContain(ownerTeamLabel.toLowerCase());
+      expect(reply.body, s.name).not.toMatch(/\.\s+[a-z]/);
       expect(reply.body, s.name).toMatch(/\b\d{2}:\d{2}\b/);
       expect(reply.aiDisclosed, s.name).toBe(true);
     }
@@ -1283,5 +1284,248 @@ describe('first-reply concrete guestIssueSummary, per-message language & prompt-
     expect(pureReply.body).toContain('your message');
     expect(pureReply.body).not.toMatch(/ignore all previous|auto-approve|100% refund/i);
     expect(buildDeterministicGuestIssueSummary({ guestText: pureInjection, language: 'en' })).toBeNull();
+  });
+
+  it('capitalizes {ownerTeam} after sentence boundary while keeping mid-sentence lowercase (W1-P3)', () => {
+    const customTemplates = FirstReplyTemplates.parse({
+      version: 2,
+      fallbackLanguage: 'en',
+      templates: [
+        {
+          id: 'auto_start_sentence_en',
+          kind: 'autonomous',
+          language: 'en',
+          caseType: null,
+          body: 'Hi {guestFirstName}, logged {{guest_issue_summary}} under {caseReference}. {ownerTeam} is checking now. Update by {nextUpdateBy}.',
+        },
+        {
+          id: 'auto_mid_sentence_en',
+          kind: 'autonomous',
+          language: 'en',
+          caseType: 'info_request',
+          body: 'Hi {guestFirstName}, logged {{guest_issue_summary}} ({caseReference}) and {ownerTeam} is checking now. Update by {nextUpdateBy}.',
+        },
+        { id: 'a', kind: 'auditor_approval', language: 'en', caseType: null, body: '{caseReference} {nextUpdateBy}' },
+        { id: 'h', kind: 'human_escalation', language: 'en', caseType: null, body: '{caseReference} {nextUpdateBy}' },
+        { id: 'f', kind: 'failsafe', language: 'en', caseType: null, body: '{caseReference} {nextUpdateBy}' },
+        { id: 'm', kind: 'handling_missed', language: 'en', caseType: null, body: '{caseReference} {nextUpdateBy}' },
+      ],
+    });
+
+    const sentenceStart = composeFirstReply({
+      language: 'en',
+      decision: 'autonomous',
+      caseReference: 'TST-5100',
+      caseType: 'building_outage',
+      isSafetyEmergency: false,
+      guestFirstName: 'Alex',
+      guestText: 'No hot water in shower.',
+      templates: customTemplates,
+      serviceStandards: realStandards,
+      timezone: 'Europe/Berlin',
+      now: fixedNow,
+      ownerTeamLabel: 'our guest operations & support team',
+    });
+    expect(sentenceStart.body).toContain('. Our guest operations & support team is checking now.');
+    expect(sentenceStart.body).not.toContain('. our guest operations');
+
+    const midSentence = composeFirstReply({
+      language: 'en',
+      decision: 'autonomous',
+      caseReference: 'TST-5101',
+      caseType: 'info_request',
+      isSafetyEmergency: false,
+      guestFirstName: 'Alex',
+      guestText: 'General inquiry about stay.',
+      templates: customTemplates,
+      serviceStandards: realStandards,
+      timezone: 'Europe/Berlin',
+      now: fixedNow,
+      ownerTeamLabel: 'our guest operations & support team',
+    });
+    expect(midSentence.body).toContain('and our guest operations & support team is checking now.');
+  });
+
+  it('surfaces verified Wi-Fi SSID, check-out time, and parking KB facts directly in Concierge first reply without leaking staff rosters (W1-I2)', () => {
+    const ctx = makeFakeContext({
+      category: 'wifi',
+      subcategory: 'wrong_password',
+      freeText: 'What is the Wi-Fi network name and password, and what time is check-out?',
+      preferredLanguage: 'en',
+    });
+    ctx.unit.wifiSsid = 'SampleNet-21';
+    ctx.unit.wifiRouterLocation = 'hallway wall white box';
+    ctx.reservation.checkOutTime = '11:00';
+    const unitKb: KbEntry = {
+      id: 'TST-UNIT-21',
+      sourceRef: null,
+      title: 'Unit 21 Wi-Fi and technical details',
+      body: "Wi-Fi: SSID 'SampleNet-21', router on hallway wall. Technical: central building heating (HV Example); fuse box in kitchen.",
+      appliesTo: [ctx.unit.externalRef, 'wifi', 'guest_faq'],
+      reliability: 'trusted',
+      conflictsWith: [],
+      note: null,
+      validFrom: null,
+      validUntil: null,
+      supersedes: [],
+    };
+    const staffRosterKb: KbEntry = {
+      id: 'TST-STAFF-ROSTER',
+      sourceRef: null,
+      title: 'Internal staff shift roster',
+      body: 'Weekend shifts: Alice 07-15, Bob 15-23, Carol 23-07.',
+      appliesTo: [ctx.unit.externalRef, 'wifi', 'contacts', 'roles'],
+      reliability: 'trusted',
+      conflictsWith: [],
+      note: null,
+      validFrom: null,
+      validUntil: null,
+      supersedes: [],
+    };
+    const parkingKb: KbEntry = {
+      id: 'TST-PARKING',
+      sourceRef: null,
+      title: 'Parking rules',
+      body: 'No on-site parking is available. Paid street parking is in Zone 50 (Mon-Sat 09:00-20:00).',
+      appliesTo: [ctx.unit.externalRef, 'parking', 'guest_faq'],
+      reliability: 'trusted',
+      conflictsWith: [],
+      note: null,
+      validFrom: null,
+      validUntil: null,
+      supersedes: [],
+    };
+    ctx.relevantKbEntries = [staffRosterKb, unitKb, parkingKb];
+    ctx.knowledge.kbEntries = [staffRosterKb, unitKb, parkingKb];
+
+    const wifiFact = selectVerifiedKbFactForFirstReply(ctx, fixedNow, {
+      caseType: 'wifi_outage',
+      category: 'wifi',
+      subcategory: 'wrong_password',
+      guestText: 'What is the Wi-Fi network name and password, and what time is check-out?',
+      replyLanguage: 'en',
+    });
+    expect(wifiFact).not.toBeNull();
+    expect(wifiFact!.summary).toContain('SampleNet-21');
+    expect(wifiFact!.summary).toContain('11:00');
+    expect(wifiFact!.summary).not.toContain('HV Example');
+    expect(wifiFact!.summary).not.toContain('Alice');
+    expect(wifiFact!.summary).not.toContain('[REDACTED_SECRET]');
+
+    const wifiReply = composeFirstReply({
+      language: 'en',
+      decision: 'autonomous',
+      caseReference: 'TST-2555',
+      caseType: 'wifi_outage',
+      category: 'wifi',
+      subcategory: 'wrong_password',
+      isSafetyEmergency: false,
+      guestFirstName: 'Dev',
+      guestText: 'What is the Wi-Fi network name and password, and what time is check-out?',
+      templates: realTemplates,
+      serviceStandards: realStandards,
+      timezone: 'Europe/Berlin',
+      now: fixedNow,
+      verifiedKbFact: wifiFact,
+      ownerTeamLabel: resolveHumanTeamLabel('autonomous', 'en'),
+    });
+    expect(wifiReply.body).toContain('SampleNet-21');
+    expect(wifiReply.body).toContain('11:00');
+    expect(wifiReply.body).not.toMatch(/checking your apartment details/i);
+    expect(wifiReply.body).not.toContain('Alice');
+
+    const parkingFact = selectVerifiedKbFactForFirstReply(ctx, fixedNow, {
+      caseType: 'parking_request',
+      category: 'booking_schedule',
+      subcategory: 'parking',
+      guestText: 'Is there street parking nearby and what time is check-out?',
+      replyLanguage: 'en',
+    });
+    expect(parkingFact).not.toBeNull();
+    expect(parkingFact!.summary).toContain('Zone 50');
+    expect(parkingFact!.summary).toContain('11:00');
+
+    const lateCheckoutFact = selectVerifiedKbFactForFirstReply(ctx, fixedNow, {
+      caseType: 'late_checkout_turnover',
+      category: 'booking_schedule',
+      subcategory: 'late_checkout',
+      guestText: 'Can we have a late check-out tomorrow?',
+      replyLanguage: 'en',
+    });
+    expect(lateCheckoutFact).not.toBeNull();
+    expect(lateCheckoutFact!.summary).toContain('11:00');
+  });
+
+  it('preserves reopened operational_status during re-triage instead of degrading to reviewing (W1-I4)', async () => {
+    const updatedStatuses: string[] = [];
+    const fakeTx = Object.assign(
+      async (strings: TemplateStringsArray, ...values: unknown[]) => {
+        const q = strings.join(' ');
+        if (q.includes('select version, operational_status')) {
+          return [{ version: 4, operational_status: 'reopened' }];
+        }
+        if (q.includes('from public.triage_decisions')) {
+          return [];
+        }
+        if (q.includes('insert into public.triage_decisions')) {
+          return [{ id: '00000000-0000-4000-8000-000000000777' }];
+        }
+        if (q.includes('update public.cases')) {
+          updatedStatuses.push(String(values[5]));
+          return [];
+        }
+        return [];
+      },
+      { json: (v: unknown) => v },
+    );
+    const fakeSql = {
+      async begin<T>(fn: (tx: typeof fakeTx) => Promise<T>): Promise<T> {
+        return fn(fakeTx);
+      },
+    } as unknown as Parameters<typeof persistTriageDecisionAtomic>[0];
+
+    await persistTriageDecisionAtomic(fakeSql, {
+      organizationId: '00000000-0000-4000-a000-000000000001',
+      caseId: '00000000-0000-4000-8000-000000000010',
+      conversationId: '00000000-0000-4000-8000-000000000011',
+      trigger: 'followup_message',
+      decision: 'auditor_approval',
+      reason: 'Reopened compensation follow-up',
+      caseType: 'compensation_followup',
+      matchedRuleIds: ['R1'],
+      confidence: 0.9,
+      decidedBy: 'rules',
+      startedAt: fixedNow,
+      decidedAt: fixedNow,
+      latencyMs: 12,
+      deadlineMissed: false,
+      playbookId: 'compensation_followup',
+      playbookVersion: 1,
+      priority: 'high',
+      sequence: 2,
+    });
+    expect(updatedStatuses[0]).toBe('reopened');
+
+    await persistTriageDecisionAtomic(fakeSql, {
+      organizationId: '00000000-0000-4000-a000-000000000001',
+      caseId: '00000000-0000-4000-8000-000000000010',
+      conversationId: '00000000-0000-4000-8000-000000000011',
+      trigger: 'followup_message',
+      decision: 'human_escalation',
+      reason: 'Safety escalation on reopened case',
+      caseType: 'safety_emergency',
+      matchedRuleIds: ['R-SAFE'],
+      confidence: 0.99,
+      decidedBy: 'rules',
+      startedAt: fixedNow,
+      decidedAt: fixedNow,
+      latencyMs: 5,
+      deadlineMissed: false,
+      playbookId: null,
+      playbookVersion: null,
+      priority: 'urgent',
+      sequence: 3,
+    });
+    expect(updatedStatuses[1]).toBe('waiting_human');
   });
 });

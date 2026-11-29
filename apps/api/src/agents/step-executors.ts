@@ -60,11 +60,17 @@ import {
   type CaseContext,
 } from '../triage/context-loader.js';
 import {
+  buildDeterministicGuestIssueSummary,
   containsInternalKbCaveat,
   containsUnresolvedPlaceholder,
   renderSafetyInstructions,
   resolveEmergencyNumberLabel,
 } from '../triage/first-reply.js';
+import {
+  buildStructuredServiceDescription,
+  formatHumanRefLabel,
+  isPlaybookDirectiveText,
+} from '../engine/ref-labels.js';
 import type { ModelAdapter } from './model-adapter.js';
 import {
   detectInternalKbLeak,
@@ -523,16 +529,46 @@ export async function executeOperationsBranch(params: {
     });
   }
 
-  // D-09: Never dump raw KB body text as the Operations agent's rootCauseSummary / action card text.
+  // D-09 + W2-I3 + W2-I7: Synthesize clean operational summary & structured service description
+  // using human-readable routing labels (never raw 24-hex ObjectIds or playbook directives).
   const opsIssueLabel = context.caseData.subcategory
     ? `${context.caseData.category} (${context.caseData.subcategory})`
     : (caseType ?? context.caseData.category);
+  const providerLabel =
+    formatHumanRefLabel(
+      routing.primaryProviderRef,
+      context.staffNamesByRef,
+      playbook?.serviceKind ?? null,
+    ) ?? routing.primaryProviderRef;
   const kbRefNote = trustedKb[0] ? ` using verified KB "${trustedKb[0].title}"` : '';
-  let rootCauseSummary = `Assessed ${opsIssueLabel} for ${context.unit.name}; routed via rule ${routing.matchedRule?.id ?? 'default'} to ${routing.primaryProviderRef}${kbRefNote}.`;
-  let serviceDescription = `${opsIssueLabel}: ${trustedKb[0]?.title ?? context.caseData.reference} (${context.unit.name})`;
+  let rootCauseSummary = `Assessed ${opsIssueLabel} for ${context.unit.name}; routed via rule ${routing.matchedRule?.id ?? 'default'} to ${providerLabel}${kbRefNote}.`;
+  const guestSymptom = buildDeterministicGuestIssueSummary({
+    guestText: guestTextForOps,
+    intakeAnswers: context.intake?.summary.answers ?? null,
+    catalogSummaryPhrases: context.knowledge.catalogSummaryPhrases ?? null,
+    subcategory: context.caseData.subcategory,
+    caseType,
+    language: activeLang,
+    extraSecrets: secrets,
+  });
+  const structuredServiceDescription = buildStructuredServiceDescription({
+    category: context.caseData.category,
+    subcategory: context.caseData.subcategory,
+    caseType,
+    unitName: context.unit.name,
+    locationInBuilding: context.unit.locationInBuilding,
+    caseReference: context.caseData.reference,
+    priority: context.caseData.priority,
+    symptom: guestSymptom,
+    staleNote:
+      staleKb.length > 0
+        ? `Log cleanup task for stale KB entries (${staleKb.map((k) => k.id).join(', ')}).`
+        : null,
+  });
+  let serviceDescription = structuredServiceDescription;
   let decisionCardBullets: string[] = [
     `Unit: ${context.unit.name} (${context.unit.externalRef}), city: ${context.city ?? 'unknown'}`,
-    `Routing rule: ${routing.matchedRule?.id ?? 'default'} -> primary ${routing.primaryProviderRef}`,
+    `Routing rule: ${routing.matchedRule?.id ?? 'default'} -> primary ${providerLabel}`,
     ...trustedKb
       .slice(0, 3)
       .map((k) => `[TRUSTED ${k.id}] ${k.title}: ${redactSensitiveText(k.body, secrets).slice(0, 140)}`),
@@ -594,7 +630,23 @@ export async function executeOperationsBranch(params: {
     });
     modelCalls += 1;
     rootCauseSummary = redactSensitiveText(res.object.rootCauseSummary, secrets);
-    serviceDescription = redactSensitiveText(res.object.recommendedServiceDescription, secrets);
+    const candidateDesc = redactSensitiveText(res.object.recommendedServiceDescription, secrets);
+    serviceDescription = isPlaybookDirectiveText(candidateDesc)
+      ? structuredServiceDescription
+      : buildStructuredServiceDescription({
+          category: context.caseData.category,
+          subcategory: context.caseData.subcategory,
+          caseType,
+          unitName: context.unit.name,
+          locationInBuilding: context.unit.locationInBuilding,
+          caseReference: context.caseData.reference,
+          priority: context.caseData.priority,
+          symptom: candidateDesc,
+          staleNote:
+            staleKb.length > 0
+              ? `Log cleanup task for stale KB entries (${staleKb.map((k) => k.id).join(', ')}).`
+              : null,
+        });
     decisionCardBullets = res.object.decisionCardBullets.map((b) => redactSensitiveText(b, secrets));
     if (dispatchPolicy === 'auto') {
       shouldDispatchService = res.object.shouldDispatchService;
@@ -610,14 +662,7 @@ export async function executeOperationsBranch(params: {
     const serviceKind = resolveServiceKind(context.caseData.category, playbook);
 
     if (!routing.doNotContact.includes(providerRef)) {
-      const staleCleanupNote =
-        staleKb.length > 0
-          ? `Log cleanup task for stale KB entries (${staleKb.map((k) => k.id).join(', ')}). `
-          : '';
-      const finalDescription = redactSensitiveText(
-        `${staleCleanupNote}${serviceDescription}`,
-        secrets,
-      ).slice(0, 950);
+      const finalDescription = redactSensitiveText(serviceDescription, secrets).slice(0, 950);
 
       const srvRes = await toolCaller.call({
         tool: 'request_service',

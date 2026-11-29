@@ -49,7 +49,7 @@ import { useNow } from './hooks/use-now';
 import { useAuditExtrasI18n } from './lib/audit-extras-i18n';
 import { isOverdue, slaDueAt } from './lib/board-model';
 import { formatCountdownMmSs, hasLiveSlaClock, readHandlingWindow } from './lib/handling-timer';
-import { keys } from './lib/labels';
+import { keys, localizeCaseType } from './lib/labels';
 
 const NOTICE_CLASS: Readonly<Record<Notice['tone'], string>> = {
   success: 'border-success/35 bg-success-tint text-text',
@@ -149,13 +149,14 @@ export function AuditCaseScreen({ caseId }: { readonly caseId: string }) {
     .sort((a, b) => b.proposalVersion - a.proposalVersion);
   const pastReviews = data.reviews.filter((r) => r.status !== 'pending');
   const human = c.controlMode === 'human';
-  const takeControl = human ? null : (
-    <TakeControlButton pending={actions.pending} onTake={() => void actions.takeover()} />
-  );
+  const resolved = c.operationalStatus === 'resolved' || card.column === 'resolved';
+  const takeControl =
+    human || resolved ? null : (
+      <TakeControlButton pending={actions.pending} onTake={() => void actions.takeover()} />
+    );
   const due = slaDueAt(card);
   const handlingWindow = readHandlingWindow(card);
   const overdue = isOverdue(card, now);
-  const resolved = card.column === 'resolved';
   const slaPillLabel =
     !resolved && handlingWindow
       ? overdue
@@ -201,8 +202,8 @@ export function AuditCaseScreen({ caseId }: { readonly caseId: string }) {
     },
     {
       key: 'audit.case.case_type_label',
-      value: c.caseType ?? '—',
-      mono: true,
+      value: c.caseType ? localizeCaseType(c.caseType, t) : '—',
+      mono: false,
       tone: c.caseType ? ('accent' as const) : ('muted' as const),
       Icon: Tag,
     },
@@ -275,6 +276,11 @@ export function AuditCaseScreen({ caseId }: { readonly caseId: string }) {
                 <Badge variant="solid" className="px-3 py-1.5 text-xs font-semibold">
                   <UserCheck className="size-3.5 shrink-0" aria-hidden="true" />
                   <span>{t('audit.board.human_control')}</span>
+                </Badge>
+              ) : resolved ? (
+                <Badge variant="success" className="px-3 py-1.5 text-xs font-semibold">
+                  <CheckCircle2 className="size-3.5 shrink-0" aria-hidden="true" />
+                  <span>{t('audit.resolve.resolved_title')}</span>
                 </Badge>
               ) : (
                 <TakeControlButton
@@ -441,7 +447,7 @@ export function AuditCaseScreen({ caseId }: { readonly caseId: string }) {
             />
             <PhotoEvidencePanel evidence={evidence} />
             <EscalatePanel pending={actions.pending} onEscalate={actions.escalate} />
-            <Transcript messages={data.messages} lockedComposer={!human} />
+            <Transcript messages={data.messages} lockedComposer={!human && !resolved} />
             {pastReviews.length > 0 && (
               <section aria-labelledby="past-reviews" className="flex flex-col gap-3.5">
                 <h2

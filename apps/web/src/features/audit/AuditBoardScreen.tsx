@@ -20,16 +20,17 @@ import { Card } from '../../components/ui/card';
 import { useI18n } from '../../i18n';
 import { cn } from '../../lib/cn';
 import { resolveIntlLocale } from '../../lib/format';
-import { ActivityFeed } from './components/ActivityFeed';
+import { ACTIVITY_FEED_MAX_ROWS, ActivityFeed } from './components/ActivityFeed';
 import { AgentStrip } from './components/AgentStrip';
 import { CaseQuickModal } from './components/CaseQuickModal';
+import { ClickHouseSlaCard } from './components/ClickHouseSlaCard';
 import { DeparturesView } from './components/DeparturesView';
 import { ReviewQueue } from './components/ReviewQueue';
 import { StagesView } from './components/StagesView';
 import { ErrorBlock, FeedStatusLine, LoadingBlock } from './components/StateViews';
 import { useAuditBoard } from './hooks/use-audit-board';
 import { useNow } from './hooks/use-now';
-import { agentFillStyle, agentRoster, useAgentLabels, type AgentKey } from './lib/agents';
+import { agentBorderStyle, agentFillStyle, agentRoster, useAgentLabels, type AgentKey } from './lib/agents';
 import { useAuditExtrasI18n, type AuditExtraKey } from './lib/audit-extras-i18n';
 import {
   diffBoardSnapshots,
@@ -46,7 +47,7 @@ import {
 } from './lib/board-filters';
 import { presenceByCase, type AgentCardLike } from './lib/board-model';
 import { hasLiveSlaClock } from './lib/handling-timer';
-import { formatList, keys } from './lib/labels';
+import { cursorVerbKeyForAgent, formatCursorAction, formatList, keys } from './lib/labels';
 import { changeInfo } from './lib/seen-store';
 
 type AuditTab = 'stages' | 'operations' | 'departures';
@@ -81,6 +82,7 @@ export function AuditBoardScreen() {
     refreshErrorKey,
     refreshing,
     feed,
+    recentAgentActivity,
     tracks,
     clockOffsetMs,
     acknowledge,
@@ -126,9 +128,21 @@ export function AuditBoardScreen() {
   };
 
   const fmtCount = (n: number) => new Intl.NumberFormat(resolveIntlLocale(locale)).format(n);
-  const workingAgentsCount = agents.filter((a) => a.status === 'working').length;
+  const recentActivityByAgent = new Map(recentAgentActivity.map((item) => [item.agentId, item]));
+  const workingAgentsCount = roster.filter((agentId) => {
+    const live = agentById.get(agentId);
+    return live?.status === 'working' || recentActivityByAgent.has(agentId);
+  }).length;
   const pendingReviewsCount = (board?.pendingReviews ?? []).filter((r) => r.status === 'pending').length;
-  const openEventsCount = feed.items.length;
+  const totalEventsCount = feed.items.length;
+  const displayedEventsCount = Math.min(totalEventsCount, ACTIVITY_FEED_MAX_ROWS);
+  const activityCountLabel =
+    totalEventsCount > ACTIVITY_FEED_MAX_ROWS
+      ? tx('activity.count_partial', {
+          shown: fmtCount(displayedEventsCount),
+          total: fmtCount(totalEventsCount),
+        })
+      : fmtCount(totalEventsCount);
 
   // Global ⌘K / Ctrl+K shortcut focuses the board search input cleanly.
   useEffect(() => {
@@ -197,6 +211,7 @@ export function AuditBoardScreen() {
     tracks,
     now,
     events: feed.items,
+    recentAgentActivity,
     spotlightAgentId: effectiveSpotlight,
     filterSignature,
     onSeen: handleSeen,
@@ -204,10 +219,27 @@ export function AuditBoardScreen() {
   };
 
   const showBoardToolbar = activeTab !== 'operations';
+  const lockStagesViewport =
+    activeTab === 'stages' && status === 'ready' && board !== null && filteredCases.length > 0;
+  const dockGridClass =
+    roster.length <= 4
+      ? 'xl:grid-cols-4'
+      : roster.length === 5
+        ? 'xl:grid-cols-5'
+        : roster.length === 6
+          ? 'xl:grid-cols-6'
+          : roster.length === 7
+            ? 'xl:grid-cols-7'
+            : 'xl:grid-cols-8';
 
   return (
     <MotionConfig reducedMotion="user">
-      <div className="flex w-full min-w-0 flex-col gap-2.5">
+      <div
+        className={cn(
+          'flex w-full min-w-0 flex-col gap-2',
+          lockStagesViewport && 'xl:h-[calc(100dvh-16px)] xl:overflow-hidden',
+        )}
+      >
         <div
           role="status"
           aria-live="polite"
@@ -219,9 +251,9 @@ export function AuditBoardScreen() {
         </div>
 
         {/* Ultra-slim Single-Row Workspace Command Bar */}
-        <header className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2 border-b border-border/75 pb-2.5">
+        <header className="flex shrink-0 flex-wrap items-center justify-between gap-x-3 gap-y-1.5 border-b border-border/75 pb-2">
           <div className="flex min-w-0 flex-wrap items-center gap-x-2.5 gap-y-1">
-            <h1 className="font-display text-[19px] leading-tight font-bold tracking-[-0.025em] text-text">
+            <h1 className="font-display text-[18px] leading-tight font-bold tracking-[-0.025em] text-text">
               {t('audit.board.title')}
             </h1>
             {status === 'ready' && board && (
@@ -259,7 +291,7 @@ export function AuditBoardScreen() {
                     aria-pressed={active}
                     onClick={() => setActiveTab(id)}
                     className={cn(
-                      'inline-flex min-h-9 cursor-pointer items-center justify-center gap-1.5 rounded-[9px] px-3 text-[12.5px] font-semibold tracking-[-0.01em] select-none',
+                      'inline-flex min-h-8 cursor-pointer items-center justify-center gap-1.5 rounded-[9px] px-2.5 text-[12px] font-semibold tracking-[-0.01em] select-none',
                       'transition-[background-color,color,box-shadow,transform] duration-150 ease-standard active:scale-[0.98]',
                       active
                         ? 'bg-segmented-active text-text shadow-xs ring-1 ring-border/80'
@@ -296,175 +328,190 @@ export function AuditBoardScreen() {
           />
         )}
 
-        {/* Compact Single-Row Filter + Inline Live Agent Presence Bar (Stages & Departures only) */}
-        {showBoardToolbar && (
+        {/* Compact Single-Row Filter Bar (strictly 1 row at 1280px) */}
+        {showBoardToolbar && status === 'ready' && board && (
           <section
             aria-label={tx('toolbar.region_label')}
-            className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-border/85 bg-surface-raised/90 px-2.5 py-1.5"
+            className="flex shrink-0 flex-wrap items-center justify-between gap-1.5 rounded-xl border border-border/85 bg-surface-raised/90 px-2 py-1 xl:flex-nowrap"
           >
-            {/* Left: Slim Search + Quick Filters */}
-            {status === 'ready' && board ? (
-              <div className="flex min-w-0 flex-1 flex-wrap items-center gap-1.5">
-                <div className="relative flex w-full min-w-[190px] items-center sm:w-56">
-                  <label htmlFor={searchInputId} className="sr-only">
-                    {tx('toolbar.search_label')}
-                  </label>
-                  <Search
-                    aria-hidden="true"
-                    className="pointer-events-none absolute left-2.5 size-3.5 text-text-subtle"
-                  />
-                  <input
-                    ref={searchInputRef}
-                    id={searchInputId}
-                    type="search"
-                    value={searchQuery}
-                    onChange={(event) => setSearchQuery(event.target.value)}
-                    onKeyDown={(event) => {
-                      if (event.key === 'Escape' && searchQuery) {
-                        event.preventDefault();
-                        setSearchQuery('');
-                      }
-                    }}
-                    placeholder={tx('toolbar.search_placeholder')}
-                    autoComplete="off"
-                    className={cn(
-                      'h-8 w-full rounded-lg border border-border-strong/75 bg-surface-sunken/60 py-1 pl-8 text-[12.5px] text-text placeholder:text-text-subtle',
-                      'transition-[border-color,background-color] duration-150 hover:border-border-strong focus:border-focus focus:bg-surface-raised',
-                      searchQuery ? 'pr-8' : 'pr-10',
-                    )}
-                  />
-                  {searchQuery ? (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setSearchQuery('');
-                        searchInputRef.current?.focus();
-                      }}
-                      aria-label={tx('toolbar.clear_search')}
-                      className="absolute right-0 inline-flex size-8 cursor-pointer items-center justify-center rounded-lg text-text-muted hover:text-text"
-                    >
-                      <X className="size-3.5" aria-hidden="true" />
-                    </button>
-                  ) : (
-                    <kbd
-                      aria-hidden="true"
-                      className="pointer-events-none absolute right-2 rounded border border-border/80 bg-surface-raised px-1 py-0.5 font-code text-[10px] font-medium text-text-subtle"
-                    >
-                      {tx('toolbar.shortcut_hint')}
-                    </kbd>
+            <div className="flex min-w-0 flex-1 flex-wrap items-center gap-1.5 xl:flex-nowrap">
+              <div className="relative flex w-full min-w-[155px] shrink-0 items-center sm:w-44 xl:w-48">
+                <label htmlFor={searchInputId} className="sr-only">
+                  {tx('toolbar.search_label')}
+                </label>
+                <Search
+                  aria-hidden="true"
+                  className="pointer-events-none absolute left-2.5 size-3.5 text-text-subtle"
+                />
+                <input
+                  ref={searchInputRef}
+                  id={searchInputId}
+                  type="search"
+                  value={searchQuery}
+                  onChange={(event) => setSearchQuery(event.target.value)}
+                  onKeyDown={(event) => {
+                    if (event.key === 'Escape' && searchQuery) {
+                      event.preventDefault();
+                      setSearchQuery('');
+                    }
+                  }}
+                  placeholder={tx('toolbar.search_placeholder')}
+                  autoComplete="off"
+                  className={cn(
+                    'h-7.5 w-full rounded-lg border border-border-strong/75 bg-surface-sunken/60 py-1 pl-8 text-[12px] text-text placeholder:text-text-subtle',
+                    'transition-[border-color,background-color] duration-150 hover:border-border-strong focus:border-focus focus:bg-surface-raised',
+                    searchQuery ? 'pr-7' : 'pr-9',
                   )}
-                </div>
-
-                <div
-                  role="group"
-                  aria-label={tx('toolbar.filters_label')}
-                  className="flex flex-wrap items-center gap-1"
-                >
-                  {BOARD_FILTER_ORDER.map((filter) => {
-                    const active = activeFilter === filter;
-                    const count = filterCounts[filter];
-                    return (
-                      <button
-                        key={filter}
-                        type="button"
-                        aria-pressed={active}
-                        onClick={() => setActiveFilter(filter)}
-                        className={cn(
-                          'inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-lg border px-2.5 text-[11.5px] font-medium whitespace-nowrap select-none',
-                          'transition-[background-color,border-color,color] duration-150',
-                          active
-                            ? 'border-accent bg-accent text-on-accent'
-                            : 'border-border/80 bg-surface-sunken/45 text-text-muted hover:border-border-strong hover:text-text',
-                        )}
-                      >
-                        <span>{tx(FILTER_LABEL_KEY[filter])}</span>
-                        <span
-                          className={cn(
-                            'audit-cap-trim font-code text-[10px] font-semibold tabular-nums',
-                            active ? 'opacity-90' : 'text-text-subtle',
-                          )}
-                        >
-                          {fmtCount(count)}
-                        </span>
-                      </button>
-                    );
-                  })}
-                </div>
-
-                <span
-                  data-board-filter-count
-                  className="ml-1 hidden font-code text-[11px] font-medium text-text-subtle tabular-nums 2xl:inline"
-                >
-                  {tx('toolbar.showing_count', {
-                    shown: fmtCount(filteredCases.length),
-                    total: fmtCount(cases.length),
-                  })}
-                </span>
-
-                {isFiltered && (
+                />
+                {searchQuery ? (
                   <button
                     type="button"
-                    onClick={resetFilters}
-                    className="inline-flex h-8 cursor-pointer items-center gap-1 rounded-lg px-2 text-[11.5px] font-medium text-text-muted hover:bg-surface-sunken hover:text-text"
+                    onClick={() => {
+                      setSearchQuery('');
+                      searchInputRef.current?.focus();
+                    }}
+                    aria-label={tx('toolbar.clear_search')}
+                    className="absolute right-0 inline-flex size-7.5 cursor-pointer items-center justify-center rounded-lg text-text-muted hover:text-text"
                   >
-                    <RotateCcw className="size-3" aria-hidden="true" />
-                    <span>{tx('toolbar.reset_filters')}</span>
+                    <X className="size-3.5" aria-hidden="true" />
                   </button>
+                ) : (
+                  <kbd
+                    aria-hidden="true"
+                    className="pointer-events-none absolute right-1.5 rounded border border-border/80 bg-surface-raised px-1 py-0.5 font-code text-[9.5px] font-medium text-text-subtle"
+                  >
+                    {tx('toolbar.shortcut_hint')}
+                  </kbd>
                 )}
               </div>
-            ) : (
-              <div className="flex-1" />
-            )}
 
-            {/* Right: Compact Inline Live Multi-Agent Presence Dock (Figma-style multiplayer avatars) */}
-            {activeTab === 'stages' && (
               <div
-                role="region"
-                aria-label={t('audit.board.agents_heading')}
-                className="flex items-center gap-1.5"
+                role="group"
+                aria-label={tx('toolbar.filters_label')}
+                className="flex flex-wrap items-center gap-1 xl:flex-nowrap"
               >
-                <ul
-                  data-agent-count={roster.length}
-                  className="flex flex-wrap items-center gap-1"
-                >
-                  {roster.map((agentId) => {
-                    const live = agentById.get(agentId);
-                    const isWorking = live?.status === 'working';
-                    const isAwaiting = live?.status === 'awaiting_review';
-                    const hasTarget = Boolean(live?.currentCaseId);
-                    const isSpotlight = effectiveSpotlight === agentId;
-                    const statusText = live ? t(keys.agentStatus(live.status)) : t('agents.status.idle');
-                    const tooltip = live?.currentAction
-                      ? `${agentName(agentId)} (${statusText}) — ${live.currentAction}`
-                      : `${agentName(agentId)} (${statusText})`;
+                {BOARD_FILTER_ORDER.map((filter) => {
+                  const active = activeFilter === filter;
+                  const count = filterCounts[filter];
+                  return (
+                    <button
+                      key={filter}
+                      type="button"
+                      aria-pressed={active}
+                      onClick={() => setActiveFilter(filter)}
+                      className={cn(
+                        'inline-flex h-7.5 cursor-pointer items-center gap-1 rounded-lg border px-2 text-[11px] font-medium whitespace-nowrap select-none',
+                        'transition-[background-color,border-color,color] duration-150',
+                        active
+                          ? 'border-accent bg-accent text-on-accent'
+                          : 'border-border/80 bg-surface-sunken/45 text-text-muted hover:border-border-strong hover:text-text',
+                      )}
+                    >
+                      <span>{tx(FILTER_LABEL_KEY[filter])}</span>
+                      <span
+                        className={cn(
+                          'audit-cap-trim font-code text-[10px] font-semibold tabular-nums',
+                          active ? 'opacity-90' : 'text-text-subtle',
+                        )}
+                      >
+                        {fmtCount(count)}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
 
-                    return (
-                      <li key={agentId} className="list-none">
-                        <button
-                          type="button"
-                          data-agent={agentId}
-                          data-spotlight={isSpotlight ? 'true' : undefined}
-                          title={tooltip}
-                          aria-label={tx('dock.spotlight_hint', { agent: agentName(agentId) })}
-                          aria-pressed={pinnedSpotlight === agentId}
-                          onMouseEnter={() => setSpotlightAgentId(agentId)}
-                          onMouseLeave={() => setSpotlightAgentId(null)}
-                          onFocus={() => setSpotlightAgentId(agentId)}
-                          onBlur={() => setSpotlightAgentId(null)}
-                          onClick={() =>
-                            setPinnedSpotlight((curr) => (curr === agentId ? null : agentId))
-                          }
-                          className={cn(
-                            'inline-flex h-7 cursor-pointer items-center gap-1 rounded-full border px-2 font-code text-[10px] font-semibold transition-all duration-150',
-                            isSpotlight
-                              ? 'border-border-strong bg-surface-sunken text-text ring-1 ring-focus'
-                              : isWorking || isAwaiting
-                                ? 'border-border-strong bg-surface-sunken/90 text-text'
-                                : hasTarget
-                                  ? 'border-border/80 bg-surface-sunken/50 text-text-muted hover:text-text'
-                                  : 'border-border/60 bg-transparent text-text-subtle opacity-70 hover:opacity-100',
-                          )}
-                        >
+              <span
+                data-board-filter-count
+                className="ml-auto hidden shrink-0 font-code text-[11px] font-medium whitespace-nowrap text-text-subtle tabular-nums lg:inline"
+              >
+                {tx('toolbar.showing_count', {
+                  shown: fmtCount(filteredCases.length),
+                  total: fmtCount(cases.length),
+                })}
+              </span>
+
+              {isFiltered && (
+                <button
+                  type="button"
+                  onClick={resetFilters}
+                  className="inline-flex h-7.5 shrink-0 cursor-pointer items-center gap-1 rounded-lg px-2 text-[11px] font-medium whitespace-nowrap text-text-muted hover:bg-surface-sunken hover:text-text"
+                >
+                  <RotateCcw className="size-3" aria-hidden="true" />
+                  <span>{tx('toolbar.reset_filters')}</span>
+                </button>
+              )}
+            </div>
+          </section>
+        )}
+
+        {/* Sleek Live 7-Agent Status Dock directly visible above the Kanban in Stages view */}
+        {activeTab === 'stages' && (
+          <section
+            aria-label={t('audit.board.agents_heading')}
+            data-stages-agent-dock
+            className="shrink-0 rounded-xl border border-border/85 bg-surface-raised/95 px-2 py-1.5"
+          >
+            <ul
+              data-agent-count={roster.length}
+              className={cn(
+                'audit-strip-scroll flex gap-1.5 overflow-x-auto xl:grid xl:overflow-visible',
+                dockGridClass,
+              )}
+            >
+              {roster.map((agentId) => {
+                const live = agentById.get(agentId);
+                const dwell = recentActivityByAgent.get(agentId);
+                const effectiveStatus = dwell ? 'working' : (live?.status ?? null);
+                const effectiveCaseId = dwell?.caseId ?? live?.currentCaseId ?? null;
+                const caseRef = effectiveCaseId ? (caseRefs.get(effectiveCaseId) ?? null) : null;
+                const isWorking = effectiveStatus === 'working';
+                const isAwaiting = effectiveStatus === 'awaiting_review';
+                const isDone = effectiveStatus === 'done';
+                const isWaiting = effectiveStatus === 'waiting';
+                const isSpotlight = effectiveSpotlight === agentId;
+                const statusText = effectiveStatus
+                  ? t(keys.agentStatus(effectiveStatus))
+                  : t('audit.agents.unknown');
+                const actionSummary = formatCursorAction(
+                  live?.currentAction,
+                  tx(cursorVerbKeyForAgent(agentId)),
+                );
+                const tooltip = caseRef
+                  ? `${agentName(agentId)} (${statusText}) · ${caseRef} — ${actionSummary}`
+                  : `${agentName(agentId)} (${statusText})`;
+
+                return (
+                  <li key={agentId} className="min-w-[144px] shrink-0 list-none xl:min-w-0">
+                    <button
+                      type="button"
+                      data-agent={agentId}
+                      data-agent-status={effectiveStatus ?? 'unknown'}
+                      data-spotlight={isSpotlight ? 'true' : undefined}
+                      title={tooltip}
+                      aria-label={tx('dock.spotlight_hint', { agent: agentName(agentId) })}
+                      aria-pressed={pinnedSpotlight === agentId}
+                      onMouseEnter={() => setSpotlightAgentId(agentId)}
+                      onMouseLeave={() => setSpotlightAgentId(null)}
+                      onFocus={() => setSpotlightAgentId(agentId)}
+                      onBlur={() => setSpotlightAgentId(null)}
+                      onClick={() =>
+                        setPinnedSpotlight((curr) => (curr === agentId ? null : agentId))
+                      }
+                      style={isSpotlight || isWorking ? agentBorderStyle(agentId) : undefined}
+                      className={cn(
+                        'relative flex w-full cursor-pointer flex-col gap-0.5 overflow-hidden rounded-lg border px-2 py-1 text-left transition-all duration-150',
+                        isSpotlight
+                          ? 'bg-surface-sunken text-text ring-1 ring-focus'
+                          : isWorking || isAwaiting
+                            ? 'border-border-strong bg-surface-sunken/85 text-text shadow-2xs'
+                            : isDone || isWaiting
+                              ? 'border-border/80 bg-surface-sunken/45 text-text hover:border-border-strong'
+                              : 'border-border/60 bg-surface-sunken/25 text-text-subtle hover:border-border hover:text-text-muted',
+                      )}
+                    >
+                      <span className="flex min-w-0 items-center justify-between gap-1">
+                        <span className="flex min-w-0 items-center gap-1.5">
                           <span
                             aria-hidden="true"
                             style={agentFillStyle(agentId)}
@@ -473,15 +520,47 @@ export function AuditBoardScreen() {
                               isWorking && 'audit-live-dot',
                             )}
                           />
-                          <span>{agentCode(agentId)}</span>
+                          <span className="font-code text-[10.5px] leading-none font-bold tracking-[0.02em] text-text">
+                            {agentCode(agentId)}
+                          </span>
                           <span className="sr-only">{agentName(agentId)}</span>
-                        </button>
-                      </li>
-                    );
-                  })}
-                </ul>
-              </div>
-            )}
+                        </span>
+                        {caseRef && (
+                          <span className="audit-cap-trim shrink-0 rounded bg-surface-raised px-1 py-0.5 font-code text-[9.5px] leading-none font-semibold text-accent-text tabular-nums ring-1 ring-border/70">
+                            {caseRef}
+                          </span>
+                        )}
+                      </span>
+
+                      <span className="flex min-w-0 items-center gap-1 text-[10px] leading-tight">
+                        <span
+                          className={cn(
+                            'truncate font-medium',
+                            isWorking
+                              ? 'text-success'
+                              : isAwaiting
+                                ? 'text-changed-text'
+                                : isDone || isWaiting
+                                  ? 'text-text-muted'
+                                  : 'text-text-subtle',
+                          )}
+                        >
+                          {statusText}
+                        </span>
+                      </span>
+
+                      {isWorking && (
+                        <span
+                          aria-hidden="true"
+                          style={agentFillStyle(agentId)}
+                          className="pointer-events-none absolute right-1.5 bottom-0 left-1.5 h-[2px] rounded-full opacity-85"
+                        />
+                      )}
+                    </button>
+                  </li>
+                );
+              })}
+            </ul>
           </section>
         )}
 
@@ -489,7 +568,10 @@ export function AuditBoardScreen() {
         {status === 'ready' && board && activeTab !== 'operations' && (
           <section
             aria-labelledby="audit-board-panel"
-            className="min-w-0 overflow-hidden rounded-2xl border border-board-border bg-board text-board-text shadow-raised"
+            className={cn(
+              'min-w-0 overflow-hidden rounded-2xl border border-board-border bg-board text-board-text shadow-raised',
+              lockStagesViewport && 'xl:flex xl:min-h-0 xl:flex-1 xl:flex-col',
+            )}
           >
             <h2 id="audit-board-panel" className="sr-only">
               {t(activeTab === 'stages' ? 'audit.board.view_stages' : 'audit.board.view_departures')}
@@ -670,8 +752,11 @@ export function AuditBoardScreen() {
                   </span>
                 </div>
                 <div className="flex items-baseline justify-between gap-2">
-                  <span className="font-code text-[26px] leading-none font-semibold tracking-[-0.03em] text-text tabular-nums">
-                    {fmtCount(openEventsCount)}
+                  <span
+                    data-activity-kpi-count
+                    className="font-code text-[24px] leading-none font-semibold tracking-[-0.03em] text-text tabular-nums"
+                  >
+                    {activityCountLabel}
                   </span>
                   <span className="inline-flex min-w-0 items-center gap-1.5 truncate text-[11.5px] font-medium text-text-muted">
                     <span
@@ -694,6 +779,9 @@ export function AuditBoardScreen() {
               spotlightAgentId={effectiveSpotlight}
               onSpotlightAgent={setSpotlightAgentId}
             />
+
+            {/* Real-Time Triage SLA & Agent Observability (ClickHouse Side Challenge) */}
+            <ClickHouseSlaCard />
 
             {/* Spacious 2-Column Approvals Queue + Activity Feed */}
             <div className="grid min-w-0 grid-cols-1 items-start gap-4 xl:grid-cols-[minmax(0,1.25fr)_minmax(0,1fr)]">

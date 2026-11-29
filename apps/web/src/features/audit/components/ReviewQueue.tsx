@@ -79,9 +79,12 @@ export function ReviewQueue({ reviews, caseRefs, onApproved }: ReviewQueueProps)
       });
       intentKeysRef.current.delete(intent);
       const version = result.proposalVersion ?? review.proposalVersion;
+      const wasExecuted = 'executed' in result && result.executed === true;
       setFeedback({
         tone: 'success',
-        text: t('audit.decision.done_approve', { version }),
+        text: t(wasExecuted ? 'audit.decision.done_approve_executed' : 'audit.decision.done_approve', {
+          version,
+        }),
       });
       onApproved?.();
     } catch (err) {
@@ -201,9 +204,9 @@ export function ReviewQueue({ reviews, caseRefs, onApproved }: ReviewQueueProps)
           <p>{t('audit.reviews.empty')}</p>
         </div>
       ) : (
-        <ul className="flex min-w-0 flex-col gap-2.5">
+        <ul className="audit-lane-scroll flex max-h-[34rem] min-w-0 flex-col gap-2.5 overflow-y-auto pr-1">
           {pending.map((review) => {
-            const ref = caseRefs.get(review.caseId) ?? '';
+            const ref = caseRefs.get(review.caseId) || review.caseId.slice(0, 8);
             const amount = proposalAmount(review.params);
             const caseUrl = `/audit/case/${encodeURIComponent(review.caseId)}`;
             const isApproving = submittingId === review.id;
@@ -263,7 +266,13 @@ export function ReviewQueue({ reviews, caseRefs, onApproved }: ReviewQueueProps)
                       )}
                     >
                       <Check className="size-3.5 shrink-0" aria-hidden="true" />
-                      <span>{isApproving ? tx('reviews.approving') : tx('reviews.approve')}</span>
+                      <span>
+                        {isApproving
+                          ? tx('reviews.approving')
+                          : amount
+                            ? t('audit.decision.approve_amount', { amount: formatMoney(amount, locale) })
+                            : tx('reviews.approve')}
+                      </span>
                     </button>
 
                     <Link

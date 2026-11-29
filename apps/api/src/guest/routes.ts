@@ -1623,9 +1623,10 @@ const GuestSendMessageBody = SendMessageRequest.extend({
     const owned = ownedRows[0];
     if (!owned) throw notFound();
 
+    const rating = body.rating ?? null;
     const idemKey = `u:${scope.userId}:res-fb:${createHash('sha256').update(`${caseId}:${body.idempotencyKey}`).digest('hex')}`;
     const reqHash = createHash('sha256')
-      .update(JSON.stringify({ caseId, outcome: body.outcome, note: body.note ?? null }))
+      .update(JSON.stringify({ caseId, outcome: body.outcome, note: body.note ?? null, rating }))
       .digest('hex');
 
     // Reserve idempotency key cleanly
@@ -1678,7 +1679,7 @@ const GuestSendMessageBody = SendMessageRequest.extend({
             ${scope.organizationId}::uuid, ${caseId}::uuid, 'guest_confirmation',
             ${tx.json({ type: 'guest', userId: scope.userId })},
             ${summaryText.slice(0, 500)},
-            ${tx.json({ outcome: 'confirmed', note: body.note?.trim() ?? null })},
+            ${tx.json({ outcome: 'confirmed', note: body.note?.trim() ?? null, rating })},
             true
           )
           returning id
@@ -1738,7 +1739,7 @@ const GuestSendMessageBody = SendMessageRequest.extend({
             ${scope.organizationId}::uuid, ${owned.conversation_id}::uuid, ${caseId}::uuid,
             ${guestActor}, 'guest.resolution_feedback', ${`case:${caseId}`}, 'ok',
             ${tx.json({ key: 'guest.updates.resolution_confirmed', params: {} })},
-            ${tx.json({ outcome: 'confirmed', evidenceId: guestEvId, reopened: false })}, ${ver}
+            ${tx.json({ outcome: 'confirmed', evidenceId: guestEvId, reopened: false, rating })}, ${ver}
           )
         `;
 
@@ -1889,7 +1890,7 @@ const GuestSendMessageBody = SendMessageRequest.extend({
             ${scope.organizationId}::uuid, ${owned.conversation_id}::uuid, ${caseId}::uuid,
             ${guestActor}, 'guest.resolution_feedback', ${`case:${caseId}`}, 'ok',
             ${tx.json({ key: 'guest.updates.resolution_still_broken', params: {} })},
-            ${tx.json({ outcome: 'still_broken', evidenceId: null, reopened: true })},
+            ${tx.json({ outcome: 'still_broken', evidenceId: null, reopened: true, rating })},
             ${nextVer}
           )
         `;

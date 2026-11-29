@@ -189,6 +189,8 @@ export const ServiceRequest = z.object({
   status: ServiceStatus,
   /** Team/person externalRef from people.json (routing.yaml decides). */
   providerRef: z.string().min(1),
+  /** Optional human-readable provider label resolved from staff_members/routing (never raw 24-hex ObjectId). */
+  providerName: z.string().min(1).optional(),
   description: z.string().max(1000),
   /** Present only after an acknowledged acceptance. */
   scheduledFor: IsoDateTime.nullable(),

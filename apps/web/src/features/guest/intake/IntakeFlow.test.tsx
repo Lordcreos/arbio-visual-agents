@@ -368,13 +368,14 @@ describe('IntakeFlow (WP-P2)', () => {
     const user = userEvent.setup();
     renderFlow({}, { initialCategory: 'apartment_equipment' });
 
-    // 5-step progress indicator
+    // 5-step progress indicator (step number lives inside the circular badge only, no duplicate "1 Issue")
     const progressNav = screen.getByRole('navigation', { name: 'Progress' });
-    expect(within(progressNav).getByText('1 Issue')).toBeInTheDocument();
-    expect(within(progressNav).getByText('2 Detail')).toBeInTheDocument();
-    expect(within(progressNav).getByText('3 Questions')).toBeInTheDocument();
-    expect(within(progressNav).getByText('4 Check')).toBeInTheDocument();
-    expect(within(progressNav).getByText('5 Channel')).toBeInTheDocument();
+    expect(within(progressNav).getByText('Issue')).toBeInTheDocument();
+    expect(within(progressNav).getByText('Detail')).toBeInTheDocument();
+    expect(within(progressNav).getByText('Questions')).toBeInTheDocument();
+    expect(within(progressNav).getByText('Check')).toBeInTheDocument();
+    expect(within(progressNav).getByText('Channel')).toBeInTheDocument();
+    expect(within(progressNav).queryByText('1 Issue')).not.toBeInTheDocument();
 
     // Right-side Case pass panel with DRAFT tag, amber provenance badge, and separate tracks
     const passArticle = screen.getByRole('article', { name: 'Your case pass' });

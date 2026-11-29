@@ -23,7 +23,7 @@ export function ResolvedBanner({ api, publicCase, onCase }: ResolvedBannerProps)
   const { t, locale } = useI18n();
   const [reopening, setReopening] = useState(false);
   const [failed, setFailed] = useState(false);
-  const keyRef = useRef<{ caseId: string; key: string } | null>(null);
+  const keyRef = useRef<{ scope: string; key: string } | null>(null);
 
   if (publicCase.status !== 'resolved') return null;
 
@@ -35,17 +35,20 @@ export function ResolvedBanner({ api, publicCase, onCase }: ResolvedBannerProps)
 
   const handleReopen = async () => {
     if (reopening) return;
-    if (!keyRef.current || keyRef.current.caseId !== publicCase.id) {
-      keyRef.current = { caseId: publicCase.id, key: globalThis.crypto.randomUUID() };
+    const scope = `${publicCase.id}:${publicCase.version}`;
+    if (!keyRef.current || keyRef.current.scope !== scope) {
+      keyRef.current = { scope, key: globalThis.crypto.randomUUID() };
     }
+    const idempotencyKey = keyRef.current.key;
     setReopening(true);
     setFailed(false);
     try {
       const response = await api.sendGuestResolutionFeedback(publicCase.id, {
         outcome: 'still_broken',
         note: null,
-        idempotencyKey: keyRef.current.key,
+        idempotencyKey,
       });
+      keyRef.current = null;
       onCase(response.case, response.serverTime);
     } catch {
       setFailed(true);
@@ -60,19 +63,19 @@ export function ResolvedBanner({ api, publicCase, onCase }: ResolvedBannerProps)
       data-resolved-banner
       className="shrink-0 overflow-hidden rounded-2xl border border-success/35 bg-success-tint/65 shadow-raised"
     >
-      <span aria-hidden="true" className="block h-1.5 w-full bg-success" />
-      <div className="flex flex-col gap-3 p-3.5 sm:flex-row sm:items-center sm:justify-between sm:gap-4 sm:px-5 sm:py-4">
-        <div className="flex min-w-0 items-start gap-3">
+      <span aria-hidden="true" className="block h-1 w-full bg-success sm:h-1.5" />
+      <div className="flex flex-col gap-2.5 p-3 sm:flex-row sm:items-center sm:justify-between sm:gap-4 sm:px-5 sm:py-3.5">
+        <div className="flex min-w-0 items-start gap-2.5 sm:gap-3">
           <span
             aria-hidden="true"
-            className="inline-flex size-10 shrink-0 items-center justify-center rounded-xl bg-success text-on-accent shadow-xs sm:size-11"
+            className="inline-flex size-8 shrink-0 items-center justify-center rounded-xl bg-success text-on-accent shadow-xs sm:size-10"
           >
-            <CheckCircle2 className="size-5 sm:size-6" />
+            <CheckCircle2 className="size-4.5 sm:size-5" />
           </span>
           <div className="min-w-0 flex-1">
             <h2
               id="resolved-banner-title"
-              className="font-display text-[19px] leading-tight font-bold tracking-[-0.025em] text-text sm:text-[22px]"
+              className="font-display text-[16px] leading-tight font-bold tracking-[-0.022em] text-text sm:text-[20px]"
             >
               {t('guest.resolved_banner.title')}
             </h2>

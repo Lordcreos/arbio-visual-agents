@@ -164,7 +164,7 @@ export async function loadOwnedCaseView(
     'case.handling_deadline_missed',
   ];
 
-  const [triageRows, serviceRows, compRows, refundRows, messageRows, followUpRows, eventRows] =
+  const [triageRows, serviceRows, compRows, refundRows, messageRows, followUpRows, eventRows, confirmationRows] =
     await Promise.all([
       sql<
         {
@@ -335,6 +335,22 @@ export async function loadOwnedCaseView(
         order by seq asc
         limit 200
       `,
+      // Latest guest_confirmation evidence for persisted resolution confirmation + rating (W1-B3, W1-I3).
+      sql<
+        {
+          id: string;
+          recorded_at: Date;
+          data: Record<string, unknown> | null;
+        }[]
+      >`
+        select id, recorded_at, data
+        from public.evidence
+        where case_id = ${caseId}::uuid
+          and organization_id = ${org}::uuid
+          and kind = 'guest_confirmation'
+        order by recorded_at desc
+        limit 1
+      `,
     ]);
 
   const t = triageRows[0];
@@ -398,7 +414,59 @@ export async function loadOwnedCaseView(
   }
 
   // Public role label ONLY when human takeover is active (never expose personal staff names/PII).
-  const humanOwnerLabel = caseRow.control_mode === 'human' ? 'Support specialist' : null;
+  const humanOwnerLabel =
+    caseRow.control_mode === 'human' && caseRow.operational_status !== 'resolved'
+      ? 'Support specialist'
+      : null;
+
+  // W1-B3 + W1-I3: Derive persisted confirmation + 1-5 rating for the CURRENT resolution cycle.
+  // Handles both flows:
+  //   1. Auditor resolved first -> guest confirmed afterwards (recorded_at >= resolvedAt)
+  //   2. Case in verifying -> guest confirmed -> double-confirmation auto-closed via resolve_case citing guestEvId
+  // Resets automatically when a subsequent `case.reopened` event occurs after the confirmation.
+  let resolutionConfirmedAt: string | null = null;
+  let resolutionRating: number | null = null;
+  const latestConfirm = confirmationRows[0];
+  if (latestConfirm) {
+    const confirmIso = iso(latestConfirm.recorded_at);
+    const confirmMs = Date.parse(confirmIso);
+
+    let latestReopenMs = -Infinity;
+    let latestResolvedEv: ActionEvent | null = null;
+    for (const ev of events) {
+      if (ev.type === 'case.reopened') {
+        const ms = Date.parse(ev.createdAt);
+        if (Number.isFinite(ms) && ms > latestReopenMs) latestReopenMs = ms;
+      } else if (ev.type === 'case.resolved') {
+        latestResolvedEv = ev;
+      }
+    }
+
+    const afterLastReopen = !Number.isFinite(latestReopenMs) || confirmMs > latestReopenMs;
+    if (afterLastReopen) {
+      let validForCurrentCycle = true;
+      if (latestResolvedEv) {
+        const resolvedEvIds = Array.isArray(latestResolvedEv.payload['evidenceIds'])
+          ? latestResolvedEv.payload['evidenceIds']
+          : [];
+        const citedByResolve = resolvedEvIds.includes(latestConfirm.id);
+        const resolvedMs = Date.parse(latestResolvedEv.createdAt);
+        validForCurrentCycle = citedByResolve || confirmMs >= resolvedMs;
+      } else if (caseRow.resolved_at) {
+        const resolvedMs = Date.parse(iso(caseRow.resolved_at));
+        validForCurrentCycle = confirmMs >= resolvedMs;
+      }
+
+      if (validForCurrentCycle) {
+        resolutionConfirmedAt = confirmIso;
+        const rawRating = latestConfirm.data?.['rating'];
+        resolutionRating =
+          typeof rawRating === 'number' && Number.isInteger(rawRating) && rawRating >= 1 && rawRating <= 5
+            ? rawRating
+            : null;
+      }
+    }
+  }
 
   // D-06 defense-in-depth: if an approved/processing/completed refund already exists on this case,
   // suppress any parallel non-issued compensation row still sitting in `pending_approval`/`approved`
@@ -497,6 +565,8 @@ export async function loadOwnedCaseView(
     unitName: caseRow.unit_name ?? null,
     events,
     humanOwnerLabel,
+    resolutionConfirmedAt,
+    resolutionRating,
   };
 }
 

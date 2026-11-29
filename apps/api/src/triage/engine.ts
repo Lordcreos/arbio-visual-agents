@@ -1359,12 +1359,15 @@ export async function persistTriageDecisionAtomic(
     }
 
     const nextVersion = Number(lockedCase.version) + 1;
+    // W1-I4: Re-triage on a reopened case must NEVER degrade 'reopened' back to 'reviewing' (which projects to 'received').
     const nextOpStatus =
       input.decision === 'human_escalation'
         ? 'waiting_human'
-        : input.decision === 'auditor_approval'
-          ? 'reviewing'
-          : 'in_progress';
+        : lockedCase.operational_status === 'reopened'
+          ? 'reopened'
+          : input.decision === 'auditor_approval'
+            ? 'reviewing'
+            : 'in_progress';
 
     const decisionBudgetMissed = input.latencyMs > TRIAGE_DECISION_BUDGET_MS;
 

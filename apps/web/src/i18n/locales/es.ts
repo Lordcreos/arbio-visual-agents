@@ -10,7 +10,7 @@ export const es: TranslationDictionary = {
   ...guestCatalogEs,
   ...guestStatusEs,
   // App & shell
-  'app.name': 'Arbio Visual Agents',
+  'app.name': 'Arcova',
   'app.skip_to_content': 'Saltar al contenido principal',
   'app.loading': 'Cargando…',
   'app.menu': 'Menú',

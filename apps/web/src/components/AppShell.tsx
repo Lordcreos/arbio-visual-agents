@@ -52,7 +52,7 @@ function initialsFromName(displayName: string): string {
   return `${first.charAt(0)}${last.charAt(0)}`.toUpperCase();
 }
 
-/** Bespoke architectural double-vaulted archway emblem for Arbio Visual Agents. */
+/** Bespoke architectural double-vaulted archway emblem for Arcova. */
 export function BrandMark({ size = 'md' }: { readonly size?: 'sm' | 'md' | 'lg' }) {
   const boxClass =
     size === 'lg'
@@ -97,7 +97,9 @@ export function AppShell() {
   const navigate = useNavigate();
   const location = useLocation();
   const [menuOpen, setMenuOpen] = useState(false);
-  const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
+  const [sidebarCollapsed, setSidebarCollapsed] = useState(
+    () => typeof window !== 'undefined' && window.innerWidth < 1440,
+  );
   const menuRef = useRef<HTMLDivElement | null>(null);
   const menuButtonRef = useRef<HTMLButtonElement | null>(null);
 
@@ -410,7 +412,7 @@ export function AppShell() {
               className={cn(
                 'w-full flex-1 outline-none',
                 isAuditBoardRoot
-                  ? 'px-3 py-3 sm:px-4 sm:py-3.5'
+                  ? 'px-3 py-2 sm:px-3.5 sm:py-2'
                   : 'mx-auto max-w-[1680px] px-4 py-5 sm:px-6 sm:py-6',
               )}
             >

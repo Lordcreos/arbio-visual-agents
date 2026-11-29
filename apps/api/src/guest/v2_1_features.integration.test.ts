@@ -400,6 +400,7 @@ describe.skipIf(!reachable)('v2.1 guest actions, projection, signals, Sentinel &
 
     const fbConfirm1 = await callAs('a', 'POST', `/api/guest/cases/${caseId}/resolution-feedback`, {
       outcome: 'confirmed',
+      rating: 5,
       note: 'Ya sale agua caliente perfectamente, gracias.',
       idempotencyKey: `fb-confirm-${tag}`,
     });
@@ -410,10 +411,20 @@ describe.skipIf(!reachable)('v2.1 guest actions, projection, signals, Sentinel &
     expect(fbConfirmBody1.reopened).toBe(false);
     expect(fbConfirmBody1.replayed).toBe(false);
     expect(fbConfirmBody1.case.status).toBe('resolved');
+    expect(fbConfirmBody1.case.canConfirmResolution).toBe(false);
+    expect(fbConfirmBody1.case.resolutionConfirmedAt).toBeTruthy();
+    expect(fbConfirmBody1.case.resolutionRating).toBe(5);
+
+    const [confirmEv] = await db.sql<{ data: Record<string, unknown> }[]>`
+      select data from public.evidence
+      where id = ${fbConfirmBody1.evidenceId}::uuid and organization_id = ${orgId}::uuid
+    `;
+    expect(confirmEv?.data?.rating).toBe(5);
 
     // Replay returns same evidenceId with replayed: true
     const fbConfirm2 = await callAs('a', 'POST', `/api/guest/cases/${caseId}/resolution-feedback`, {
       outcome: 'confirmed',
+      rating: 5,
       note: 'Ya sale agua caliente perfectamente, gracias.',
       idempotencyKey: `fb-confirm-${tag}`,
     });
@@ -421,6 +432,8 @@ describe.skipIf(!reachable)('v2.1 guest actions, projection, signals, Sentinel &
     const fbConfirmBody2 = GuestResolutionFeedbackResponse.parse(await fbConfirm2.json());
     expect(fbConfirmBody2.replayed).toBe(true);
     expect(fbConfirmBody2.evidenceId).toBe(fbConfirmBody1.evidenceId);
+    expect(fbConfirmBody2.case.canConfirmResolution).toBe(false);
+    expect(fbConfirmBody2.case.resolutionRating).toBe(5);
   });
 
   it('Point 4b: POST /api/signals opens proactive case, links follow-up signals, handles needs_person, and blocks guests', async () => {

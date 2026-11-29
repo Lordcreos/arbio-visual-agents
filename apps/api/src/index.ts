@@ -3,6 +3,7 @@ import { createGeminiModelAdapter } from './agents/model-adapter.js';
 import { createModelHealthMonitor, probeTriageModelOnStartup } from './agents/model-health.js';
 import { createSentinelScheduler } from './agents/sentinel.js';
 import { registerStaysTools } from './agents/stays-branch.js';
+import { createClickHouseClientFromEnv } from './analytics/index.js';
 import { createApp } from './app.js';
 import { registerAuditTools } from './audit/tools.js';
 import { createSupabaseAuthClient } from './auth/supabase-auth.js';
@@ -101,6 +102,7 @@ const sentinelScheduler = createSentinelScheduler({
 });
 sentinelScheduler.start();
 
+const clickhouseClient = createClickHouseClientFromEnv();
 const voiceProvider = createVoiceProviderFromEnv(env);
 const voiceSessionStore = createVoiceSessionStore();
 const voicePipeline = createVoicePipeline({
@@ -130,6 +132,7 @@ const app = createApp({
     ...(env.API_PUBLIC_URL ? { apiPublicUrl: env.API_PUBLIC_URL } : {}),
   },
   audit: { sql: db.sql, toolExecutor, logger, mediaStorage },
+  analytics: { sql: db.sql, clickhouse: clickhouseClient, logger },
   media: {
     sql: db.sql,
     storage: mediaStorage,

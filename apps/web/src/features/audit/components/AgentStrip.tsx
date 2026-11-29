@@ -17,7 +17,8 @@ import {
   type AgentKey,
 } from '../lib/agents';
 import type { AgentCardLike } from '../lib/board-model';
-import { keys } from '../lib/labels';
+import { useAuditExtrasI18n } from '../lib/audit-extras-i18n';
+import { cursorVerbKeyForAgent, formatCursorAction, keys } from '../lib/labels';
 import { INSTANT, SPRING_SETTLE } from '../lib/motion';
 import { ACTING_AGENT_STATUSES } from '../lib/presence-anchor';
 
@@ -81,6 +82,7 @@ export function AgentStrip({
   onSpotlightAgent,
 }: AgentStripProps) {
   const { t } = useI18n();
+  const { tx } = useAuditExtrasI18n();
   const { name } = useAgentLabels();
   const reduceMotion = useReducedMotion();
   const roster = agentRoster(agents);
@@ -131,7 +133,9 @@ export function AgentStrip({
             );
             const isWorking = card?.status === 'working';
             const isSpotlight = spotlightAgentId === agentId;
-            const actionText = card?.currentAction ?? null;
+            const actionText = card?.currentAction
+              ? formatCursorAction(card.currentAction, tx(cursorVerbKeyForAgent(agentId)))
+              : null;
             const statusText = card ? t(keys.agentStatus(card.status)) : t('audit.agents.unknown');
             const roleKey = `agents.${agentId}.role`;
             const roleText = isTranslationKey(roleKey) ? t(roleKey as TranslationKey) : null;

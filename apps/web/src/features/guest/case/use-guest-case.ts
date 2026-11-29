@@ -11,7 +11,7 @@ import {
 import { REALTIME_CHANNEL_STATUS, useLiveFeed, type LiveFeedStatus, type LiveFeedSubscriber } from '../../../hooks/use-live-feed';
 import { ApiClientError, type ApiClient } from '../../../lib/api-client';
 
-export const GUEST_UPDATES_POLL_MS = 4000;
+export const GUEST_UPDATES_POLL_MS = 2000;
 
 /**
  * Guest update "channel": polls GET /api/guest/cases/:id/updates?afterSeq= through the API so the
@@ -70,7 +70,14 @@ export function createGuestRealtimeSubscriber(
 ): LiveFeedSubscriber<PublicUpdateType> {
   return (handlers) => {
     let stopped = false;
+    let channelRemoved = false;
     let fallbackSub: ReturnType<LiveFeedSubscriber<PublicUpdateType>> | null = null;
+
+    const detachChannel = (ch: ReturnType<SupabaseClient['channel']>) => {
+      if (channelRemoved) return;
+      channelRemoved = true;
+      void supabase.removeChannel(ch);
+    };
 
     const startFallback = () => {
       if (stopped || fallbackSub) return;
@@ -80,14 +87,17 @@ export function createGuestRealtimeSubscriber(
     const channel = supabase
       .channel(guestCaseTopic(caseId), { config: { private: GUEST_REALTIME.private } })
       .on('broadcast', { event: GUEST_REALTIME.event }, (message: { payload?: unknown }) => {
-        if (stopped) return;
+        if (stopped || channelRemoved) return;
         const parsed = PublicUpdate.safeParse(message.payload);
         if (parsed.success) handlers.onItem(parsed.data);
       })
       .subscribe((status) => {
-        if (stopped) return;
+        if (stopped || channelRemoved) return;
         if (status === REALTIME_CHANNEL_STATUS.SUBSCRIBED) {
           handlers.onStatusChange(REALTIME_CHANNEL_STATUS.SUBSCRIBED);
+          // Keep lightweight authenticated PublicUpdate sync active alongside Realtime
+          // so server-side transitions (takeover, staff messages, resolve) always land live without reload.
+          startFallback();
           return;
         }
         if (
@@ -95,7 +105,9 @@ export function createGuestRealtimeSubscriber(
           status === REALTIME_CHANNEL_STATUS.TIMED_OUT ||
           status === REALTIME_CHANNEL_STATUS.CLOSED
         ) {
-          // Fall back to authenticated PublicUpdate polling instead of trapping the guest offline.
+          // Detach unauthorized/failed channel cleanly so Realtime stops spamming reconnect retries,
+          // and switch immediately to brisk authenticated PublicUpdate polling (~2s).
+          detachChannel(channel);
           startFallback();
         }
       });
@@ -103,7 +115,7 @@ export function createGuestRealtimeSubscriber(
     return {
       unsubscribe: () => {
         stopped = true;
-        void supabase.removeChannel(channel);
+        detachChannel(channel);
         if (fallbackSub) {
           void fallbackSub.unsubscribe();
           fallbackSub = null;
@@ -239,6 +251,13 @@ export function useGuestCase(
     subscribe,
   });
   cursorRef.current = feed.lastSeq;
+
+  // Clear stale human_joined banner whenever control returns to agents (W2-I6).
+  useEffect(() => {
+    if (load.status === 'ready' && !load.publicCase.humanInControl && latestNotification === 'human_joined') {
+      setLatestNotification(null);
+    }
+  }, [load, latestNotification]);
 
   // Any new event after the snapshot → refetch the projection (events are only triggers).
   const seenSeqRef = useRef<number | null>(null);

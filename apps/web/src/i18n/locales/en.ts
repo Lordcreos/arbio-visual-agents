@@ -9,7 +9,7 @@ export const en = {
   ...guestCatalogEn,
   ...guestStatusEn,
   // App & shell
-  'app.name': 'Arbio Visual Agents',
+  'app.name': 'Arcova',
   'app.skip_to_content': 'Skip to main content',
   'app.loading': 'Loading…',
   'app.menu': 'Menu',

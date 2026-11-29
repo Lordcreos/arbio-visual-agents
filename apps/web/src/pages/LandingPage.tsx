@@ -329,7 +329,7 @@ const LANDING_COPY: Readonly<Record<UiLocale, LandingCopy>> = {
       eyebrow: 'Dual-surface architecture',
       heading: 'Calm hospitality for guests. Dense precision for auditors.',
       subtitle:
-        'Arbio separates the serene guest portal from the real-time operational console while syncing both from one authoritative server event stream.',
+        'Arcova separates the serene guest portal from the real-time operational console while syncing both from one authoritative server event stream.',
       guestSurface: {
         badge: 'Surface I · Guest Portal',
         title: 'Guest Stay & Help Center + Photo / Voice Chat',
@@ -340,7 +340,7 @@ const LANDING_COPY: Readonly<Record<UiLocale, LandingCopy>> = {
           'Guided issue intake with photo attachments and web voice or text chat',
           'Honest two-track progress showing repair steps separately from compensation',
         ],
-        sampleSender: 'CON · Arbio Concierge',
+        sampleSender: 'CON · Arcova Concierge',
         sampleMessage:
           'We have logged your photo and dispatched maintenance for the shower heating. Your repair track stays open until we verify hot water is restored.',
         sampleChips: ['Photo attached', 'Live status pass'],
@@ -425,7 +425,7 @@ const LANDING_COPY: Readonly<Record<UiLocale, LandingCopy>> = {
     },
     footer: {
       tagline: 'Multi-agent guest care with deterministic server execution and human oversight.',
-      rights: 'Arbio Visual Agents',
+      rights: 'Arcova · Built for Arbio',
     },
   },
   es: {
@@ -592,7 +592,7 @@ const LANDING_COPY: Readonly<Record<UiLocale, LandingCopy>> = {
       eyebrow: 'Arquitectura de doble superficie',
       heading: 'Calma editorial para huéspedes. Precisión operativa para auditores.',
       subtitle:
-        'Arbio separa el portal sereno del huésped de la consola de operaciones, sincronizando ambos desde el mismo flujo de eventos de servidor.',
+        'Arcova separa el portal sereno del huésped de la consola de operaciones, sincronizando ambos desde el mismo flujo de eventos de servidor.',
       guestSurface: {
         badge: 'Superficie I · Portal del Huésped',
         title: 'Estancia, Centro de Ayuda y Chat con Foto / Voz',
@@ -603,7 +603,7 @@ const LANDING_COPY: Readonly<Record<UiLocale, LandingCopy>> = {
           'Reporte guiado de incidencias con fotos y chat web de texto o voz',
           'Progreso transparente en dos vías separando reparación y compensación',
         ],
-        sampleSender: 'CON · Arbio Concierge',
+        sampleSender: 'CON · Arcova Concierge',
         sampleMessage:
           'Hemos registrado tu foto y asignado mantenimiento para el agua caliente. La vía de reparación seguirá abierta hasta verificar el servicio.',
         sampleChips: ['Foto adjunta', 'Estado en vivo'],
@@ -688,7 +688,7 @@ const LANDING_COPY: Readonly<Record<UiLocale, LandingCopy>> = {
     },
     footer: {
       tagline: 'Atención multiagente con ejecución determinista en servidor y supervisión humana.',
-      rights: 'Arbio Visual Agents',
+      rights: 'Arcova · Creado para Arbio',
     },
   },
   de: {
@@ -855,7 +855,7 @@ const LANDING_COPY: Readonly<Record<UiLocale, LandingCopy>> = {
       eyebrow: 'Zwei-Oberflächen-Architektur',
       heading: 'Ruhige Gastfreundschaft für Gäste. Präzise Übersicht für Prüfer.',
       subtitle:
-        'Arbio trennt das ruhige Gästeportal konsequent von der operativen Prüfkonsole – beide gespeist aus demselben autoritativen Server-Ereignisstrom.',
+        'Arcova trennt das ruhige Gästeportal konsequent von der operativen Prüfkonsole – beide gespeist aus demselben autoritativen Server-Ereignisstrom.',
       guestSurface: {
         badge: 'Oberfläche I · Gästeportal',
         title: 'Aufenthalt, Hilfecenter & Foto-/Sprach-Chat',
@@ -866,7 +866,7 @@ const LANDING_COPY: Readonly<Record<UiLocale, LandingCopy>> = {
           'Geführte Problemmeldung mit Foto-Upload sowie Web-Chat und Sprache',
           'Transparente Zwei-Spuren-Ansicht für Reparatur und Kulanz',
         ],
-        sampleSender: 'CON · Arbio Concierge',
+        sampleSender: 'CON · Arcova Concierge',
         sampleMessage:
           'Wir haben dein Foto erfasst und die Wartung für das Warmwasser beauftragt. Die Reparaturspur bleibt bis zur bestätigten Behebung offen.',
         sampleChips: ['Foto angehängt', 'Live-Statuskarte'],
@@ -951,7 +951,7 @@ const LANDING_COPY: Readonly<Record<UiLocale, LandingCopy>> = {
     },
     footer: {
       tagline: 'Multi-Agenten-Gästebetreuung mit deterministischer Server-Ausführung und menschlicher Aufsicht.',
-      rights: 'Arbio Visual Agents',
+      rights: 'Arcova · Entwickelt für Arbio',
     },
   },
 };
@@ -1132,7 +1132,7 @@ export function LandingPage() {
       <main id="main-content" tabIndex={-1} className="flex-1 outline-none">
         {/* SECTION 1: EDITORIAL HERO + SLA TARGET STRIP */}
         <section className="atelier-grid relative border-b border-border bg-surface">
-          <div className="mx-auto flex w-full max-w-7xl flex-col gap-10 px-4 py-12 sm:px-6 sm:py-16 lg:gap-12 lg:px-8 lg:py-20">
+          <div className="mx-auto flex w-full max-w-7xl flex-col gap-6 px-4 py-8 sm:px-6 sm:py-10 lg:gap-7 lg:px-8 lg:py-10">
             {/* Eyebrow row */}
             <div className="flex flex-wrap items-center justify-between gap-3">
               <div className="inline-flex items-center gap-2 rounded-full border border-border bg-surface-raised px-3.5 py-1.5">
@@ -1141,7 +1141,7 @@ export function LandingPage() {
                   {copy.hero.eyebrow}
                 </span>
               </div>
-              <div className="inline-flex items-center gap-2 rounded-full border border-border bg-surface-raised px-3.5 py-1.5 font-code text-[11px] text-text-muted">
+              <div className="hidden items-center gap-2 rounded-full border border-border bg-surface-raised px-3.5 py-1.5 font-code text-[11px] text-text-muted sm:inline-flex">
                 <Lock className="size-3.5 shrink-0 text-accent-text" aria-hidden="true" />
                 <span>{copy.hero.protocolNote}</span>
               </div>
@@ -1149,25 +1149,25 @@ export function LandingPage() {
 
             {/* Hero Copy + CTAs */}
             <div className="max-w-4xl">
-              <h1 className="font-display text-[36px] leading-[1.08] font-bold tracking-[-0.035em] text-text sm:text-[48px] lg:text-[58px]">
+              <h1 className="font-display text-[34px] leading-[1.06] font-bold tracking-[-0.035em] text-text sm:text-[44px] lg:text-[50px]">
                 {copy.hero.titlePrefix}
                 <span className="text-accent-text">{copy.hero.titleAccent}</span>
               </h1>
-              <p className="mt-5 max-w-2xl text-[16px] leading-relaxed text-text-muted sm:text-[17px]">
+              <p className="mt-3.5 max-w-2xl text-[15.5px] leading-relaxed text-text-muted sm:text-[16.5px]">
                 {copy.hero.subtitle}
               </p>
 
-              <div className="mt-8 flex flex-col gap-3 sm:flex-row sm:flex-wrap sm:items-center">
+              <div className="mt-5 flex flex-col gap-3 sm:flex-row sm:flex-wrap sm:items-center">
                 <Link
                   to={portalPath}
-                  className="inline-flex min-h-12 items-center justify-center gap-2 rounded-[10px] border border-accent-hover/40 bg-accent px-6 text-[14px] font-semibold text-on-accent transition-colors duration-150 hover:bg-accent-hover"
+                  className="inline-flex min-h-11 items-center justify-center gap-2 rounded-[10px] border border-accent-hover/40 bg-accent px-5 text-[14px] font-semibold text-on-accent transition-colors duration-150 hover:bg-accent-hover"
                 >
                   <span>{heroPrimaryLabel}</span>
                   <ArrowRight className="size-4 shrink-0" aria-hidden="true" />
                 </Link>
                 <a
                   href="#agents"
-                  className="inline-flex min-h-12 items-center justify-center gap-2 rounded-[10px] border border-border-strong bg-surface-raised px-6 text-[14px] font-semibold text-text transition-colors duration-150 hover:bg-board-high"
+                  className="inline-flex min-h-11 items-center justify-center gap-2 rounded-[10px] border border-border-strong bg-surface-raised px-5 text-[14px] font-semibold text-text transition-colors duration-150 hover:bg-board-high"
                 >
                   <Layers className="size-4 shrink-0 text-accent-text" aria-hidden="true" />
                   <span>{copy.hero.secondaryCta}</span>
@@ -1176,20 +1176,20 @@ export function LandingPage() {
             </div>
 
             {/* Honest SLA Target Strip */}
-            <div aria-label={copy.hero.targetsLabel} className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
+            <div aria-label={copy.hero.targetsLabel} className="grid grid-cols-1 gap-2.5 sm:grid-cols-2 lg:grid-cols-4">
               {copy.hero.targets.map((target) => (
                 <div
                   key={target.code}
-                  className="flex flex-col gap-1.5 rounded-xl border border-border bg-surface-raised p-4"
+                  className="flex flex-col gap-1 rounded-xl border border-border bg-surface-raised p-3"
                 >
-                  <span className="font-code text-[10.5px] font-medium tracking-[0.06em] text-text-subtle uppercase">
+                  <span className="font-code text-[10px] font-medium tracking-[0.06em] text-text-subtle uppercase">
                     {target.code}
                   </span>
-                  <span className="font-code text-[24px] leading-tight font-semibold text-text">
+                  <span className="font-code text-[20px] leading-tight font-semibold text-text">
                     {target.value}
                   </span>
-                  <span className="text-[13px] font-semibold text-text">{target.label}</span>
-                  <span className="text-[12px] leading-snug text-text-muted">{target.detail}</span>
+                  <span className="text-[12.5px] font-semibold text-text">{target.label}</span>
+                  <span className="text-[11.5px] leading-snug text-text-muted">{target.detail}</span>
                 </div>
               ))}
             </div>

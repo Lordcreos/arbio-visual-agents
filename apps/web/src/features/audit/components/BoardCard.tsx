@@ -16,18 +16,18 @@ import {
 import { useAuditExtrasI18n } from '../lib/audit-extras-i18n';
 import { assignedAgents, isOverdue, slaDueAt, type AgentCardLike } from '../lib/board-model';
 import { formatCountdownMmSs, readHandlingWindow } from '../lib/handling-timer';
-import { formatList, keys } from '../lib/labels';
+import {
+  cursorVerbKeyForAgent,
+  formatCursorAction,
+  formatList,
+  keys,
+  localizeCaseType,
+} from '../lib/labels';
 import { DURATION_FLAP_S, EASE_OUT, INSTANT, SPRING_SETTLE, SPRING_TRAVEL } from '../lib/motion';
 import type { ChangeInfo } from '../lib/seen-store';
 
 export function caseHref(card: Pick<CaseCard, 'case'>): string {
   return `/audit/case/${encodeURIComponent(card.case.id)}`;
-}
-
-function humanizeCaseType(slug: string): string {
-  const cleaned = slug.replace(/[_-]+/g, ' ').trim();
-  if (!cleaned) return '';
-  return cleaned.charAt(0).toUpperCase() + cleaned.slice(1);
 }
 
 const PRIORITY_DOT_CLASS: Readonly<Record<Priority, string>> = {
@@ -104,7 +104,7 @@ export function BoardCard({
   const categoryTitle = t(keys.category(c.category));
   const displayTitle =
     c.category === 'other' && c.caseType?.trim()
-      ? humanizeCaseType(c.caseType)
+      ? localizeCaseType(c.caseType, t)
       : categoryTitle;
   const presenceText =
     present.length > 0
@@ -209,8 +209,8 @@ export function BoardCard({
         )}
 
         {/* Row 1: Ticket Ref + Priority dot (left) · Compact SLA / Check (right) */}
-        <div className="relative flex items-center justify-between gap-1.5">
-          <div className="flex min-w-0 items-center gap-1.5">
+        <div className="relative flex items-center justify-between gap-1">
+          <div className="flex min-w-0 items-center gap-1">
             {!resolved && (
               <span
                 title={tx('card.priority_badge', { priority: t(keys.priority(c.priority)) })}
@@ -218,7 +218,7 @@ export function BoardCard({
                 className={cn('size-2 shrink-0 rounded-full', PRIORITY_DOT_CLASS[c.priority])}
               />
             )}
-            <span className="truncate font-code text-[11px] leading-none font-semibold tracking-[-0.01em] text-accent-text">
+            <span className="shrink-0 font-code text-[11px] leading-none font-semibold tracking-[-0.01em] whitespace-nowrap text-accent-text">
               {c.reference}
             </span>
             {change.changed && !resolved && (
@@ -237,7 +237,7 @@ export function BoardCard({
               <span
                 title={overdue ? t('audit.board.overdue') : undefined}
                 className={cn(
-                  'audit-cap-trim inline-flex shrink-0 items-center gap-1 rounded px-1.5 py-0.5 font-code text-[10px] leading-none font-semibold tabular-nums',
+                  'audit-cap-trim inline-flex shrink-0 items-center gap-0.5 rounded px-1 py-0.5 font-code text-[9.5px] leading-none font-semibold tabular-nums',
                   overdue
                     ? 'bg-blocked text-on-blocked'
                     : dueSoon
@@ -327,7 +327,12 @@ export function BoardCard({
                 >
                   {code(activeWithAction.agentId)}
                 </span>
-                <span className="truncate text-board-text-muted">{activeWithAction.currentAction}</span>
+                <span className="truncate text-board-text-muted">
+                  {formatCursorAction(
+                    activeWithAction.currentAction,
+                    tx(cursorVerbKeyForAgent(activeWithAction.agentId)),
+                  )}
+                </span>
               </div>
             )
           )}

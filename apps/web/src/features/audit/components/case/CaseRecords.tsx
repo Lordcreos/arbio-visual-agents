@@ -1,3 +1,4 @@
+import { useState } from 'react';
 import {
   AlertOctagon,
   Bot,
@@ -67,11 +68,21 @@ const COMMERCIAL_EVENTS: ReadonlySet<EventType> = new Set<EventType>([
 function useSteps(events: readonly ActionEvent[], types: ReadonlySet<EventType>): TrackStep[] {
   const { t, locale } = useI18n();
   const matching = events.filter((e) => types.has(e.type)).sort((a, b) => a.seq - b.seq);
-  return matching.map((event, index) => ({
+  const collapsed: Array<{ event: ActionEvent; count: number }> = [];
+  for (const event of matching) {
+    const prev = collapsed[collapsed.length - 1];
+    if (prev && prev.event.type === event.type) {
+      prev.event = event;
+      prev.count += 1;
+    } else {
+      collapsed.push({ event, count: 1 });
+    }
+  }
+  return collapsed.map(({ event, count }, index) => ({
     id: event.id,
-    state: index === matching.length - 1 ? 'current' : 'done',
+    state: index === collapsed.length - 1 ? 'current' : 'done',
     time: formatTime(event.createdAt, locale),
-    text: t(keys.event(event.type)),
+    text: count > 1 ? `${t(keys.event(event.type))} ×${count}` : t(keys.event(event.type)),
   }));
 }
 
@@ -264,24 +275,32 @@ export function TaskList({ card }: { readonly card: CaseCard }) {
   );
 }
 
+const NOISY_RUN_EVENT_TYPES: ReadonlySet<EventType> = new Set<EventType>([
+  'run.started',
+  'run.completed',
+]);
+
 /** Chronological audit log with tabular mono timestamps, agent dots, version badges, and mono tool pills. */
 export function Timeline({ events }: { readonly events: readonly ActionEvent[] }) {
   const { t, locale } = useI18n();
   const { tx } = useAuditExtrasI18n();
   const actorLabel = useActorLabel();
-  const rows = [...events].sort((a, b) => a.seq - b.seq);
-  const versions = rows
+  const [showRuns, setShowRuns] = useState(false);
+  const allRows = [...events].sort((a, b) => a.seq - b.seq);
+  const hiddenRunCount = allRows.filter((e) => NOISY_RUN_EVENT_TYPES.has(e.type)).length;
+  const rows = showRuns ? allRows : allRows.filter((e) => !NOISY_RUN_EVENT_TYPES.has(e.type));
+  const versions = allRows
     .map((event) => event.caseVersion)
     .filter((v): v is number => v !== null);
   const versionRangeLabel =
     versions.length > 0
       ? tx('case.version_range', { min: Math.min(...versions), max: Math.max(...versions) })
-      : String(rows.length);
+      : String(allRows.length);
 
   return (
     <Card className="p-5">
       <section aria-labelledby="timeline-heading" className="flex flex-col gap-3.5">
-        <div className="flex items-center justify-between gap-2">
+        <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex min-w-0 items-center gap-2">
             <Terminal className="size-4 shrink-0 text-text-muted" aria-hidden="true" />
             <h2
@@ -291,17 +310,36 @@ export function Timeline({ events }: { readonly events: readonly ActionEvent[] }
               {t('audit.timeline.heading')}
             </h2>
           </div>
-          <Badge variant="default" className="font-code text-[11px] font-semibold tabular-nums">
-            {versionRangeLabel}
-          </Badge>
+          <div className="flex items-center gap-1.5">
+            {hiddenRunCount > 0 && (
+              <button
+                type="button"
+                aria-pressed={showRuns}
+                data-timeline-runs-toggle
+                onClick={() => setShowRuns((prev) => !prev)}
+                className="inline-flex h-7 cursor-pointer items-center rounded-lg border border-border/80 bg-surface-sunken/60 px-2 font-code text-[10.5px] font-medium text-text-muted transition-colors hover:border-border-strong hover:text-text"
+              >
+                {showRuns
+                  ? tx('timeline.hide_runs')
+                  : tx('timeline.show_runs', { count: hiddenRunCount })}
+              </button>
+            )}
+            <Badge variant="default" className="font-code text-[11px] font-semibold tabular-nums">
+              {versionRangeLabel}
+            </Badge>
+          </div>
         </div>
 
-        {rows.length === 0 ? (
+        {allRows.length === 0 ? (
           <p className="rounded-xl border border-border/70 bg-surface-sunken/40 px-3.5 py-3 text-sm text-text-muted">
             {t('audit.timeline.empty')}
           </p>
+        ) : rows.length === 0 ? (
+          <p className="rounded-xl border border-border/70 bg-surface-sunken/40 px-3.5 py-3 text-sm text-text-muted">
+            {tx('timeline.only_runs_hidden', { count: hiddenRunCount })}
+          </p>
         ) : (
-          <ol className="flex flex-col gap-2">
+          <ol className="audit-lane-scroll flex max-h-[28rem] flex-col gap-2 overflow-y-auto pr-1">
             {rows.map((event) => {
               const actor = actorLabel(event.actor);
               const agentId = event.actor.type === 'agent' ? event.actor.agentId : null;

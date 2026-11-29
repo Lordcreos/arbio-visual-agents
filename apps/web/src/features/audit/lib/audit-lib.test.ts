@@ -47,7 +47,16 @@ import {
   slaDueAt,
   sortByDue,
 } from './board-model';
-import { keys, proposalAmount } from './labels';
+import {
+  formatCursorAction,
+  formatPercentPoints,
+  formatProviderRef,
+  humanizeVerifierReason,
+  keys,
+  localizeCaseType,
+  proposalAmount,
+  truncateHash,
+} from './labels';
 import { EMPTY_TRACKS, changeInfo, isCardChanged, markTrackSeen, syncTrackHistory } from './seen-store';
 
 describe('board model', () => {
@@ -113,12 +122,94 @@ describe('board model', () => {
     expect(presenceByCase(agents).get(card.case.id)).toEqual(['operations', 'verifier']);
   });
 
-  it('reads the exact proposal amount only from Money-shaped params', () => {
+  it('reads the exact proposal amount from flat root params first, then nested Money-shaped params', () => {
+    expect(
+      proposalAmount({
+        amountMinor: 6833,
+        currency: 'EUR',
+        caseId: '00000000-0000-4000-8000-000000000001',
+      }),
+    ).toEqual({
+      amountMinor: 6833,
+      currency: 'EUR',
+    });
     expect(proposalAmount({ amount: { amountMinor: 2500, currency: 'EUR' } })).toEqual({
       amountMinor: 2500,
       currency: 'EUR',
     });
+    expect(proposalAmount({ value: { amountMinor: 13665, currency: 'EUR' } })).toEqual({
+      amountMinor: 13665,
+      currency: 'EUR',
+    });
     expect(proposalAmount({ amount: 25 })).toBeNull();
+  });
+
+  it('orders resolved newest first and prioritizes active-agent, recent, and pending-review cards in active lanes', () => {
+    const oldResolved = buildCard(
+      { reference: 'ARB-1001', operationalStatus: 'resolved', createdAt: at(0), updatedAt: at(100) },
+      { slaDueAt: null },
+    );
+    const newResolved = buildCard(
+      { reference: 'ARB-2558', operationalStatus: 'resolved', createdAt: at(0), updatedAt: at(500) },
+      { slaDueAt: null },
+    );
+
+    const nowMs = Date.parse(at(3600));
+    const staleBacklog = buildCard(
+      { reference: 'ARB-1100', operationalStatus: 'waiting_provider', createdAt: at(0), updatedAt: at(100) },
+      { slaDueAt: at(60) },
+    );
+    const pendingBacklog = buildCard(
+      { reference: 'ARB-1200', operationalStatus: 'waiting_provider', createdAt: at(0), updatedAt: at(200) },
+      { slaDueAt: at(120), pendingReviewIds: ['00000000-0000-4000-8000-000000000099'] },
+    );
+    const brandNew = buildCard(
+      { reference: 'ARB-2559', operationalStatus: 'waiting_provider', createdAt: at(3590), updatedAt: at(3595) },
+      { slaDueAt: at(5000) },
+    );
+    const agentActive = buildCard(
+      { reference: 'ARB-2550', operationalStatus: 'waiting_provider', createdAt: at(0), updatedAt: at(150) },
+      { slaDueAt: at(9000) },
+    );
+
+    const groups = groupByColumn(
+      [oldResolved, newResolved, staleBacklog, pendingBacklog, brandNew, agentActive],
+      {
+        presence: new Map([[agentActive.case.id, ['operations']]]),
+        now: nowMs,
+      },
+    );
+
+    expect(groups.resolved.map((c) => c.case.reference)).toEqual(['ARB-2558', 'ARB-1001']);
+    expect(groups.waiting.map((c) => c.case.reference)).toEqual([
+      'ARB-2550',
+      'ARB-2559',
+      'ARB-1200',
+      'ARB-1100',
+    ]);
+  });
+
+  it('localizes catalog case types and humanizes provider refs, verifier checks, hashes, and cursor actions', () => {
+    expect(localizeCaseType('stay_extension', (k) => DICTIONARIES.es[k])).toBe('Extensión de estancia');
+    expect(localizeCaseType('info_request', (k) => DICTIONARIES.de[k])).toBe('Informationsanfrage');
+    expect(localizeCaseType('custom_slug', (k) => DICTIONARIES.en[k])).toBe('Custom slug');
+
+    expect(formatProviderRef('9b16942684b928b98f33f5f4', 'Assigned provider')).toBe('Assigned provider (#9b1694)');
+    expect(formatProviderRef('prp-0efd576848a5:property_manager_external', 'Assigned provider')).toBe(
+      'Property manager external',
+    );
+    expect(formatProviderRef('Berlin Plumbing GmbH', 'Assigned provider')).toBe('Berlin Plumbing GmbH');
+
+    expect(humanizeVerifierReason('OK: triage_within_60s')).toBe('Triage within 60s');
+    expect(humanizeVerifierReason('Outage longer than 12 h is recorded')).toBe('Outage longer than 12 h is recorded');
+
+    expect(formatCursorAction('R-HEATING-NIGHT: tier 2 refund', 'Proposing')).toBe('Proposing');
+    expect(formatCursorAction('Attic 5th floor, Top 12 — lift to 4th floor', 'Coordinating')).toBe('Coordinating');
+    expect(formatCursorAction('routed to 6213096e4461829f8814e3d4', 'Coordinating')).toBe('Coordinating');
+    expect(formatCursorAction('Repair dispatched', 'Coordinating')).toBe('Repair dispatched');
+
+    expect(formatPercentPoints(12.5, 'en')).toBe('12.5%');
+    expect(truncateHash('dfa10310-1234-4567-89ab-cdef0123df21', 8, 4)).toBe('dfa10310…df21');
   });
 });
 

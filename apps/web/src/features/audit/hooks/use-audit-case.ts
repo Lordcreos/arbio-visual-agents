@@ -21,12 +21,18 @@ export function hasPendingPhotoAnalysis(evidence: readonly Evidence[] | undefine
   return false;
 }
 
+export interface UseAuditCaseOptions {
+  /** Subscribe to live audit events for automatic refresh. Set false when parent already owns the feed. */
+  readonly live?: boolean;
+}
+
 /**
  * Loads `auditCase`, refreshes live when new case events arrive on the audit feed, and polls
  * cleanly while any photo attachment analysis is pending.
  */
-export function useAuditCase(caseId: string) {
+export function useAuditCase(caseId: string, options?: UseAuditCaseOptions) {
   const { apiClient } = useAuth();
+  const live = options?.live ?? true;
   const [data, setData] = useState<AuditCaseData | null>(null);
   const [status, setStatus] = useState<LoadStatus>('loading');
   const [errorKey, setErrorKey] = useState<string | null>(null);
@@ -35,8 +41,10 @@ export function useAuditCase(caseId: string) {
   const lastCaseEventSeqRef = useRef(0);
   const pollCountRef = useRef(0);
 
-  const canSubscribeFeed = typeof apiClient.getAuditEvents === 'function';
-  const feed = useAuditEvents(canSubscribeFeed && status === 'ready' ? feedAfterSeq : null);
+  const canSubscribeFeed = live && typeof apiClient.getAuditEvents === 'function';
+  const feed = useAuditEvents(canSubscribeFeed && status === 'ready' ? feedAfterSeq : null, {
+    feedKey: `audit-case:${caseId}`,
+  });
 
   useEffect(() => {
     setData(null);

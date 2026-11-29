@@ -16,6 +16,7 @@ import type { ProfileLoader } from './db.js';
 import { AppError, handleError, handleNotFound, sendAppError } from './errors.js';
 import { createLogger, type Logger } from './logger.js';
 import type { ModelHealthSnapshot } from './agents/model-health.js';
+import { createAnalyticsRoutes, type AnalyticsRouteDeps } from './analytics/index.js';
 import { createAuditRoutes, type AuditRouteDeps } from './audit/routes.js';
 import { createGuestRoutes, type GuestRouteDeps } from './guest/routes.js';
 import {
@@ -53,6 +54,8 @@ export interface CreateAppDeps {
   voice?: VoiceRouteDeps;
   /** Auditor domain routes (WP-B7). Omitted in auth-only unit tests. */
   audit?: AuditRouteDeps;
+  /** ClickHouse SLA & Agent Observability analytics routes (`/api/audit/analytics/sla`). */
+  analytics?: AnalyticsRouteDeps;
   /** Signal ingestion route (`POST /api/signals`, staff/integration). */
   signals?: SignalRouteDeps;
   /** Guest & auditor photo evidence media routes (`/api/guest/media`, `/api/audit/media`). */
@@ -267,6 +270,9 @@ export function createApp(deps: CreateAppDeps): Hono<{ Variables: AppVariables }
   }
   if (deps.audit) {
     app.route('/api/audit', createAuditRoutes(deps.audit));
+  }
+  if (deps.analytics) {
+    app.route('/api/audit', createAnalyticsRoutes(deps.analytics));
   }
   const signalDeps =
     deps.signals ??

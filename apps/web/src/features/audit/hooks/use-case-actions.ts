@@ -220,11 +220,14 @@ export function useCaseActions(data: AuditCaseData | null, reload: () => void) {
       (result) => {
         const decidedKind = 'decision' in result ? result.decision : decision;
         const version = result.proposalVersion ?? review.proposalVersion;
+        const wasExecuted = 'executed' in result && result.executed === true;
         return {
           tone: decidedKind === 'approve' ? 'success' : 'info',
           text: t(
             decidedKind === 'approve'
-              ? 'audit.decision.done_approve'
+              ? wasExecuted
+                ? 'audit.decision.done_approve_executed'
+                : 'audit.decision.done_approve'
               : decidedKind === 'request_changes'
                 ? 'audit.decision.done_request_changes'
                 : decidedKind === 'reject'
@@ -238,12 +241,17 @@ export function useCaseActions(data: AuditCaseData | null, reload: () => void) {
     );
 
   const conversationId = data?.card.case.conversationId ?? '';
+  const activeCaseId = data?.card.case.id;
 
   const takeover = () =>
     run(
       'takeover',
-      `takeover:${conversationId}`,
-      (idempotencyKey) => apiClient.takeoverConversation(conversationId, { idempotencyKey }),
+      `takeover:${conversationId}:${activeCaseId ?? ''}`,
+      (idempotencyKey) =>
+        apiClient.takeoverConversation(conversationId, {
+          idempotencyKey,
+          ...(activeCaseId ? { caseId: activeCaseId } : {}),
+        }),
       () => ({ tone: 'info', text: t('audit.control.taken') }),
       'audit.control.error',
     );
@@ -251,8 +259,13 @@ export function useCaseActions(data: AuditCaseData | null, reload: () => void) {
   const release = (handbackSummary: string) =>
     run(
       'release',
-      `release:${conversationId}`,
-      (idempotencyKey) => apiClient.releaseConversation(conversationId, { handbackSummary, idempotencyKey }),
+      `release:${conversationId}:${activeCaseId ?? ''}`,
+      (idempotencyKey) =>
+        apiClient.releaseConversation(conversationId, {
+          handbackSummary,
+          idempotencyKey,
+          ...(activeCaseId ? { caseId: activeCaseId } : {}),
+        }),
       () => ({ tone: 'info', text: t('audit.control.released') }),
       'audit.control.error',
     );
@@ -260,9 +273,14 @@ export function useCaseActions(data: AuditCaseData | null, reload: () => void) {
   const sendMessage = (body: string) =>
     run(
       'message',
-      `message:${conversationId}:${body}`,
+      `message:${conversationId}:${activeCaseId ?? ''}:${body}`,
       (clientMessageId) =>
-        apiClient.sendAuditorMessage(conversationId, { body, channel: 'chat', clientMessageId }),
+        apiClient.sendAuditorMessage(conversationId, {
+          body,
+          channel: 'chat',
+          clientMessageId,
+          ...(activeCaseId ? { caseId: activeCaseId } : {}),
+        }),
       () => ({ tone: 'info', text: t('audit.composer.sent') }),
       'audit.composer.error',
     );

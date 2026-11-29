@@ -109,6 +109,11 @@ import {
   withModelConcurrencyAndRetry,
   type Semaphore,
 } from './concurrency.js';
+import {
+  buildStructuredServiceDescription,
+  formatHumanRefLabel,
+  isPlaybookDirectiveText,
+} from './ref-labels.js';
 
 type ServiceKindValue = z.infer<typeof ServiceKind>;
 
@@ -660,6 +665,11 @@ const INQUIRY_TOPIC_PATTERNS: ReadonlyArray<{
     kbTags: ['billing', 'invoice', 'receipt'],
     questionRegex: /\b(?:invoice|vat\s+invoice|receipt|rechnung|factura|fattura|facture)\b/i,
   },
+  {
+    topic: 'wifi',
+    kbTags: ['wifi'],
+    questionRegex: /\b(?:wi[\s-]?fi|wlan|ssid|router|internet|network|password|passwort|contrase(?:n|ñ)a)\b/i,
+  },
 ];
 
 /**
@@ -749,6 +759,19 @@ export function buildVerifiedInquiryAnswer(
       fr: `L'arrivée standard (check-in) est possible à partir de ${context.reservation.checkInTime}.`,
     };
     snippets.push(checkinLine[lang] ?? checkinLine['en']!);
+  }
+
+  const askedWifi = askedTopics.some((t) => t.topic === 'wifi') || context.caseData.category === 'wifi';
+  if (askedWifi && context.unit.wifiSsid && !combinedSnippetsLower.includes(context.unit.wifiSsid.toLowerCase())) {
+    const routerLoc = context.unit.wifiRouterLocation ? ` (${context.unit.wifiRouterLocation})` : '';
+    const wifiLine: Record<string, string> = {
+      en: `Your apartment's verified Wi-Fi network (SSID) is "${context.unit.wifiSsid}"${routerLoc}. For security, your Wi-Fi login details are in your secure check-in guide — please verify you are joining this exact network name.`,
+      de: `Das bestätigte WLAN-Netzwerk (SSID) Ihrer Wohnung lautet „${context.unit.wifiSsid}“${routerLoc}. Aus Sicherheitsgründen finden Sie die WLAN-Zugangsdaten in Ihren sicheren Check-in-Informationen — bitte prüfen Sie, ob Sie genau dieses Netzwerk gewählt haben.`,
+      es: `La red Wi-Fi verificada (SSID) de tu apartamento es "${context.unit.wifiSsid}"${routerLoc}. Por seguridad, los datos de acceso Wi-Fi figuran en tu guía segura de check-in; comprueba que te conectas exactamente a esta red.`,
+      it: `La rete Wi-Fi verificata (SSID) dell'appartamento è "${context.unit.wifiSsid}"${routerLoc}. Per sicurezza, le credenziali Wi-Fi sono indicate nella guida di check-in sicura: verifichi di collegarsi esattamente a questa rete.`,
+      fr: `Le réseau Wi-Fi vérifié (SSID) de votre logement est « ${context.unit.wifiSsid} »${routerLoc}. Pour votre sécurité, les identifiants Wi-Fi figurent dans votre guide d'arrivée sécurisé ; vérifiez que vous rejoignez bien ce réseau.`,
+    };
+    snippets.push(wifiLine[lang] ?? wifiLine['en']!);
   }
 
   // 3. Detect explicit UNKNOWN / unverified / conflicting KB gaps matching what the guest asked
@@ -1150,28 +1173,45 @@ export function buildCaseResolutionGraph(
           (s) => s.tool === 'request_service' && s.waitFor !== 'review.approved',
         );
 
-        // D-09: Synthesize a clean, topical operational summary instead of dumping raw KB body text.
+        // D-09 + W2-I3: Synthesize a clean, topical operational summary with human-readable routing labels (never raw 24-hex ObjectIds).
         const opsIssueLabel = context.caseData.subcategory
           ? `${context.caseData.category} (${context.caseData.subcategory})`
           : (state.caseType ?? context.caseData.category);
+        const providerLabel =
+          formatHumanRefLabel(
+            routing.primaryProviderRef,
+            context.staffNamesByRef,
+            playbook?.serviceKind ?? null,
+          ) ?? routing.primaryProviderRef;
         const kbTitleSuffix = trustedKb[0] ? ` using verified KB "${trustedKb[0].title}"` : '';
-        let rootCauseSummary = `Assessed ${opsIssueLabel} for ${context.unit.name}; routed via rule ${routing.matchedRule?.id ?? 'default'} to ${routing.primaryProviderRef}${kbTitleSuffix}.`;
+        let rootCauseSummary = `Assessed ${opsIssueLabel} for ${context.unit.name}; routed via rule ${routing.matchedRule?.id ?? 'default'} to ${providerLabel}${kbTitleSuffix}.`;
 
         // Build stale KB cleanup note purely from unit's ACTUAL staleKb entries (fixes B1 hardcode!)
         const staleNote =
           staleKb.length > 0
-            ? ` Flagged stale KB entries for cleanup: ${staleKb.map((k) => k.id).join(', ')}.`
-            : '';
+            ? `Flagged stale KB entries for cleanup: ${staleKb.map((k) => k.id).join(', ')}.`
+            : null;
 
         const photoOps = formatPhotoEvidenceForServiceRequest(
           context.evidence,
           getContextSecrets(context),
         );
-        const photoSuffix = photoOps.hasPhotos ? ` ${photoOps.providerNote}` : '';
-        let serviceDescription = `${serviceStep?.instruction.slice(0, 320) ?? state.caseType ?? context.caseData.category} (${context.unit.name}).${staleNote}${photoSuffix}`;
+        const structuredServiceDescription = buildStructuredServiceDescription({
+          category: context.caseData.category,
+          subcategory: context.caseData.subcategory,
+          caseType: state.caseType,
+          unitName: context.unit.name,
+          locationInBuilding: context.unit.locationInBuilding,
+          caseReference: state.caseReference,
+          priority: context.caseData.priority,
+          symptom: extractSpecificIssueBrief(context, state.language),
+          photoNote: photoOps.hasPhotos ? photoOps.providerNote : null,
+          staleNote,
+        });
+        let serviceDescription = structuredServiceDescription;
         let decisionCardBullets: string[] = [
           `Unit: ${context.unit.name} (${context.unit.externalRef})${context.city ? `, ${context.city}` : ''}`,
-          `Routing: ${routing.matchedRule?.id ?? 'default'} -> ${routing.primaryProviderRef}`,
+          `Routing: ${routing.matchedRule?.id ?? 'default'} -> ${providerLabel}`,
           ...photoOps.decisionCardBullets,
           ...trustedKb.slice(0, 3).map((k) => `[TRUSTED ${k.id}] ${k.title}: ${k.body.slice(0, 140)}`),
           ...conflictingKb.slice(0, 2).map((k) => `[CONFLICT ${k.id}] ${k.title}`),
@@ -1179,7 +1219,14 @@ export function buildCaseResolutionGraph(
         ];
 
         const dispatchPolicy = playbook?.dispatchPolicy ?? 'auto';
-        let shouldDispatch = Boolean(serviceStep) && dispatchPolicy === 'auto';
+        const isPureWifiCredentialInquiry =
+          context.caseData.category === 'wifi' &&
+          context.caseData.subcategory === 'wrong_password' &&
+          Boolean(context.unit.wifiSsid || trustedKb.length > 0) &&
+          !/\b(?:outage|no\s+internet|offline|broken|dead|red\s+light|blinking|down\s+for|not\s+working\s+at\s+all)\b/i.test(
+            guestTextForOps,
+          );
+        let shouldDispatch = Boolean(serviceStep) && dispatchPolicy === 'auto' && !isPureWifiCredentialInquiry;
         let modelCalls = 0;
 
         const hasModelStep = opsSteps.some((s) => s.kind === 'model');
@@ -1194,14 +1241,14 @@ export function buildCaseResolutionGraph(
             fn: () =>
               modelAdapter.generateStructured({
                 modelClass: 'main',
-                system: `${opsInstructions.slice(0, 1800)}\n\nReturn concise structured operational diagnosis. Never violate routing.doNotContact. Never invent confirmed times or access codes.`,
+                system: `${opsInstructions.slice(0, 1800)}\n\nReturn concise structured operational diagnosis. Never violate routing.doNotContact. Never invent confirmed times or access codes. Write recommendedServiceDescription as a factual guest-issue brief (never copy routing.yaml or playbook directives).`,
                 prompt: JSON.stringify({
                   context: buildPromptSafeContext(context),
                   playbookSteps: opsSteps.map((s) => ({ id: s.id, tool: s.tool, instruction: s.instruction, waitFor: s.waitFor })),
                   playbookSafety: playbook?.safety ?? [],
                   routing: {
                     ruleId: routing.matchedRule?.id ?? null,
-                    primaryProviderRef: routing.primaryProviderRef,
+                    primaryProviderRef: providerLabel,
                     doNotContact: routing.doNotContact,
                   },
                 }),
@@ -1213,12 +1260,26 @@ export function buildCaseResolutionGraph(
           });
           modelCalls += 1;
           rootCauseSummary = redactSensitiveText(res.object.rootCauseSummary);
-          serviceDescription = `${redactSensitiveText(res.object.recommendedServiceDescription)}${staleNote}${photoSuffix}`;
+          const candidateDesc = redactSensitiveText(res.object.recommendedServiceDescription);
+          serviceDescription = isPlaybookDirectiveText(candidateDesc)
+            ? structuredServiceDescription
+            : buildStructuredServiceDescription({
+                category: context.caseData.category,
+                subcategory: context.caseData.subcategory,
+                caseType: state.caseType,
+                unitName: context.unit.name,
+                locationInBuilding: context.unit.locationInBuilding,
+                caseReference: state.caseReference,
+                priority: context.caseData.priority,
+                symptom: candidateDesc,
+                photoNote: photoOps.hasPhotos ? photoOps.providerNote : null,
+                staleNote,
+              });
           decisionCardBullets = [
             ...res.object.decisionCardBullets.map((b) => redactSensitiveText(b)),
             ...photoOps.decisionCardBullets,
           ];
-          shouldDispatch = Boolean(serviceStep) && dispatchPolicy === 'auto';
+          shouldDispatch = Boolean(serviceStep) && dispatchPolicy === 'auto' && !isPureWifiCredentialInquiry;
         }
 
         const serviceRequestIds: string[] = [];
@@ -1519,7 +1580,8 @@ export function buildCaseResolutionGraph(
         ].join(' ');
         const wantsAvailability =
           playbook?.checkRelocation === true ||
-          /relocat|double.?book|extend|split.?stay|stays/i.test(playbookText);
+          (playbook?.checkRelocation !== false &&
+            /relocat|double.?book|extend|split.?stay|stays/i.test(playbookText));
 
         const availabilityOptions: string[] = [];
         if (wantsAvailability) {
@@ -1562,8 +1624,8 @@ export function buildCaseResolutionGraph(
             summary: `Availability lookup (${availRes.status})`,
           });
           if (availRes.status === 'ok') {
-            const out = availRes.output as { options: Array<{ unitName: string; unitExternalRef: string; rank: string }> };
-            for (const opt of out.options) {
+            const out = availRes.output as { options?: Array<{ unitName: string; unitExternalRef: string; rank: string }> };
+            for (const opt of out.options ?? []) {
               availabilityOptions.push(`${opt.unitName} (${opt.unitExternalRef}, ${opt.rank})`);
             }
           }
@@ -2176,6 +2238,36 @@ export function buildCaseResolutionGraph(
       }
     }
 
+    // Once an auditor approves and the proposal executes, if no open service requests or
+    // remaining pending approvals exist, move the case to `verifying` so the guest sees
+    // the resolution confirmation prompt instead of stalling in `in_progress`.
+    if (decision.decision === 'approve' && decision.executed) {
+      await sql`
+        update public.cases c
+        set operational_status = 'verifying',
+            waiting_reason = null,
+            waiting_on = null,
+            version = c.version + 1
+        where c.id = ${state.caseId}::uuid
+          and c.organization_id = ${state.organizationId}::uuid
+          and c.operational_status <> 'resolved'
+          and not exists (
+            select 1
+            from public.service_requests sr
+            where sr.case_id = c.id
+              and sr.organization_id = c.organization_id
+              and sr.status in ('requested', 'accepted', 'scheduled')
+          )
+          and not exists (
+            select 1
+            from public.approval_requests ar
+            where ar.case_id = c.id
+              and ar.organization_id = c.organization_id
+              and ar.status = 'pending'
+          )
+      `;
+    }
+
     await finishAgentRun(sql, {
       organizationId: state.organizationId,
       caseId: state.caseId,
@@ -2258,7 +2350,8 @@ export function buildCaseResolutionGraph(
       !state.approvalRequestId &&
       (playbook?.dispatchPolicy === 'none' ||
         playbook?.id === 'info_request' ||
-        playbook?.id === 'parking_request');
+        playbook?.id === 'parking_request' ||
+        context.caseData.subcategory === 'wrong_password');
 
     const inquiryAnswer = isUnansweredInquiry
       ? buildVerifiedInquiryAnswer(context, state.opsOutput?.trustedKbIds ?? [], state.language)
@@ -2556,6 +2649,95 @@ export function buildCaseResolutionGraph(
         guestInformedMessageId: consolidatedMessageId,
       },
     });
+
+    // Auto-close Class A (`A_closed`) cases via `resolve_case` with real persisted evidence
+    // and public guest message, emitting canonical `case.resolved` and cancelling scheduled timers.
+    if (
+      handlingClass === 'A_closed' &&
+      state.verifierPassed === true &&
+      consolidatedMessageId !== null &&
+      !effectiveSafety &&
+      !needsPerson &&
+      state.serviceRequestIds.length === 0 &&
+      !state.approvalRequestId &&
+      state.coordinatorRunId !== null
+    ) {
+      let resolveEvidenceId = state.verificationEvidenceId;
+      if (!resolveEvidenceId) {
+        try {
+          const evRows = await sql<{ id: string }[]>`
+            insert into public.evidence (
+              organization_id, case_id, kind, source, summary, data, guest_visible
+            )
+            values (
+              ${state.organizationId}::uuid,
+              ${state.caseId}::uuid,
+              'verification',
+              ${sql.json({ type: 'verifier', runId: state.coordinatorRunId } as unknown as postgres.JSONValue)},
+              ${`Verified Class A reply for case ${state.caseReference}.`.slice(0, 500)},
+              ${sql.json({
+                handlingClass: 'A_closed',
+                guestInformedMessageId: consolidatedMessageId,
+                verified: true,
+              } as unknown as postgres.JSONValue)},
+              false
+            )
+            returning id
+          `;
+          resolveEvidenceId = evRows[0]?.id ?? null;
+        } catch (err) {
+          logger.warn('langgraph.class_a_evidence_insert_failed', {
+            caseId: state.caseId,
+            error: err instanceof Error ? err.message : String(err),
+          });
+        }
+      }
+
+      if (resolveEvidenceId) {
+        const currentVersion = await readCurrentCaseVersion(sql, state.organizationId, state.caseId);
+        const resolveEnvelope = {
+          tool: 'resolve_case' as const,
+          idempotencyKey: `lg-resolve-class-a:${state.caseId}`,
+          organizationId: state.organizationId,
+          caseId: state.caseId,
+          expectedCaseVersion: currentVersion,
+          actor: { type: 'agent' as const, agentId: 'concierge' as const, runId: state.coordinatorRunId },
+          input: {
+            caseId: state.caseId,
+            evidenceIds: [resolveEvidenceId],
+            guestInformedMessageId: consolidatedMessageId,
+          },
+        };
+        let resolveRes = await deps.toolExecutor.executeTool(resolveEnvelope);
+        if (resolveRes.status === 'conflict' && resolveRes.currentCaseVersion !== null) {
+          resolveRes = await deps.toolExecutor.executeTool({
+            ...resolveEnvelope,
+            expectedCaseVersion: resolveRes.currentCaseVersion,
+          });
+        }
+        if (resolveRes.status === 'ok') {
+          try {
+            await sql`
+              update public.followup_timers
+              set status = 'cancelled'
+              where case_id = ${state.caseId}::uuid
+                and organization_id = ${state.organizationId}::uuid
+                and status = 'scheduled'
+            `;
+          } catch (err) {
+            logger.warn('langgraph.class_a_timer_cancel_failed', {
+              caseId: state.caseId,
+              error: err instanceof Error ? err.message : String(err),
+            });
+          }
+        } else {
+          logger.warn('langgraph.class_a_resolve_failed', {
+            caseId: state.caseId,
+            status: resolveRes.status,
+          });
+        }
+      }
+    }
 
     if (state.coordinatorRunId) {
       await finishAgentRun(sql, {

@@ -291,6 +291,8 @@ export interface CaseContext {
   };
   relevantKbEntries: KbEntry[];
   knowledge: OrgKnowledgeBundle;
+  /** Optional map of `staff_members.external_ref -> name` for human-readable routing/provider labels (W2-I3). */
+  staffNamesByRef?: Readonly<Record<string, string>>;
 }
 
 /**
@@ -990,6 +992,7 @@ interface SingleQueryContextRow {
     tasks: Array<Record<string, unknown>>;
     conversationControl: Record<string, unknown> | null;
     knowledgeDocs: RawKnowledgeDocRow[] | null;
+    staffDirectory?: Record<string, string> | null;
   };
 }
 
@@ -1143,7 +1146,13 @@ export async function loadCaseContextInOneRoundTrip(
       'knowledgeDocs', case
         when ${needKnowledge}::boolean then coalesce((select jsonb_agg(to_jsonb(kd.*)) from kdocs kd), '[]'::jsonb)
         else null
-      end
+      end,
+      'staffDirectory', coalesce((
+        select jsonb_object_agg(sm.external_ref, sm.name)
+        from public.staff_members sm
+        where sm.organization_id = c.organization_id
+          and sm.active = true
+      ), '{}'::jsonb)
     ) as payload
     from case_row c
   `;
@@ -1484,6 +1493,9 @@ export async function loadCaseContextInOneRoundTrip(
       : { mode: 'agents', controlVersion: 0, ownerUserId: null, handbackSummary: null },
     relevantKbEntries,
     knowledge,
+    ...(raw.staffDirectory && typeof raw.staffDirectory === 'object'
+      ? { staffNamesByRef: raw.staffDirectory as Record<string, string> }
+      : {}),
   };
 
   attachContextSecrets(context, unitSecrets);

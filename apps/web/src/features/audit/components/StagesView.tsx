@@ -2,12 +2,14 @@ import { useEffect, useRef, useState } from 'react';
 import { LayoutGroup, motion, useReducedMotion } from 'motion/react';
 import { Inbox } from 'lucide-react';
 import { KANBAN_COLUMNS, type ActionEvent, type CaseCard, type KanbanColumn } from '@arbio/contracts';
+import type { LiveAgentActivity } from '../hooks/use-audit-board';
 import type { AgentKey } from '../lib/agents';
 import { useI18n } from '../../../i18n';
 import { cn } from '../../../lib/cn';
 import { resolveIntlLocale } from '../../../lib/format';
+import { useAuditExtrasI18n } from '../lib/audit-extras-i18n';
 import { groupByColumn, type AgentCardLike } from '../lib/board-model';
-import { keys } from '../lib/labels';
+import { cursorVerbKeyForAgent, keys } from '../lib/labels';
 import { EXIT, INSTANT, SPRING_SETTLE } from '../lib/motion';
 import { ACTING_AGENT_STATUSES } from '../lib/presence-anchor';
 import { changeInfo, type TrackHistory } from '../lib/seen-store';
@@ -24,6 +26,8 @@ export interface BoardViewProps {
   readonly now: number;
   /** Optional persisted org action events (used to attribute real cross-column card moves). */
   readonly events?: readonly ActionEvent[];
+  /** Recent real persisted agent action_events held for ~4.5s visual dwell on fast pipelines. */
+  readonly recentAgentActivity?: readonly LiveAgentActivity[];
   /** Optional agent currently hovered/focused to spotlight on the board. */
   readonly spotlightAgentId?: AgentKey | null;
   /** Local filter/search signature: changing it skips ghost exit cards for filtered-out items. */
@@ -70,14 +74,16 @@ export function StagesView({
   tracks,
   now,
   events = [],
+  recentAgentActivity = [],
   spotlightAgentId = null,
   filterSignature = '',
   onSeen,
   onInspect,
 }: BoardViewProps) {
   const { t, locale } = useI18n();
+  const { tx } = useAuditExtrasI18n();
   const reduceMotion = useReducedMotion();
-  const groups = groupByColumn(cases);
+  const groups = groupByColumn(cases, { presence, now });
   const [lanesEl, setLanesEl] = useState<HTMLDivElement | null>(null);
   const [exiting, setExiting] = useState<readonly ExitingCard[]>([]);
   const [movedNotices, setMovedNotices] = useState<Readonly<Record<string, MovedCardNotice>>>({});
@@ -229,10 +235,12 @@ export function StagesView({
     return () => window.clearTimeout(timer);
   }, [agents]);
 
-  // Grounded real agent trails: (1) agents that just moved a card, (2) agents that just finished,
-  // (3) 'done' agents anchored to their latest real persisted currentCaseId visible on the board.
+  // Grounded real agent trails: (1) agents that just moved a card, (2) agents with recent live
+  // persisted action_events (~4.5s dwell so fast TRI→CON→OPS→CMP→VER runs remain legible),
+  // (3) agents that just finished, (4) 'done' agents anchored to their latest visible card.
   const trails: PresenceTrail[] = [];
   const trailAgentSet = new Set<AgentKey>();
+  const visibleCaseIds = new Set(cases.map((c) => c.case.id));
   for (const [caseId, notice] of Object.entries(movedNotices)) {
     if (notice.agentId && !trailAgentSet.has(notice.agentId)) {
       trailAgentSet.add(notice.agentId);
@@ -240,6 +248,17 @@ export function StagesView({
         agentId: notice.agentId,
         caseId,
         action: notice.action,
+        mode: 'moving',
+      });
+    }
+  }
+  for (const activity of recentAgentActivity) {
+    if (visibleCaseIds.has(activity.caseId) && !trailAgentSet.has(activity.agentId)) {
+      trailAgentSet.add(activity.agentId);
+      trails.push({
+        agentId: activity.agentId,
+        caseId: activity.caseId,
+        action: tx(cursorVerbKeyForAgent(activity.agentId)),
         mode: 'moving',
       });
     }
@@ -255,7 +274,6 @@ export function StagesView({
       });
     }
   }
-  const visibleCaseIds = new Set(cases.map((c) => c.case.id));
   for (const agent of agents) {
     if (
       agent.status === 'done' &&
@@ -285,7 +303,7 @@ export function StagesView({
   const handleInspect = onInspect ?? (() => undefined);
 
   return (
-    <div className="flex min-w-0 flex-col">
+    <div className="flex min-w-0 flex-1 flex-col xl:min-h-0">
       {/* Mobile stage jump pills (360/390px horizontal snap navigation) */}
       <nav
         aria-label={t('audit.board.stage_tabs_label')}
@@ -322,12 +340,12 @@ export function StagesView({
       <LayoutGroup id="audit-board-stages">
         <div
           data-stages-scroll
-          className="audit-board-scroll min-w-0 snap-x snap-mandatory overflow-x-auto md:snap-none xl:overflow-x-hidden"
+          className="audit-board-scroll min-w-0 snap-x snap-mandatory overflow-x-auto md:snap-none xl:min-h-0 xl:flex-1 xl:overflow-x-hidden"
         >
           <div
             ref={setLanesEl}
             data-stages-grid
-            className="relative flex min-w-max items-stretch gap-2.5 p-2.5 xl:grid xl:h-[calc(100dvh-146px)] xl:min-h-[540px] xl:min-w-0 xl:grid-cols-6 xl:gap-2 xl:p-2"
+            className="relative flex min-w-max items-stretch gap-2.5 p-2.5 xl:grid xl:h-[calc(100dvh-164px)] xl:max-h-full xl:min-h-[480px] xl:min-w-0 xl:grid-cols-6 xl:gap-2 xl:p-2"
           >
             {KANBAN_COLUMNS.map((column) => {
               const headingId = `stage-${column}`;
@@ -402,7 +420,7 @@ export function StagesView({
                     data-lane-scroll={column}
                     className={cn(
                       'audit-lane-scroll relative flex flex-1 flex-col overflow-y-auto px-2 pb-4',
-                      isResolved ? 'gap-2 pt-3 opacity-90' : 'gap-6 pt-7',
+                      isResolved ? 'gap-5 pt-6 opacity-95' : 'gap-6 pt-7',
                     )}
                   >
                     {lane.map((card) => {

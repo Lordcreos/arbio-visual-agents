@@ -4,7 +4,7 @@ import { useI18n, type TranslationParams } from '../../../i18n';
 const EN = {
   'toolbar.region_label': 'Filter and search cases',
   'toolbar.search_label': 'Search cases',
-  'toolbar.search_placeholder': 'Search ref, guest, unit, category, type…',
+  'toolbar.search_placeholder': 'Search ref, guest, unit…',
   'toolbar.clear_search': 'Clear search',
   'toolbar.filters_label': 'Quick filters',
   'toolbar.filter_all': 'All',
@@ -24,6 +24,35 @@ const EN = {
   'card.moved_by': 'Moved by {{agent}}',
   'card.moved_stage': 'Moved to {{stage}}',
   'card.recent_trail': 'Recent',
+
+  'cursor.verb.triage': 'Triaging',
+  'cursor.verb.concierge': 'Replying',
+  'cursor.verb.operations': 'Coordinating',
+  'cursor.verb.stays': 'Managing stay',
+  'cursor.verb.compensation': 'Proposing',
+  'cursor.verb.verifier': 'Verifying',
+  'cursor.verb.sentinel': 'Monitoring',
+  'cursor.verb.default': 'Working',
+
+  'proposal.audit_metadata': 'Audit metadata ({{count}})',
+  'proposal.param.amount': 'Amount',
+  'proposal.param.percentOfAccommodation': 'Share of stay',
+  'proposal.param.ruleId': 'Policy rule',
+  'proposal.param.reservationRef': 'Reservation',
+  'proposal.param.validityDays': 'Validity',
+  'proposal.param.days_value': '{{days}} days',
+  'proposal.param.reason': 'Reason',
+  'proposal.param.rationale': 'Rationale',
+  'proposal.param.kind': 'Type',
+  'proposal.param.code': 'Code',
+
+  'service.provider_assigned': 'Assigned provider',
+
+  'timeline.show_runs': 'Show agent runs (+{{count}})',
+  'timeline.hide_runs': 'Hide agent runs',
+  'timeline.only_runs_hidden': '{{count}} internal agent runs hidden',
+
+  'activity.count_partial': '{{shown}} / {{total}}',
 
   'view.operations': 'Overview',
   'dock.spotlight_hint': 'Spotlight {{agent}} on the live board',
@@ -122,7 +151,7 @@ export type AuditExtraDictionary = Readonly<Record<AuditExtraKey, string>>;
 const ES: AuditExtraDictionary = {
   'toolbar.region_label': 'Filtrar y buscar casos',
   'toolbar.search_label': 'Buscar casos',
-  'toolbar.search_placeholder': 'Buscar ref., huésped, apartamento, categoría, tipo…',
+  'toolbar.search_placeholder': 'Buscar ref., huésped, apto…',
   'toolbar.clear_search': 'Limpiar búsqueda',
   'toolbar.filters_label': 'Filtros rápidos',
   'toolbar.filter_all': 'Todos',
@@ -142,6 +171,35 @@ const ES: AuditExtraDictionary = {
   'card.moved_by': 'Movido por {{agent}}',
   'card.moved_stage': 'Movido a {{stage}}',
   'card.recent_trail': 'Reciente',
+
+  'cursor.verb.triage': 'Clasificando',
+  'cursor.verb.concierge': 'Respondiendo',
+  'cursor.verb.operations': 'Coordinando',
+  'cursor.verb.stays': 'Gestionando estancia',
+  'cursor.verb.compensation': 'Proponiendo',
+  'cursor.verb.verifier': 'Verificando',
+  'cursor.verb.sentinel': 'Supervisando',
+  'cursor.verb.default': 'Trabajando',
+
+  'proposal.audit_metadata': 'Metadatos de auditoría ({{count}})',
+  'proposal.param.amount': 'Importe',
+  'proposal.param.percentOfAccommodation': 'Porcentaje de estancia',
+  'proposal.param.ruleId': 'Regla de política',
+  'proposal.param.reservationRef': 'Reserva',
+  'proposal.param.validityDays': 'Validez',
+  'proposal.param.days_value': '{{days}} días',
+  'proposal.param.reason': 'Motivo',
+  'proposal.param.rationale': 'Justificación',
+  'proposal.param.kind': 'Tipo',
+  'proposal.param.code': 'Código',
+
+  'service.provider_assigned': 'Proveedor asignado',
+
+  'timeline.show_runs': 'Mostrar ejecuciones (+{{count}})',
+  'timeline.hide_runs': 'Ocultar ejecuciones',
+  'timeline.only_runs_hidden': '{{count}} ejecuciones internas ocultas',
+
+  'activity.count_partial': '{{shown}} / {{total}}',
 
   'view.operations': 'Resumen',
   'dock.spotlight_hint': 'Resaltar a {{agent}} en el tablero en vivo',
@@ -237,7 +295,7 @@ const ES: AuditExtraDictionary = {
 const DE: AuditExtraDictionary = {
   'toolbar.region_label': 'Fälle filtern und suchen',
   'toolbar.search_label': 'Fälle suchen',
-  'toolbar.search_placeholder': 'Ref., Gast, Apartment, Kategorie, Typ suchen…',
+  'toolbar.search_placeholder': 'Ref., Gast, Wohnung…',
   'toolbar.clear_search': 'Suche leeren',
   'toolbar.filters_label': 'Schnellfilter',
   'toolbar.filter_all': 'Alle',
@@ -257,6 +315,35 @@ const DE: AuditExtraDictionary = {
   'card.moved_by': 'Verschoben von {{agent}}',
   'card.moved_stage': 'Verschoben nach {{stage}}',
   'card.recent_trail': 'Kürzlich',
+
+  'cursor.verb.triage': 'Triagiert',
+  'cursor.verb.concierge': 'Antwortet',
+  'cursor.verb.operations': 'Koordiniert',
+  'cursor.verb.stays': 'Aufenthalt',
+  'cursor.verb.compensation': 'Schlägt vor',
+  'cursor.verb.verifier': 'Prüft',
+  'cursor.verb.sentinel': 'Überwacht',
+  'cursor.verb.default': 'Arbeitet',
+
+  'proposal.audit_metadata': 'Audit-Metadaten ({{count}})',
+  'proposal.param.amount': 'Betrag',
+  'proposal.param.percentOfAccommodation': 'Anteil am Aufenthalt',
+  'proposal.param.ruleId': 'Richtlinienregel',
+  'proposal.param.reservationRef': 'Buchung',
+  'proposal.param.validityDays': 'Gültigkeit',
+  'proposal.param.days_value': '{{days}} Tage',
+  'proposal.param.reason': 'Begründung',
+  'proposal.param.rationale': 'Erläuterung',
+  'proposal.param.kind': 'Typ',
+  'proposal.param.code': 'Code',
+
+  'service.provider_assigned': 'Zugewiesener Dienstleister',
+
+  'timeline.show_runs': 'Agentenläufe anzeigen (+{{count}})',
+  'timeline.hide_runs': 'Agentenläufe ausblenden',
+  'timeline.only_runs_hidden': '{{count}} interne Agentenläufe ausgeblendet',
+
+  'activity.count_partial': '{{shown}} / {{total}}',
 
   'view.operations': 'Übersicht',
   'dock.spotlight_hint': '{{agent}} auf dem Live-Board hervorheben',

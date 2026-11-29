@@ -260,6 +260,10 @@ export const PublicCase = z.strictObject({
   canRequestHuman: z.boolean().optional(),
   canConfirmResolution: z.boolean().optional(),
   canReopen: z.boolean().optional(),
+  /** v2.2: persisted confirmation timestamp for the current resolution cycle (null if not yet confirmed). */
+  resolutionConfirmedAt: IsoDateTime.nullable().optional(),
+  /** v2.2: persisted 1-5 star rating submitted with the current resolution confirmation. */
+  resolutionRating: z.number().int().min(1).max(5).nullable().optional(),
 });
 export type PublicCase = z.infer<typeof PublicCase>;
 
@@ -285,6 +289,10 @@ export interface InternalCaseView {
   nextUpdateReason?: PublicNextUpdateReason | null;
   /** Explicit guest-safe waiting category override (else derived from serviceRequests / status). */
   waitingOnCategory?: PublicWaitingOn | null;
+  /** v2.2: persisted guest confirmation timestamp for the current resolution cycle (null if not confirmed). */
+  resolutionConfirmedAt?: string | null;
+  /** v2.2: persisted 1-5 star satisfaction rating for the current resolution cycle. */
+  resolutionRating?: number | null;
 }
 
 function deriveCurrentStep(view: InternalCaseView, status: PublicCaseStatus): PublicHandlingStep {
@@ -315,7 +323,7 @@ function deriveCurrentStep(view: InternalCaseView, status: PublicCaseStatus): Pu
 
 function deriveOwnerKind(view: InternalCaseView): PublicOwnerKind {
   const c = view.case;
-  if (c.controlMode === 'human') return 'human_person';
+  if (c.controlMode === 'human' && c.operationalStatus !== 'resolved') return 'human_person';
   if (!view.triage) return 'pending';
   if (c.operationalStatus === 'waiting_human' || c.handlingClass === 'C_needs_person' || view.triage.decision === 'human_escalation') {
     return 'staff_team';
@@ -369,11 +377,12 @@ function publicHandling(
 ): PublicHandling {
   const c = view.case;
   const handled = c.handledAt ?? null;
-  const withStaff = c.controlMode === 'human' || c.handlingClass === 'C_needs_person' || view.triage?.decision === 'human_escalation';
+  const activeHumanControl = c.controlMode === 'human' && status !== 'resolved';
+  const withStaff = activeHumanControl || c.handlingClass === 'C_needs_person' || view.triage?.decision === 'human_escalation';
   const delayedFromEvents =
     view.events?.some((e) => e.type === 'case.handling_deadline_missed' || e.type === 'case.first_reply_deadline_missed') ?? false;
   const ownerDisplayName =
-    c.controlMode === 'human' && view.humanOwnerLabel && view.humanOwnerLabel.trim().length > 0
+    activeHumanControl && view.humanOwnerLabel && view.humanOwnerLabel.trim().length > 0
       ? view.humanOwnerLabel.trim().slice(0, 80)
       : null;
   const latestItem = timeline.length > 0 ? timeline[timeline.length - 1]! : null;
@@ -398,6 +407,8 @@ function publicHandling(
 
 function publicStatus(view: InternalCaseView): PublicCaseStatus {
   const c = view.case;
+  if (c.operationalStatus === 'resolved') return 'resolved';
+  if (c.operationalStatus === 'reopened') return 'reopened';
   if (c.controlMode === 'human') return 'human_agent';
   if (!view.triage) return c.operationalStatus === 'new' ? 'triaging' : 'received';
   switch (c.operationalStatus) {
@@ -418,10 +429,6 @@ function publicStatus(view: InternalCaseView): PublicCaseStatus {
       return 'escalated_to_team';
     case 'verifying':
       return 'verifying';
-    case 'resolved':
-      return 'resolved';
-    case 'reopened':
-      return 'reopened';
   }
 }
 
@@ -502,6 +509,72 @@ function publicMessage(m: Message): z.infer<typeof PublicMessage> | null {
   return { id: m.id, author, channel: m.channel, body: m.body, seq: m.seq, createdAt: m.createdAt };
 }
 
+function parseRatingOrNull(value: unknown): number | null {
+  if (typeof value === 'number' && Number.isInteger(value) && value >= 1 && value <= 5) {
+    return value;
+  }
+  return null;
+}
+
+function deriveResolutionConfirmation(
+  view: InternalCaseView,
+): { confirmedAt: string | null; rating: number | null } {
+  if (view.resolutionConfirmedAt !== undefined) {
+    return {
+      confirmedAt: view.resolutionConfirmedAt,
+      rating: parseRatingOrNull(view.resolutionRating),
+    };
+  }
+  if (!view.events || view.events.length === 0) {
+    return { confirmedAt: null, rating: null };
+  }
+
+  const ordered = [...view.events].sort((a, b) => a.seq - b.seq);
+  let latestReopen: ActionEvent | null = null;
+  let latestResolved: ActionEvent | null = null;
+  let latestConfirmed: ActionEvent | null = null;
+
+  for (const ev of ordered) {
+    if (ev.type === 'case.reopened') {
+      latestReopen = ev;
+    } else if (ev.type === 'case.resolved') {
+      latestResolved = ev;
+    } else if (ev.type === 'guest.resolution_feedback' && ev.payload['outcome'] === 'confirmed') {
+      latestConfirmed = ev;
+    }
+  }
+
+  if (!latestConfirmed) return { confirmedAt: null, rating: null };
+  if (latestReopen && latestConfirmed.seq <= latestReopen.seq) {
+    return { confirmedAt: null, rating: null };
+  }
+
+  if (latestResolved) {
+    const resolvedEvIds = Array.isArray(latestResolved.payload['evidenceIds'])
+      ? latestResolved.payload['evidenceIds']
+      : [];
+    const confirmedEvId =
+      typeof latestConfirmed.payload['evidenceId'] === 'string'
+        ? latestConfirmed.payload['evidenceId']
+        : null;
+    const citedByResolve = confirmedEvId !== null && resolvedEvIds.includes(confirmedEvId);
+    const afterResolvedSeq = latestConfirmed.seq >= latestResolved.seq;
+    const afterResolvedAt = Date.parse(latestConfirmed.createdAt) >= Date.parse(latestResolved.createdAt);
+    if (!citedByResolve && !afterResolvedSeq && !afterResolvedAt) {
+      return { confirmedAt: null, rating: null };
+    }
+  } else if (view.case.resolvedAt) {
+    if (Date.parse(latestConfirmed.createdAt) < Date.parse(view.case.resolvedAt)) {
+      return { confirmedAt: null, rating: null };
+    }
+  }
+
+  return {
+    confirmedAt: latestConfirmed.createdAt,
+    rating: parseRatingOrNull(latestConfirmed.payload['rating']),
+  };
+}
+
 /** Pure projection. The API must return `PublicCase.parse(toPublicCase(view))`. */
 export function toPublicCase(view: InternalCaseView): PublicCase {
   const services = view.serviceRequests.map(publicService);
@@ -517,6 +590,8 @@ export function toPublicCase(view: InternalCaseView): PublicCase {
   const handling = publicHandling(view, status, timeline ?? []);
   const alreadyEscalated =
     status === 'escalated_to_team' || status === 'awaiting_staff_review' || status === 'human_agent' || status === 'resolved';
+  const confirmation = deriveResolutionConfirmation(view);
+  const alreadyConfirmed = confirmation.confirmedAt !== null;
 
   const result: Record<string, unknown> = {
     id: view.case.id,
@@ -530,7 +605,7 @@ export function toPublicCase(view: InternalCaseView): PublicCase {
     services,
     benefits,
     refunds,
-    humanInControl: view.case.controlMode === 'human',
+    humanInControl: view.case.controlMode === 'human' && status !== 'resolved',
     messages: view.messages
       .map(publicMessage)
       .filter((m) => m !== null)
@@ -541,8 +616,11 @@ export function toPublicCase(view: InternalCaseView): PublicCase {
     createdAt: view.case.createdAt,
     handling,
     canRequestHuman: !alreadyEscalated,
-    canConfirmResolution: status === 'verifying' || status === 'service_confirmed' || status === 'resolved',
+    canConfirmResolution:
+      !alreadyConfirmed && (status === 'verifying' || status === 'service_confirmed' || status === 'resolved'),
     canReopen: status === 'verifying' || status === 'resolved',
+    resolutionConfirmedAt: confirmation.confirmedAt,
+    resolutionRating: confirmation.rating,
   };
   if (view.unitName && view.unitName.trim().length > 0) {
     result['unitName'] = view.unitName.trim();
@@ -671,6 +749,8 @@ export function notificationKindForEvent(event: ActionEvent): GuestNotificationK
     }
     case 'conversation.takeover_started':
       return 'human_joined';
+    case 'conversation.takeover_ended':
+      return 'heartbeat_update';
     case 'compensation.issued':
     case 'compensation.delivered':
       return 'benefit_issued';

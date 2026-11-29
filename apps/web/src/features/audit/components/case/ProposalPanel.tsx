@@ -4,6 +4,7 @@ import {
   ArrowUpRight,
   Check,
   CheckCircle2,
+  ChevronRight,
   FileCheck2,
   Gavel,
   Lock,
@@ -27,15 +28,80 @@ import { useI18n } from '../../../../i18n';
 import { cn } from '../../../../lib/cn';
 import { formatDateTime, formatMoney } from '../../../../lib/format';
 import { agentFillStyle, useAgentLabels } from '../../lib/agents';
-import { keys, proposalAmount } from '../../lib/labels';
+import { useAuditExtrasI18n, type AuditExtraKey } from '../../lib/audit-extras-i18n';
+import {
+  formatPercentPoints,
+  humanizeVerifierReason,
+  keys,
+  proposalAmount,
+  truncateHash,
+} from '../../lib/labels';
 
-function ParamValue({ value }: { readonly value: unknown }) {
+const TECHNICAL_UUID_KEYS: ReadonlySet<string> = new Set([
+  'caseId',
+  'compensationId',
+  'paymentRecordId',
+  'refundRequestId',
+  'approvalRequestId',
+  'taskId',
+  'runId',
+  'reservationId',
+]);
+
+const UUID_VALUE_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+const PARAM_LABEL_KEY: Readonly<Record<string, AuditExtraKey>> = {
+  amount: 'proposal.param.amount',
+  value: 'proposal.param.amount',
+  percentOfAccommodation: 'proposal.param.percentOfAccommodation',
+  ruleId: 'proposal.param.ruleId',
+  reservationRef: 'proposal.param.reservationRef',
+  validityDays: 'proposal.param.validityDays',
+  reason: 'proposal.param.reason',
+  rationale: 'proposal.param.rationale',
+  kind: 'proposal.param.kind',
+  code: 'proposal.param.code',
+};
+
+function isTechnicalMetadataEntry(key: string, value: unknown): boolean {
+  if (TECHNICAL_UUID_KEYS.has(key)) return true;
+  if (key.endsWith('Id') && typeof value === 'string' && UUID_VALUE_RE.test(value.trim())) {
+    return true;
+  }
+  return false;
+}
+
+function humanizeParamKey(key: string): string {
+  const spaced = key
+    .replace(/([a-z0-9])([A-Z])/g, '$1 $2')
+    .replace(/[_-]+/g, ' ')
+    .trim();
+  if (!spaced) return key;
+  return spaced.charAt(0).toUpperCase() + spaced.slice(1).toLowerCase();
+}
+
+function ParamValue({ paramKey, value }: { readonly paramKey: string; readonly value: unknown }) {
   const { locale } = useI18n();
+  const { tx } = useAuditExtrasI18n();
   const money = proposalAmount({ amount: value });
   if (money) {
     return (
       <span className="font-code text-[13px] font-semibold text-text tabular-nums">
         {formatMoney(money, locale)}
+      </span>
+    );
+  }
+  if (paramKey === 'percentOfAccommodation' && typeof value === 'number' && Number.isFinite(value)) {
+    return (
+      <span className="font-code text-[13px] font-semibold text-text tabular-nums">
+        {formatPercentPoints(value, locale)}
+      </span>
+    );
+  }
+  if (paramKey === 'validityDays' && typeof value === 'number' && Number.isFinite(value)) {
+    return (
+      <span className="font-code text-[13px] font-medium text-text tabular-nums">
+        {tx('proposal.param.days_value', { days: value })}
       </span>
     );
   }
@@ -62,8 +128,30 @@ const SECTION_LABEL = 'inline-flex items-center gap-1.5 text-[11.5px] font-semib
  */
 export function ProposalPass({ review }: { readonly review: ApprovalRequest }) {
   const { t, locale } = useI18n();
+  const { tx } = useAuditExtrasI18n();
   const amount = proposalAmount(review.params);
-  const params = Object.entries(review.params);
+  const hasFlatMoney =
+    typeof review.params.amountMinor === 'number' && typeof review.params.currency === 'string';
+  const displayParams: Array<[string, unknown]> = [];
+  const technicalMetadata: Array<[string, unknown]> = [];
+
+  if (hasFlatMoney && amount) {
+    displayParams.push(['amount', amount]);
+  }
+  for (const [key, value] of Object.entries(review.params)) {
+    if (hasFlatMoney && (key === 'amountMinor' || key === 'currency')) continue;
+    if (isTechnicalMetadataEntry(key, value)) {
+      technicalMetadata.push([key, value]);
+    } else {
+      displayParams.push([key, value]);
+    }
+  }
+
+  const labelForParam = (key: string): string => {
+    const extraKey = PARAM_LABEL_KEY[key];
+    return extraKey ? tx(extraKey) : humanizeParamKey(key);
+  };
+
   const { name, code } = useAgentLabels();
   const agentName = name(review.requestedByAgent);
   const verifier = review.verifierResult;
@@ -158,26 +246,60 @@ export function ProposalPass({ review }: { readonly review: ApprovalRequest }) {
             <SlidersHorizontal className="size-3.5 shrink-0 text-text-subtle" aria-hidden="true" />
             <span>{t('audit.case.params_heading')}</span>
           </h3>
-          {params.length === 0 ? (
+          {displayParams.length === 0 && technicalMetadata.length === 0 ? (
             <p className="rounded-xl border border-border/75 bg-surface-sunken/40 px-4 py-3 text-sm text-text-muted">
               {t('audit.case.params_empty')}
             </p>
           ) : (
-            <dl className="divide-y divide-border/70 overflow-hidden rounded-xl border border-border/80 bg-surface-sunken/45">
-              {params.map(([key, value]) => (
-                <div
-                  key={key}
-                  className="grid grid-cols-[minmax(0,8.5rem)_minmax(0,1fr)] items-baseline gap-x-4 px-4 py-2.5 text-sm sm:grid-cols-[minmax(8rem,auto)_1fr]"
+            <div className="flex flex-col gap-2.5">
+              {displayParams.length > 0 && (
+                <dl className="divide-y divide-border/70 overflow-hidden rounded-xl border border-border/80 bg-surface-sunken/45">
+                  {displayParams.map(([key, value]) => (
+                    <div
+                      key={key}
+                      className="grid grid-cols-[minmax(0,9.5rem)_minmax(0,1fr)] items-baseline gap-x-4 px-4 py-2.5 text-sm sm:grid-cols-[minmax(9rem,auto)_1fr]"
+                    >
+                      <dt className="min-w-0 text-xs font-medium break-words text-text-muted">
+                        {labelForParam(key)}
+                      </dt>
+                      <dd className="min-w-0 text-right">
+                        <ParamValue paramKey={key} value={value} />
+                      </dd>
+                    </div>
+                  ))}
+                </dl>
+              )}
+
+              {technicalMetadata.length > 0 && (
+                <details
+                  data-audit-metadata-drawer
+                  className="group rounded-xl border border-border/70 bg-surface-sunken/35 px-3.5 py-2"
                 >
-                  <dt className="min-w-0 font-code text-xs font-medium break-words text-text-muted">
-                    {key}
-                  </dt>
-                  <dd className="min-w-0 text-right">
-                    <ParamValue value={value} />
-                  </dd>
-                </div>
-              ))}
-            </dl>
+                  <summary className="flex cursor-pointer list-none items-center gap-1.5 font-code text-[11.5px] font-medium text-text-muted select-none hover:text-text">
+                    <ChevronRight
+                      className="size-3.5 shrink-0 transition-transform duration-150 group-open:rotate-90"
+                      aria-hidden="true"
+                    />
+                    <span>{tx('proposal.audit_metadata', { count: technicalMetadata.length })}</span>
+                  </summary>
+                  <dl className="mt-2 divide-y divide-border/60 border-t border-border/60 pt-1.5">
+                    {technicalMetadata.map(([key, value]) => (
+                      <div
+                        key={key}
+                        className="grid grid-cols-[minmax(0,8.5rem)_minmax(0,1fr)] items-baseline gap-x-3 py-1.5 text-xs"
+                      >
+                        <dt className="min-w-0 font-code text-[11px] font-medium text-text-subtle">
+                          {key}
+                        </dt>
+                        <dd className="min-w-0 truncate text-right font-code text-[11px] text-text-muted" title={String(value)}>
+                          {typeof value === 'string' ? truncateHash(value, 8, 6) : String(value)}
+                        </dd>
+                      </div>
+                    ))}
+                  </dl>
+                </details>
+              )}
+            </div>
           )}
         </div>
       </div>
@@ -214,7 +336,7 @@ export function ProposalPass({ review }: { readonly review: ApprovalRequest }) {
                     className="max-w-full truncate px-2.5 py-0.5 font-code text-[11.5px] font-medium text-text"
                     title={id}
                   >
-                    {id}
+                    {truncateHash(id, 8, 4)}
                   </Badge>
                 </li>
               ))}
@@ -228,7 +350,7 @@ export function ProposalPass({ review }: { readonly review: ApprovalRequest }) {
             <span>{t('audit.case.hash_label')}</span>
           </h3>
           <p className="truncate font-code text-xs text-text-muted tabular-nums" title={review.proposalHash}>
-            {review.proposalHash}
+            {truncateHash(review.proposalHash, 16, 6)}
           </p>
         </div>
       </div>
@@ -290,7 +412,9 @@ export function ProposalPass({ review }: { readonly review: ApprovalRequest }) {
                         aria-hidden="true"
                       />
                     )}
-                    <span className="min-w-0 flex-1 text-[13.5px] leading-snug">{reason}</span>
+                    <span className="min-w-0 flex-1 text-[13.5px] leading-snug" title={reason}>
+                      {humanizeVerifierReason(reason)}
+                    </span>
                   </li>
                 ))}
               </ul>

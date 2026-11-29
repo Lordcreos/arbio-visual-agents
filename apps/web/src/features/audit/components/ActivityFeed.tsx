@@ -5,12 +5,13 @@ import type { ActionEvent } from '@arbio/contracts';
 import { Badge } from '../../../components/ui/badge';
 import { useI18n, type TranslationKey } from '../../../i18n';
 import { cn } from '../../../lib/cn';
-import { formatTime } from '../../../lib/format';
+import { formatTime, resolveIntlLocale } from '../../../lib/format';
 import { agentFillStyle, agentTextStyle, useAgentLabels } from '../lib/agents';
+import { useAuditExtrasI18n } from '../lib/audit-extras-i18n';
 import { keys } from '../lib/labels';
 import { DURATION_FLASH_S, EASE_STANDARD, ENTER, INSTANT } from '../lib/motion';
 
-const MAX_ROWS = 30;
+export const ACTIVITY_FEED_MAX_ROWS = 30;
 
 export function useActorLabel() {
   const { t } = useI18n();
@@ -53,10 +54,16 @@ export interface ActivityFeedProps {
  */
 export function ActivityFeed({ events, caseRefs }: ActivityFeedProps) {
   const { t, locale } = useI18n();
+  const { tx } = useAuditExtrasI18n();
   const reduceMotion = useReducedMotion();
   const actorLabel = useActorLabel();
   const seenIds = useRef<Set<string> | null>(null);
-  const rows = [...events].sort((a, b) => b.seq - a.seq).slice(0, MAX_ROWS);
+  const rows = [...events].sort((a, b) => b.seq - a.seq).slice(0, ACTIVITY_FEED_MAX_ROWS);
+  const fmt = (n: number) => new Intl.NumberFormat(resolveIntlLocale(locale)).format(n);
+  const badgeText =
+    events.length > rows.length
+      ? tx('activity.count_partial', { shown: fmt(rows.length), total: fmt(events.length) })
+      : fmt(rows.length);
 
   // The first batch (snapshot back-fill) does not animate; only rows that arrive later print in.
   const isFirstPaint = seenIds.current === null;
@@ -93,7 +100,7 @@ export function ActivityFeed({ events, caseRefs }: ActivityFeedProps) {
           variant="default"
           className="audit-cap-trim min-w-[24px] justify-center font-code text-[11.5px] font-semibold tabular-nums"
         >
-          {rows.length}
+          {badgeText}
         </Badge>
       </div>
 

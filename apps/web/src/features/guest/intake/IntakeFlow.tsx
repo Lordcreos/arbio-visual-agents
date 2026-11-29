@@ -805,7 +805,7 @@ export function IntakeFlow({
                             : 'hidden text-text-muted sm:inline',
                       )}
                     >
-                      {index + 1} {name}
+                      {name}
                     </span>
                   </li>
 

@@ -7,9 +7,10 @@ import { SPRING_SETTLE, TRANSITION_EXIT, TRANSITION_INSTANT } from '../../../com
 import { useI18n, type I18nContextValue } from '../../../i18n';
 import { cn } from '../../../lib/cn';
 import { formatDateTime, formatTime } from '../../../lib/format';
+import { translateExtraTimelineKey } from './case-extras-i18n';
 import { LiveProgressRail } from './LiveProgressRail';
 import { NextUpdateBadge } from './NextUpdateBadge';
-import { heroChipKey, heroSentence, heroTone, lastActionOf, ownerLabel, type LastAction } from './status-model';
+import { heroChipKey, heroSentence, heroTone, lastActionOf, nextUpdatePhase, ownerLabel, type LastAction } from './status-model';
 
 type I18n = Pick<I18nContextValue, 't' | 'tDynamic' | 'locale'>;
 
@@ -26,7 +27,12 @@ export function summaryText(i18n: I18n, key: string, params: Readonly<Record<str
 }
 
 function lastActionText(i18n: I18n, action: LastAction): string {
-  if (action.dynamicKey) return summaryText(i18n, action.dynamicKey, action.params);
+  if (action.dynamicKey) {
+    return (
+      translateExtraTimelineKey(i18n, action.dynamicKey, action.params) ??
+      summaryText(i18n, action.dynamicKey, action.params)
+    );
+  }
   return i18n.t(action.key ?? 'guest.hero.last_action.updated');
 }
 
@@ -52,6 +58,8 @@ export interface StatusHeroProps {
   /** Polite live-region text when the status or tracks advance. */
   readonly announcement: string;
   readonly headingRef?: RefObject<HTMLHeadingElement | null>;
+  /** Reveals the full Handled by / Last step + NextUpdateBadge block on mobile (<1100px). */
+  readonly expandedOnMobile?: boolean;
 }
 
 /**
@@ -68,6 +76,7 @@ export function StatusHero({
   onFocusChat,
   announcement,
   headingRef,
+  expandedOnMobile = false,
 }: StatusHeroProps) {
   const i18n = useI18n();
   const { t, locale } = i18n;
@@ -76,9 +85,20 @@ export function StatusHero({
   const ref = headingRef ?? ownRef;
 
   const owner = ownerLabel(publicCase);
+  const ownerText = t(owner.key, { name: owner.name ?? '' });
   const lastAction = lastActionOf(publicCase);
+  const lastStepLabel = lastAction ? lastActionText(i18n, lastAction) : null;
   const sentence = heroSentenceText(i18n, publicCase);
   const chipLabel = t(heroChipKey(publicCase));
+  const nextUpdatePhaseNow = nextUpdatePhase(publicCase, Date.now() + clockOffsetMs);
+  const isOverdue = nextUpdatePhaseNow.kind === 'overdue';
+  const nextUpdateBy = publicCase.status !== 'resolved' ? (publicCase.handling?.nextUpdateBy ?? null) : null;
+  const compactSecondary = nextUpdateBy
+    ? t('guest.hero.next_update_by', { time: formatTime(nextUpdateBy, locale) })
+    : lastStepLabel;
+  const compactSummaryLine = compactSecondary
+    ? `${ownerText} · ${compactSecondary}`
+    : `${t('guest.hero.owner_label')}: ${ownerText}`;
 
   const handleSeen = () => {
     onSeen();
@@ -130,20 +150,50 @@ export function StatusHero({
       <h3
         ref={ref}
         tabIndex={-1}
-        className="mt-2 font-display text-[19px] leading-[1.25] font-semibold tracking-[-0.022em] text-pretty break-words text-text outline-none focus-visible:ring-2 focus-visible:ring-focus sm:text-[21px]"
+        className="mt-1.5 font-display text-[15.5px] leading-[1.28] font-semibold tracking-[-0.02em] text-pretty break-words text-text outline-none focus-visible:ring-2 focus-visible:ring-focus min-[1100px]:mt-2 min-[1100px]:text-[21px] min-[1100px]:leading-[1.25] min-[1100px]:tracking-[-0.022em]"
       >
         {sentence}
       </h3>
 
-      <LiveProgressRail publicCase={publicCase} />
+      <LiveProgressRail
+        publicCase={publicCase}
+        className="mt-2 px-2.5 py-2 min-[1100px]:mt-3 min-[1100px]:px-3 min-[1100px]:py-2.5"
+      />
+
+      {!expandedOnMobile && (
+        <p
+          data-status-compact-summary
+          className="mt-2 flex items-center gap-2 truncate text-xs text-text-muted min-[1100px]:hidden"
+        >
+          <span className="relative flex size-2 shrink-0" aria-hidden="true">
+            {owner.mark === 'assistant' && publicCase.status !== 'resolved' && (
+              <span className="absolute inline-flex size-full animate-ping rounded-full bg-agent-concierge opacity-50 motion-reduce:hidden" />
+            )}
+            <span
+              className={cn(
+                'relative inline-flex size-2 rounded-full',
+                owner.mark === 'assistant' && 'bg-agent-concierge',
+                owner.mark === 'person' && 'bg-changed',
+                owner.mark === 'pending' && 'border-[1.5px] border-border-strong',
+              )}
+            />
+          </span>
+          <span className="min-w-0 truncate font-medium">{compactSummaryLine}</span>
+        </p>
+      )}
 
       {publicCase.status === 'waiting_on_you' && (
-        <Button variant="primary" size="sm" className="mt-2.5 w-full sm:w-auto" onClick={focusComposer}>
+        <Button variant="primary" size="sm" className="mt-2 w-full sm:w-auto min-[1100px]:mt-2.5" onClick={focusComposer}>
           {t('guest.hero.answer_in_chat')}
         </Button>
       )}
 
-      <dl className="mt-2.5 divide-y divide-border/70 rounded-xl border border-border/80 bg-surface-sunken/60 px-3.5 py-1 shadow-2xs">
+      <dl
+        className={cn(
+          'mt-2.5 divide-y divide-border/70 rounded-xl border border-border/80 bg-surface-sunken/60 px-3.5 py-1 shadow-2xs',
+          expandedOnMobile ? 'block' : 'hidden min-[1100px]:block',
+        )}
+      >
         <div className="flex flex-wrap items-baseline gap-x-3 gap-y-0.5 py-2">
           <dt className="w-22 shrink-0 text-xs font-medium text-text-muted">{t('guest.hero.owner_label')}</dt>
           <dd className="flex min-w-0 flex-1 items-center gap-2 text-[13px] font-medium text-text">
@@ -160,7 +210,7 @@ export function StatusHero({
                 )}
               />
             </span>
-            <span className="min-w-0 break-words">{t(owner.key, { name: owner.name ?? '' })}</span>
+            <span className="min-w-0 break-words">{ownerText}</span>
           </dd>
         </div>
         <div className="flex flex-wrap items-baseline gap-x-3 gap-y-0.5 py-2">
@@ -174,7 +224,7 @@ export function StatusHero({
                 <span aria-hidden="true" className="px-1.5 text-text-subtle">
                   ·
                 </span>
-                <span className="break-words">{lastActionText(i18n, lastAction)}</span>
+                <span className="break-words">{lastStepLabel}</span>
               </>
             ) : (
               <span className="text-text-subtle">—</span>
@@ -183,12 +233,14 @@ export function StatusHero({
         </div>
       </dl>
 
-      <NextUpdateBadge
-        publicCase={publicCase}
-        clockOffsetMs={clockOffsetMs}
-        onRefresh={onRefresh}
-        onTalkToPerson={onTalkToPerson}
-      />
+      <div className={cn(expandedOnMobile || isOverdue ? 'block' : 'hidden min-[1100px]:block')}>
+        <NextUpdateBadge
+          publicCase={publicCase}
+          clockOffsetMs={clockOffsetMs}
+          onRefresh={onRefresh}
+          onTalkToPerson={onTalkToPerson}
+        />
+      </div>
 
       <p role="status" aria-live="polite" aria-atomic="true" className="sr-only">
         {announcement || t('guest.hero.announce', { status: chipLabel })}

@@ -22,6 +22,7 @@ import {
   type ResolutionMode,
   type ServiceStandards,
 } from '@arbio/contracts';
+import { hasInternalKbTag, truncateAtSentenceBoundary } from '../agents/kb-audience.js';
 import {
   computeNextUpdateTarget,
   detectGuestLanguage,
@@ -455,15 +456,24 @@ function interpolatePlaceholders(
 
   return body.replace(
     /\{\{\s*([a-zA-Z0-9_]+)\s*\}\}|\{([a-zA-Z0-9_]+)\}/g,
-    (match, doubleKey: string | undefined, singleKey: string | undefined) => {
+    (match, doubleKey: string | undefined, singleKey: string | undefined, offset: number) => {
       const key = doubleKey ?? singleKey ?? '';
-      return Object.prototype.hasOwnProperty.call(tokenMap, key) ? tokenMap[key]! : match;
+      if (!Object.prototype.hasOwnProperty.call(tokenMap, key)) return match;
+      const val = tokenMap[key]!;
+      // W1-P3: Capitalize `{ownerTeam}` when it begins a sentence (e.g. after `. `, `! `, `? `, or start of line).
+      if ((key === 'ownerTeam' || key === 'owner_team') && val.length > 0) {
+        const before = body.slice(0, offset);
+        if (/(?:^|[.!?]\s+|\n\s*)$/.test(before)) {
+          return val[0]!.toUpperCase() + val.slice(1);
+        }
+      }
+      return val;
     },
   );
 }
 
 const INTERNAL_OPS_KB_PATTERN =
-  /\b(?:has\s+no\s+key|boiler\s+room|nobody\s+from|cleaning\s+partners|do\s+not\s+share|dispatch\s+technician|contact\s+owner|owner\s+lease|field\s+ops|job\s+\d+|flats?\s+\d+\s*,\s*\d+|units?\s+\d+\s*,\s*\d+|call\s+before\s+any\s+repair|route\s+to|via\s+pm\b|owner\s+via\s+pm|manual\s+handover|unreachable\s+on\s+weekends|contract\s+addendum|accessinfo\.|is\s+null\b|state\s+honestly|never\s+invent|hv\s+[A-Z]|spare\s+remote|weekdays\s+only)\b|->/i;
+  /\b(?:has\s+no\s+key|boiler\s+room|nobody\s+from|cleaning\s+partners|do\s+not\s+share|dispatch\s+technician|contact\s+owner|owner\s+lease|field\s+ops|job\s+\d+|flats?\s+\d+\s*,\s*\d+|units?\s+\d+\s*,\s*\d+|call\s+before\s+any\s+repair|route\s+to|via\s+pm\b|owner\s+via\s+pm|manual\s+handover|unreachable\s+on\s+weekends|contract\s+addendum|accessinfo\.|is\s+null\b|state\s+honestly|never\s+invent|hv\s+[a-z]{2,}|spare\s+remote|weekdays\s+only)\b|->/i;
 
 /**
  * Matches internal KB caveats / operator-only annotations that must NEVER be shown verbatim to guests (F-06).
@@ -525,11 +535,83 @@ function guestIndicatesHeatingOrBuildingOutage(context: CaseContext, combinedGue
   return false;
 }
 
+const FIRST_REPLY_TOPIC_EXTRACTORS: ReadonlyArray<{
+  topic: 'wifi' | 'parking' | 'checkout' | 'checkin' | 'luggage' | 'pets' | 'elevator' | 'laundry';
+  tags: readonly string[];
+  questionRegex: RegExp;
+  sentenceRegex: RegExp;
+}> = [
+  {
+    topic: 'wifi',
+    tags: ['wifi'],
+    questionRegex: /\b(?:wi[\s-]?fi|wlan|ssid|router|internet|network|wrong_password|password|passwort|contrase(?:n|ñ)a)\b/i,
+    sentenceRegex: /\b(?:wi[\s-]?fi|wlan|ssid|router|internet|network|modem|fiber|fibre)\b/i,
+  },
+  {
+    topic: 'parking',
+    tags: ['parking'],
+    questionRegex: /\b(?:park|parking|garage|car|vehicle|parkplatz|tiefgarage|aparcamiento|garaje|parcheggio|stationnement)\b/i,
+    sentenceRegex: /\b(?:park|parking|garage|parkzone|street\s+parking|spaces?)\b/i,
+  },
+  {
+    topic: 'checkout',
+    tags: ['checkout', 'checkin'],
+    questionRegex: /\b(?:check[\s-]?out|late[\s_-]?checkout|departure|leave\s+by|abreise|salida)\b/i,
+    sentenceRegex: /\b(?:check[\s-]?out|departure|trash|keys?\s+back|deactivate)\b/i,
+  },
+  {
+    topic: 'checkin',
+    tags: ['checkin', 'arrival'],
+    questionRegex: /\b(?:check[\s-]?in|arrival\s+time|self\s+check[\s-]?in|anreise|llegada)\b/i,
+    sentenceRegex: /\b(?:check[\s-]?in|arrival|keypad|key\s*box|self\s+check[\s-]?in)\b/i,
+  },
+  {
+    topic: 'luggage',
+    tags: ['luggage'],
+    questionRegex: /\b(?:luggage|baggage|suitcase|gepäck|equipaje|bagagli|bagages)\b/i,
+    sentenceRegex: /\b(?:luggage|baggage|locker|storage|bag)\b/i,
+  },
+  {
+    topic: 'pets',
+    tags: ['pets', 'house_rules'],
+    questionRegex: /\b(?:pet|pets|dog|cat|haustier|mascota|animali)\b/i,
+    sentenceRegex: /\b(?:pet|pets|dog|cat|animal)\b/i,
+  },
+  {
+    topic: 'elevator',
+    tags: ['elevator', 'accessibility'],
+    questionRegex: /\b(?:elevator|lift|stairs|aufzug|ascensor|ascensore|ascenseur)\b/i,
+    sentenceRegex: /\b(?:elevator|lift|floor|stairs)\b/i,
+  },
+  {
+    topic: 'laundry',
+    tags: ['laundry', 'appliances'],
+    questionRegex: /\b(?:laundry|washing\s+machine|washer|dryer|waschmaschine|lavadora|lavatrice)\b/i,
+    sentenceRegex: /\b(?:laundry|washing\s+machine|washer|dryer|laundromat)\b/i,
+  },
+];
+
+function extractRelevantSafeSentences(safeText: string, topicRegexes: readonly RegExp[]): string {
+  if (topicRegexes.length === 0) return safeText;
+  const sentences = safeText
+    .split(/(?<=[.!?])\s+/)
+    .map((s) => s.trim())
+    .filter((s) => s.length > 0);
+  if (sentences.length <= 1) return safeText;
+  const focused = sentences.filter((s) => topicRegexes.some((rx) => rx.test(s)));
+  return focused.length > 0 ? focused.join(' ') : safeText;
+}
+
 /**
- * Resolves at most ONE verified, currently active, non-superseded, guest-safe KB fact belonging
- * specifically to this case's unit, building, or property AND topically relevant to what the guest
- * actually reported/asked. Never returns stale, conflicting, internal-ops-only, wrong-language,
- * inapplicable-during-outage, or topically unrelated unit KB.
+ * Resolves verified, currently active, non-superseded, guest-safe unit/property/KB facts
+ * belonging specifically to this case's unit, building, or property AND topically relevant to
+ * what the guest actually reported/asked (W1-I2).
+ *
+ * Guarantees:
+ * - Never returns stale, conflicting, internal-audience (staff rosters/contacts/roles/owner),
+ *   wrong-language, inapplicable-during-outage, or topically unrelated KB.
+ * - Supplements with verified structured unit/reservation facts (Wi-Fi SSID & router location,
+ *   standard check-out / check-in times) when explicitly relevant to the guest's question.
  */
 export function selectVerifiedKbFactForFirstReply(
   context: CaseContext,
@@ -572,40 +654,183 @@ export function selectVerifiedKbFactForFirstReply(
   const targetLang = options?.replyLanguage
     ? options.replyLanguage.toLowerCase().split(/[-_]/)[0]
     : null;
+  const locale = toFallbackLocale(normalizeLocale(targetLang ?? 'en'));
 
-  const match: KbEntry | undefined = context.relevantKbEntries.find((entry) => {
-    if (entry.reliability !== 'trusted') return false;
-    if (!isKbEntryCurrentlyValid(entry, now)) return false;
-    if (supersededIds.has(entry.id)) return false;
-    if (!entry.appliesTo.some((ref) => scopeRefs.has(ref))) return false;
-    // Never leak internal agent/ops notes verbatim into a guest-facing first reply
-    if (INTERNAL_OPS_KB_PATTERN.test(entry.body)) return false;
+  // Never attach routine unit/FAQ facts to a life-safety hazard or compensation follow-up.
+  if (effectiveCaseType === 'compensation_followup' || effectiveCategory === 'payments') {
+    return null;
+  }
+
+  const classificationText = [effectiveCategory, effectiveSubcategory, effectiveCaseType]
+    .filter((v): v is string => Boolean(v && v !== 'other'))
+    .join(' ');
+  const askedExtractors = FIRST_REPLY_TOPIC_EXTRACTORS.filter(
+    (ex) =>
+      ex.questionRegex.test(combinedGuestText) ||
+      ex.questionRegex.test(classificationText) ||
+      (effectiveSubcategory ? ex.tags.includes(effectiveSubcategory.toLowerCase()) : false),
+  );
+  const askedTagSet = new Set(askedExtractors.flatMap((ex) => ex.tags));
+  const isInfoOrGuidedFactsInquiry =
+    effectiveCaseType === 'info_request' ||
+    effectiveCaseType === 'parking_request' ||
+    effectiveCaseType === 'late_checkout_turnover' ||
+    effectiveSubcategory === 'parking' ||
+    effectiveSubcategory === 'late_checkout' ||
+    effectiveSubcategory === 'wrong_password' ||
+    effectiveSubcategory === 'checkout' ||
+    effectiveSubcategory === 'checkin' ||
+    effectiveCategory === 'booking_schedule';
+
+  // Candidate pool: prefer relevantKbEntries, plus full org kbEntries for multi-topic inquiries
+  // (e.g. a Wi-Fi case where the guest also asked about check-out time or parking).
+  const candidatePool: KbEntry[] = [...context.relevantKbEntries];
+  if (isInfoOrGuidedFactsInquiry || askedExtractors.length > 1) {
+    const seenPool = new Set(candidatePool.map((e) => e.id));
+    for (const e of context.knowledge.kbEntries) {
+      if (!seenPool.has(e.id)) {
+        candidatePool.push(e);
+        seenPool.add(e.id);
+      }
+    }
+  }
+
+  const matchedEntries: Array<{ entry: KbEntry; cleanText: string; score: number }> = [];
+  for (const entry of candidatePool) {
+    if (entry.reliability !== 'trusted') continue;
+    if (!isKbEntryCurrentlyValid(entry, now)) continue;
+    if (supersededIds.has(entry.id)) continue;
+    if (!entry.appliesTo.some((ref) => scopeRefs.has(ref))) continue;
+    // Block all internal/staff-roster/contacts/roles/owner KB entries structurally (never leak staff rosters).
+    if (hasInternalKbTag(entry)) continue;
     // F-06: Skip normal-operation tips marked "NOT applicable during a central heating/hot-water outage"
     // when the guest's report or intake answers (e.g. radiators_also_cold = Yes) indicate an outage.
-    if (reportsOutage && OUTAGE_EXCLUSION_CAVEAT_PATTERN.test(entry.body)) return false;
-    // Strip internal caveats and ensure guest-safe content remains
+    if (reportsOutage && OUTAGE_EXCLUSION_CAVEAT_PATTERN.test(entry.body)) continue;
+    // Strip internal caveats & internal-ops sentences while keeping guest-safe facts (e.g. SSID/parking/check-out).
     const guestSafe = sanitizeKbTextForGuest(entry.body);
-    if (!guestSafe) return false;
+    if (!guestSafe) continue;
     // Never append an English KB snippet verbatim onto a non-English reply
-    if (targetLang && detectGuestLanguage(guestSafe, 'en') !== targetLang) return false;
-    // Anti-anchoring check: the KB entry MUST match the topic of the guest's request
+    if (targetLang && detectGuestLanguage(guestSafe, 'en') !== targetLang) continue;
+
+    const entryTags = new Set(entry.appliesTo.map((t) => t.trim().toLowerCase()));
+    const matchesAskedExtractor =
+      askedTagSet.size > 0 && Array.from(askedTagSet).some((t) => entryTags.has(t));
+
+    // Anti-anchoring check: entry MUST match either primary case topic or an explicitly asked info topic.
     const topicScore = scoreKbEntryTopicalMatch(entry, {
       category: effectiveCategory,
       subcategory: effectiveSubcategory,
       caseType: effectiveCaseType,
       text: combinedGuestText,
     });
-    return topicScore > 0;
-  });
+    if (topicScore <= 0 && !matchesAskedExtractor) continue;
 
-  if (!match) return null;
+    const focusedSafe =
+      askedExtractors.length > 0 && (isInfoOrGuidedFactsInquiry || askedExtractors.length > 1)
+        ? extractRelevantSafeSentences(
+            guestSafe,
+            askedExtractors.map((ex) => ex.sentenceRegex),
+          )
+        : guestSafe;
+    const cleanBody = redactSensitiveText(focusedSafe, secrets).trim();
+    if (!cleanBody) continue;
 
-  const cleanBody = redactSensitiveText(sanitizeKbTextForGuest(match.body), secrets).trim();
-  if (!cleanBody) return null;
+    matchedEntries.push({
+      entry,
+      cleanText: cleanBody,
+      score: topicScore + (matchesAskedExtractor ? 8 : 0),
+    });
+  }
 
+  matchedEntries.sort((a, b) => b.score - a.score);
+
+  const selectedEntries = matchedEntries.slice(0, askedExtractors.length > 1 ? 2 : 1);
+  const summaryParts: string[] = selectedEntries.map((m) =>
+    truncateAtSentenceBoundary(m.cleanText, selectedEntries.length > 1 ? 220 : 380),
+  );
+  const combinedSoFarLower = summaryParts.join(' ').toLowerCase();
+
+  // Supplement with verified runtime unit/reservation facts for Wi-Fi / check-out / late check-out / check-in
+  // when asked and not already covered by the selected KB snippet (100% data-driven, zero hardcodes).
+  const askedWifi =
+    askedExtractors.some((ex) => ex.topic === 'wifi') ||
+    effectiveCategory === 'wifi' ||
+    effectiveSubcategory === 'wrong_password';
+  if (
+    askedWifi &&
+    context.unit.wifiSsid &&
+    !combinedSoFarLower.includes(context.unit.wifiSsid.toLowerCase())
+  ) {
+    const routerLoc = context.unit.wifiRouterLocation ? ` (${context.unit.wifiRouterLocation})` : '';
+    const wifiLines: Record<FallbackLocale, string> = {
+      en: `Your verified Wi-Fi network (SSID) is "${context.unit.wifiSsid}"${routerLoc}. For security, the Wi-Fi login details are in your secure check-in guide — please verify you are joining this exact network name and check whether the router Online light is steady.`,
+      de: `Ihr bestätigtes WLAN-Netzwerk (SSID) lautet „${context.unit.wifiSsid}“${routerLoc}. Aus Sicherheitsgründen finden Sie die WLAN-Zugangsdaten in Ihren sicheren Check-in-Informationen — bitte prüfen Sie, ob Sie genau dieses Netzwerk wählen und ob die Online-Leuchte am Router leuchtet.`,
+      es: `Tu red Wi-Fi verificada (SSID) es "${context.unit.wifiSsid}"${routerLoc}. Por seguridad, los datos de acceso Wi-Fi están en tu guía segura de check-in; comprueba que te conectas exactamente a esa red y si la luz Online del router está encendida.`,
+      it: `La rete Wi-Fi verificata (SSID) è "${context.unit.wifiSsid}"${routerLoc}. Per sicurezza, le credenziali Wi-Fi sono nella guida di check-in sicura: verifichi di collegarsi a questa rete esatta e che la spia Online del router sia accesa.`,
+      fr: `Votre réseau Wi-Fi vérifié (SSID) est « ${context.unit.wifiSsid} »${routerLoc}. Pour votre sécurité, les identifiants Wi-Fi figurent dans votre guide d'arrivée sécurisé ; vérifiez que vous rejoignez bien ce réseau et si le voyant Online du routeur est allumé.`,
+    };
+    summaryParts.push(wifiLines[locale]);
+  }
+
+  const askedCheckout =
+    askedExtractors.some((ex) => ex.topic === 'checkout') ||
+    effectiveSubcategory === 'late_checkout' ||
+    effectiveCaseType === 'late_checkout_turnover';
+  if (
+    askedCheckout &&
+    context.reservation.checkOutTime &&
+    !combinedSoFarLower.includes(context.reservation.checkOutTime.toLowerCase())
+  ) {
+    const isLateReq =
+      effectiveSubcategory === 'late_checkout' ||
+      effectiveCaseType === 'late_checkout_turnover' ||
+      /\blate[\s-]?check[\s-]?out\b/i.test(combinedGuestText);
+    const checkoutLines: Record<FallbackLocale, string> = isLateReq
+      ? {
+          en: `Your current confirmed check-out time is ${context.reservation.checkOutTime}; any later check-out depends on confirming the cleaning turnover schedule first.`,
+          de: `Ihre aktuell bestätigte Check-out-Zeit ist ${context.reservation.checkOutTime} Uhr; ein späterer Check-out hängt von der Prüfung des Reinigungsplans ab.`,
+          es: `Tu hora de check-out confirmada actualmente es a las ${context.reservation.checkOutTime}; cualquier salida más tarde depende de verificar primero el horario de limpieza.`,
+          it: `L'orario di check-out attualmente confermato è alle ${context.reservation.checkOutTime}; un eventuale check-out posticipato dipende prima dalla verifica del turno di pulizia.`,
+          fr: `Votre heure de départ (check-out) confirmée est actuellement ${context.reservation.checkOutTime} ; tout départ tardif dépend d'abord de la vérification du planning de ménage.`,
+        }
+      : {
+          en: `Standard check-out time for your stay is ${context.reservation.checkOutTime}.`,
+          de: `Die reguläre Check-out-Zeit für Ihren Aufenthalt ist ${context.reservation.checkOutTime} Uhr.`,
+          es: `La hora estándar de check-out de tu estancia es a las ${context.reservation.checkOutTime}.`,
+          it: `L'orario standard di check-out per il suo soggiorno è alle ${context.reservation.checkOutTime}.`,
+          fr: `L'heure standard de départ (check-out) pour votre séjour est ${context.reservation.checkOutTime}.`,
+        };
+    summaryParts.push(checkoutLines[locale]);
+  }
+
+  const askedCheckin = askedExtractors.some((ex) => ex.topic === 'checkin');
+  if (
+    askedCheckin &&
+    context.reservation.checkInTime &&
+    !combinedSoFarLower.includes(context.reservation.checkInTime.toLowerCase())
+  ) {
+    const checkinLines: Record<FallbackLocale, string> = {
+      en: `Standard check-in starts from ${context.reservation.checkInTime}.`,
+      de: `Der reguläre Check-in beginnt ab ${context.reservation.checkInTime} Uhr.`,
+      es: `El check-in estándar comienza a partir de las ${context.reservation.checkInTime}.`,
+      it: `Il check-in standard inizia dalle ${context.reservation.checkInTime}.`,
+      fr: `L'arrivée standard (check-in) commence à partir de ${context.reservation.checkInTime}.`,
+    };
+    summaryParts.push(checkinLines[locale]);
+  }
+
+  if (summaryParts.length === 0) return null;
+
+  const finalSummary = truncateAtSentenceBoundary(
+    redactSensitiveText(summaryParts.join(' '), secrets).trim(),
+    460,
+  );
+  if (!finalSummary) return null;
+
+  const primaryEntryId = selectedEntries[0]?.entry.id ?? '';
   return {
-    entryId: match.id,
-    summary: cleanBody.slice(0, 400),
+    entryId: primaryEntryId,
+    summary: finalSummary,
   };
 }
 
@@ -1467,9 +1692,61 @@ export function composeFirstReply(input: FirstReplyInput): ComposedFirstReply {
     input.ownerTeamLabel?.trim() ||
     resolveHumanTeamLabel(input.decision, fallbackLocale);
 
+  const safeVerifiedFact = input.verifiedKbFact
+    ? redactSensitiveText(input.verifiedKbFact.summary, input.extraSecrets).trim()
+    : '';
+  const isDirectFactsInquiry =
+    kind === 'autonomous' &&
+    !input.templateKind &&
+    safeVerifiedFact.length > 0 &&
+    (input.caseType === 'info_request' ||
+      input.caseType === 'parking_request' ||
+      input.caseType === 'late_checkout_turnover' ||
+      input.subcategory === 'parking' ||
+      input.subcategory === 'late_checkout' ||
+      input.subcategory === 'wrong_password' ||
+      input.subcategory === 'checkout' ||
+      input.subcategory === 'checkin');
+
+  const directFactLeadByLocale: Record<
+    FallbackLocale,
+    (name: string, ref: string, fact: string, team: string, next: string) => string
+  > = {
+    en: (name, ref, fact, team, next) => {
+      const capTeam = team.length > 0 ? team[0]!.toUpperCase() + team.slice(1) : team;
+      return `Hi ${name}, here are the verified details for your apartment (reference ${ref}): ${fact} ${capTeam} is here if you still need help — let us know if anything else comes up, and we will follow up by ${next} if needed.`;
+    },
+    de: (name, ref, fact, team, next) => {
+      const capTeam = team.length > 0 ? team[0]!.toUpperCase() + team.slice(1) : team;
+      return `Hallo ${name}, hier sind die bestätigten Angaben für Ihre Wohnung (Referenz ${ref}): ${fact} ${capTeam} hilft Ihnen gern weiter — geben Sie kurz Bescheid, falls noch etwas offen ist; bei Bedarf melden wir uns bis ${next}.`;
+    },
+    es: (name, ref, fact, team, next) => {
+      const capTeam = team.length > 0 ? team[0]!.toUpperCase() + team.slice(1) : team;
+      return `Hola ${name}, aquí tienes los datos verificados de tu apartamento (referencia ${ref}): ${fact} ${capTeam} queda disponible si necesitas ayuda adicional; si hace falta seguimiento, te actualizaremos antes de las ${next}.`;
+    },
+    it: (name, ref, fact, team, next) => {
+      const capTeam = team.length > 0 ? team[0]!.toUpperCase() + team.slice(1) : team;
+      return `Ciao ${name}, ecco i dettagli verificati per il suo appartamento (riferimento ${ref}): ${fact} ${capTeam} resta a disposizione se ha bisogno di ulteriore supporto; se necessario la aggiorneremo entro le ${next}.`;
+    },
+    fr: (name, ref, fact, team, next) => {
+      const capTeam = team.length > 0 ? team[0]!.toUpperCase() + team.slice(1) : team;
+      return `Bonjour ${name}, voici les informations vérifiées pour votre logement (référence ${ref}) : ${fact} ${capTeam} reste à votre disposition si besoin ; en cas de suivi, nous reviendrons vers vous d'ici ${next}.`;
+    },
+  };
+
   let interpolatedBody: string;
+  let factAlreadyEmbedded = false;
   if (kind === 'autonomous' && !input.templateKind && isCourtesyOnlyGuestMessage(input.guestText)) {
     interpolatedBody = COURTESY_REPLY[fallbackLocale](safeName);
+  } else if (isDirectFactsInquiry) {
+    interpolatedBody = directFactLeadByLocale[fallbackLocale](
+      safeName,
+      input.caseReference,
+      safeVerifiedFact,
+      ownerTeam,
+      nextUpdateBy,
+    );
+    factAlreadyEmbedded = true;
   } else if (SUMMARY_PLACEHOLDER_PATTERN.test(templateBody)) {
     // Template natively supports {guestIssueSummary} / {{guest_issue_summary}} -> single-pass safe render!
     interpolatedBody = interpolatePlaceholders(templateBody, {
@@ -1531,10 +1808,11 @@ export function composeFirstReply(input: FirstReplyInput): ComposedFirstReply {
   parts.push(interpolatedBody);
 
   const knowledgeRefs: string[] = [];
-  if (input.verifiedKbFact) {
-    const safeFact = redactSensitiveText(input.verifiedKbFact.summary, input.extraSecrets).trim();
-    if (safeFact.length > 0) {
-      parts.push(safeFact);
+  if (input.verifiedKbFact && safeVerifiedFact.length > 0) {
+    if (!factAlreadyEmbedded) {
+      parts.push(safeVerifiedFact);
+    }
+    if (input.verifiedKbFact.entryId.trim().length > 0) {
       knowledgeRefs.push(input.verifiedKbFact.entryId);
     }
   }

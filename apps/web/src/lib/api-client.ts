@@ -638,14 +638,19 @@ export function createApiClient(config: ApiClientConfig): ApiClient {
         signal,
       }),
 
-    sendGuestMessage: (conversationId, body, signal) =>
-      request({
+    sendGuestMessage: (conversationId, body, signal) => {
+      const parsed = SendMessageRequest.parse(body);
+      const path = parsed.caseId
+        ? `/api/guest/cases/${encodeSegment(parsed.caseId)}/messages`
+        : `/api/guest/conversations/${encodeSegment(conversationId)}/messages`;
+      return request({
         method: HTTP_METHOD.POST,
-        path: `/api/guest/conversations/${encodeSegment(conversationId)}/messages`,
-        body: SendMessageRequest.parse(body),
+        path,
+        body: parsed,
         responseSchema: SendMessageResponse,
         signal,
-      }),
+      });
+    },
 
     uploadGuestMedia: (input, signal) => {
       const targetType = MediaTargetType.parse(input.targetType);
@@ -787,32 +792,38 @@ export function createApiClient(config: ApiClientConfig): ApiClient {
         signal,
       }),
 
-    takeoverConversation: (conversationId, body, signal) =>
-      request({
+    takeoverConversation: (conversationId, body, signal) => {
+      const parsed = TakeoverRequest.parse(body);
+      return request({
         method: HTTP_METHOD.POST,
         path: `/api/audit/conversations/${encodeSegment(conversationId)}/takeover`,
-        body: TakeoverRequest.parse(body),
+        body: parsed,
         responseSchema: ConversationControlMutationResponse,
         signal,
-      }),
+      });
+    },
 
-    releaseConversation: (conversationId, body, signal) =>
-      request({
+    releaseConversation: (conversationId, body, signal) => {
+      const parsed = ReleaseRequest.parse(body);
+      return request({
         method: HTTP_METHOD.POST,
         path: `/api/audit/conversations/${encodeSegment(conversationId)}/release`,
-        body: ReleaseRequest.parse(body),
+        body: parsed,
         responseSchema: ConversationControlMutationResponse,
         signal,
-      }),
+      });
+    },
 
-    sendAuditorMessage: (conversationId, body, signal) =>
-      request({
+    sendAuditorMessage: (conversationId, body, signal) => {
+      const parsed = SendMessageRequest.parse(body);
+      return request({
         method: HTTP_METHOD.POST,
         path: `/api/audit/conversations/${encodeSegment(conversationId)}/messages`,
-        body: SendMessageRequest.parse(body),
+        body: parsed,
         responseSchema: SendMessageResponse,
         signal,
-      }),
+      });
+    },
 
     recordServiceAcceptance: (serviceRequestId, body, signal) =>
       request({

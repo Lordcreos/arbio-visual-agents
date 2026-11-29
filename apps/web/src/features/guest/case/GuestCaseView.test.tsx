@@ -7,6 +7,7 @@ import { AuthProvider, type AuthClientLike } from '../../../auth/AuthProvider';
 import { I18nProvider } from '../../../i18n';
 import {
   ApiClientError,
+  createApiClient,
   GuestCaseMediaListResponse,
   MAX_PHOTO_BYTES,
   MediaSignedUrlResponse,
@@ -16,6 +17,7 @@ import {
 import { formatTime } from '../../../lib/format';
 import { buildApi, buildPublicCase, IDS } from '../__tests__/fixtures';
 import { GuestCaseView } from './GuestCaseView';
+import { createGuestRealtimeSubscriber, GUEST_UPDATES_POLL_MS } from './use-guest-case';
 
 const ME = {
   userId: '11111111-1111-4111-8111-111111111111',
@@ -151,9 +153,11 @@ describe('GuestCaseView (WP-P3)', () => {
     await user.click(screen.getByRole('button', { name: 'Retry' }));
 
     await waitFor(() => expect(sendGuestMessage).toHaveBeenCalledTimes(2));
-    const first = sendGuestMessage.mock.calls[0]?.[1] as { clientMessageId: string };
-    const second = sendGuestMessage.mock.calls[1]?.[1] as { clientMessageId: string };
+    const first = sendGuestMessage.mock.calls[0]?.[1] as { clientMessageId: string; caseId?: string };
+    const second = sendGuestMessage.mock.calls[1]?.[1] as { clientMessageId: string; caseId?: string };
     expect(second.clientMessageId).toBe(first.clientMessageId);
+    expect(first.caseId).toBe(IDS.case);
+    expect(second.caseId).toBe(IDS.case);
     expect(await screen.findByText('We leave at 11.')).toBeInTheDocument();
     expect(screen.queryByText('Not sent')).not.toBeInTheDocument();
   });
@@ -550,6 +554,11 @@ describe('GuestCaseView chat photos, gallery & UX polish (WP-W4)', () => {
     await user.click(screen.getByRole('button', { name: 'Send' }));
 
     await waitFor(() => expect(sendGuestMessage).toHaveBeenCalledTimes(1));
+    expect(sendGuestMessage.mock.calls[0]?.[1]).toMatchObject({
+      body: 'Here is the leak under the sink.',
+      channel: 'chat',
+      caseId: IDS.case,
+    });
     await waitFor(() => expect(uploadGuestMedia).toHaveBeenCalledTimes(1));
 
     const firstUploadArg = uploadGuestMedia.mock.calls[0]?.[0] as {
@@ -817,5 +826,381 @@ describe('GuestCaseView chat photos, gallery & UX polish (WP-W4)', () => {
     const composer = screen.getByRole('textbox', { name: 'Message' });
     await waitFor(() => expect(composer).toHaveFocus());
     clickSpy.mockRestore();
+  });
+});
+
+describe('GuestCaseView Ola 2 UX, Rating, Persistence & Case Binding Fixes', () => {
+  beforeEach(() => {
+    window.localStorage.clear();
+  });
+
+  it('binds sendGuestMessage to /api/guest/cases/:caseId/messages and forwards caseId on takeover/release/auditor messages (W1-B1, W2-B2)', async () => {
+    const jsonResp = (payload: unknown, status = 200) =>
+      new Response(JSON.stringify(payload), { status, headers: { 'Content-Type': 'application/json' } });
+
+    const msgResp = {
+      replayed: false,
+      caseId: IDS.case,
+      message: {
+        id: IDS.message3,
+        author: 'guest',
+        channel: 'chat',
+        body: 'Any update?',
+        seq: 3,
+        createdAt: '2026-11-28T10:15:00.000Z',
+      },
+    };
+    const controlResp = {
+      mode: 'human',
+      controlVersion: 2,
+      ownerUserId: ME.userId,
+      replayed: false,
+    };
+    const releaseResp = {
+      mode: 'agents',
+      controlVersion: 3,
+      ownerUserId: null,
+      replayed: false,
+    };
+
+    const fetchMock = vi
+      .fn<typeof fetch>()
+      .mockResolvedValueOnce(jsonResp(msgResp, 201))
+      .mockResolvedValueOnce(jsonResp(controlResp, 200))
+      .mockResolvedValueOnce(jsonResp(releaseResp, 200))
+      .mockResolvedValueOnce(jsonResp({ ...msgResp, message: { ...msgResp.message, author: 'staff' } }, 201));
+
+    const client = createApiClient({
+      baseUrl: 'http://localhost:8787',
+      getAccessToken: () => 'jwt-token',
+      fetchImpl: fetchMock,
+    });
+
+    await client.sendGuestMessage(IDS.conversation, {
+      body: 'Any update?',
+      channel: 'chat',
+      clientMessageId: 'guest-msg-1',
+      caseId: IDS.case,
+    });
+    expect(fetchMock.mock.calls[0]?.[0]).toBe(`http://localhost:8787/api/guest/cases/${IDS.case}/messages`);
+    expect(JSON.parse(String(fetchMock.mock.calls[0]?.[1]?.body))).toMatchObject({
+      body: 'Any update?',
+      caseId: IDS.case,
+    });
+
+    await client.takeoverConversation(IDS.conversation, {
+      idempotencyKey: 'takeover-key-01',
+      caseId: IDS.case,
+    });
+    expect(JSON.parse(String(fetchMock.mock.calls[1]?.[1]?.body))).toMatchObject({
+      idempotencyKey: 'takeover-key-01',
+      caseId: IDS.case,
+    });
+
+    await client.releaseConversation(IDS.conversation, {
+      handbackSummary: 'Handled with guest.',
+      idempotencyKey: 'release-key-01',
+      caseId: IDS.case,
+    });
+    expect(JSON.parse(String(fetchMock.mock.calls[2]?.[1]?.body))).toMatchObject({
+      handbackSummary: 'Handled with guest.',
+      caseId: IDS.case,
+    });
+
+    await client.sendAuditorMessage(IDS.conversation, {
+      body: 'Technician confirmed.',
+      channel: 'chat',
+      clientMessageId: 'staff-msg-1',
+      caseId: IDS.case,
+    });
+    expect(JSON.parse(String(fetchMock.mock.calls[3]?.[1]?.body))).toMatchObject({
+      body: 'Technician confirmed.',
+      caseId: IDS.case,
+    });
+  });
+
+  it('supports accessible 1-5 star rating via click & keyboard and sends rating on confirmation (W1-B3)', async () => {
+    const user = userEvent.setup();
+    const resolved = buildPublicCase({
+      status: 'resolved',
+      triage: { state: 'decided', handledBy: 'assistant', decidedAt: iso(-8 * 60_000) },
+      canConfirmResolution: true,
+      canReopen: true,
+      canRequestHuman: false,
+      handling: { state: 'handled', firstReplyAt: iso(-7 * 60_000), handledAt: iso(-6 * 60_000), nextUpdateBy: null },
+    });
+    const sendGuestResolutionFeedback = vi.fn().mockResolvedValue({
+      case: { ...resolved, canConfirmResolution: false, version: resolved.version + 1 },
+      outcome: 'confirmed',
+      evidenceId: IDS.message3,
+      reopened: false,
+      replayed: false,
+      serverTime: iso(0),
+    });
+
+    renderCase(apiFor(caseResponse(resolved), { sendGuestResolutionFeedback }));
+
+    const radiogroup = await screen.findByRole('radiogroup', { name: 'Rate how we handled your case' });
+    const fourStars = within(radiogroup).getByRole('radio', { name: '4 stars' });
+    await user.click(fourStars);
+    expect(fourStars).toHaveAttribute('aria-checked', 'true');
+    // Keyboard ArrowRight advances to 5 stars
+    await user.keyboard('{ArrowRight}');
+    const fiveStars = within(radiogroup).getByRole('radio', { name: '5 stars' });
+    expect(fiveStars).toHaveAttribute('aria-checked', 'true');
+
+    // No duplicate Reopen buttons when ResolvedBanner is visible
+    expect(screen.getByRole('button', { name: /Issue came back\? Reopen case/i })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Still not fixed · reopen' })).toBeNull();
+
+    await user.click(screen.getByRole('button', { name: "It's fixed" }));
+    expect(await screen.findByText("Thanks. We've recorded that it's fixed.")).toBeInTheDocument();
+    expect(document.querySelector('[data-resolution-rating="5"]')).toBeInTheDocument();
+    expect(sendGuestResolutionFeedback).toHaveBeenCalledWith(
+      IDS.case,
+      expect.objectContaining({ outcome: 'confirmed', rating: 5 }),
+    );
+  });
+
+  it('renders persisted confirmed thank-you state with stars after reload instead of re-asking (W1-I3)', async () => {
+    const alreadyConfirmed = buildPublicCase({
+      status: 'resolved',
+      triage: { state: 'decided', handledBy: 'assistant', decidedAt: iso(-12 * 60_000) },
+      canConfirmResolution: false,
+      canReopen: true,
+      canRequestHuman: false,
+      timeline: [
+        {
+          id: '0e6f1a2b-3c4d-4e5f-8a9b-0c1d2e3f4a81',
+          seq: 5,
+          track: 'repair',
+          at: iso(-5 * 60_000),
+          summary: { key: 'guest.updates.case_resolved', params: {} },
+        },
+        {
+          id: '0e6f1a2b-3c4d-4e5f-8a9b-0c1d2e3f4a82',
+          seq: 6,
+          track: 'repair',
+          at: iso(-2 * 60_000),
+          summary: { key: 'guest.updates.resolution_confirmed', params: { rating: 4 } },
+        },
+      ],
+    });
+
+    renderCase(apiFor(caseResponse(alreadyConfirmed)));
+
+    expect(await screen.findByText("Thanks. We've recorded that it's fixed.")).toBeInTheDocument();
+    expect(screen.queryByText('Is it working now?')).toBeNull();
+    expect(document.querySelector('[data-resolution-rating="4"]')).toBeInTheDocument();
+  });
+
+  it('scopes ResolvedBanner reopen idempotencyKey by case version across repeated resolve -> reopen -> resolve cycles (W1-I5)', async () => {
+    const user = userEvent.setup();
+    const resolvedV5 = buildPublicCase({
+      status: 'resolved',
+      version: 5,
+      canConfirmResolution: true,
+      canReopen: true,
+    });
+    const reopenedV6 = buildPublicCase({
+      status: 'reopened',
+      version: 6,
+      canConfirmResolution: false,
+      canReopen: false,
+    });
+    const resolvedV7 = buildPublicCase({
+      status: 'resolved',
+      version: 7,
+      canConfirmResolution: true,
+      canReopen: true,
+    });
+
+    const sendGuestResolutionFeedback = vi
+      .fn()
+      .mockResolvedValueOnce({
+        case: resolvedV7,
+        outcome: 'still_broken',
+        evidenceId: null,
+        reopened: true,
+        replayed: false,
+        serverTime: iso(1000),
+      })
+      .mockResolvedValueOnce({
+        case: reopenedV6,
+        outcome: 'still_broken',
+        evidenceId: null,
+        reopened: true,
+        replayed: false,
+        serverTime: iso(2000),
+      });
+
+    renderCase(apiFor(caseResponse(resolvedV5), { sendGuestResolutionFeedback }));
+
+    const reopenBtn = await screen.findByRole('button', { name: /Issue came back\? Reopen case/i });
+    await user.click(reopenBtn);
+    await waitFor(() => expect(sendGuestResolutionFeedback).toHaveBeenCalledTimes(1));
+
+    // Version advanced from 5 -> 7; clicking reopen again generates a fresh idempotencyKey.
+    await user.click(await screen.findByRole('button', { name: /Issue came back\? Reopen case/i }));
+    await waitFor(() => expect(sendGuestResolutionFeedback).toHaveBeenCalledTimes(2));
+
+    const firstKey = (sendGuestResolutionFeedback.mock.calls[0]?.[1] as { idempotencyKey: string }).idempotencyKey;
+    const secondKey = (sendGuestResolutionFeedback.mock.calls[1]?.[1] as { idempotencyKey: string }).idempotencyKey;
+    expect(secondKey).not.toBe(firstKey);
+  });
+
+  it('translates StatusHero lastAction keys cleanly via translateExtraTimelineKey and guest.updates.* (W1-P1) and renders friendly Staff badge (W3-#9)', async () => {
+    const response = caseResponse({
+      status: 'service_requested',
+      triage: { state: 'decided', handledBy: 'assistant', decidedAt: iso(-5 * 60_000) },
+      handling: {
+        state: 'handled',
+        firstReplyAt: iso(-4 * 60_000),
+        handledAt: iso(-3 * 60_000),
+        nextUpdateBy: iso(15 * 60_000),
+        lastActionAt: iso(-2 * 60_000),
+        lastAction: { key: 'guest.updates.service_requested', params: { kind: 'maintenance' } },
+      },
+      messages: [
+        {
+          id: IDS.message1,
+          author: 'assistant',
+          channel: 'chat',
+          body: 'We requested a repair visit.',
+          seq: 1,
+          createdAt: iso(-4 * 60_000),
+        },
+        {
+          id: IDS.message2,
+          author: 'staff',
+          channel: 'chat',
+          body: 'I am confirming the technician slot now.',
+          seq: 2,
+          createdAt: iso(-2 * 60_000),
+        },
+      ],
+    });
+
+    renderCase(apiFor(response));
+    const pass = await screen.findByRole('article', { name: 'Your case pass' });
+    expect(within(pass).getByText('Repair visit requested')).toBeInTheDocument();
+    expect(within(pass).queryByText('Case updated')).toBeNull();
+
+    // Staff bubble displays "Arbio team" + friendly "Staff" badge (never internal "AUD")
+    const log = screen.getByRole('log', { name: 'Conversation' });
+    expect(within(log).getByText('Arbio team')).toBeInTheDocument();
+    expect(within(log).getByText('Staff')).toBeInTheDocument();
+    expect(within(log).queryByText('AUD')).toBeNull();
+    // Assistant bubble does not repeat redundant "[AI]" badge next to "Concierge · AI"
+    expect(within(log).getByText('Concierge · AI')).toBeInTheDocument();
+    expect(within(log).queryByText('AI')).toBeNull();
+  });
+
+  it('detaches unauthorized Realtime channel cleanly on CHANNEL_ERROR and falls back to 2000ms polling (W2-I2)', async () => {
+    expect(GUEST_UPDATES_POLL_MS).toBe(2000);
+    let subscribeCb: ((status: string) => void) | null = null;
+    const channelObj = {
+      on: vi.fn().mockReturnThis(),
+      subscribe: vi.fn((cb: (status: string) => void) => {
+        subscribeCb = cb;
+        return channelObj;
+      }),
+    };
+    const removeChannel = vi.fn();
+    const fakeSupabase = {
+      channel: vi.fn(() => channelObj),
+      removeChannel,
+    };
+    const getGuestUpdates = vi.fn().mockResolvedValue(noUpdates);
+    const api = buildApi({ getGuestUpdates });
+
+    const subscriber = createGuestRealtimeSubscriber(
+      fakeSupabase as unknown as Parameters<typeof createGuestRealtimeSubscriber>[0],
+      api,
+      IDS.case,
+      () => 0,
+      2000,
+    );
+
+    const onStatusChange = vi.fn();
+    const sub = subscriber({ onItem: vi.fn(), onStatusChange });
+    expect(subscribeCb).not.toBeNull();
+
+    // Simulate Supabase Realtime Unauthorized CHANNEL_ERROR
+    subscribeCb!('CHANNEL_ERROR');
+    expect(removeChannel).toHaveBeenCalledTimes(1);
+    expect(removeChannel).toHaveBeenCalledWith(channelObj);
+
+    // Subsequent CLOSED event from removal is ignored (no double detach or duplicate fallback)
+    subscribeCb!('CLOSED');
+    expect(removeChannel).toHaveBeenCalledTimes(1);
+
+    await Promise.resolve();
+    expect(onStatusChange).toHaveBeenCalledWith('SUBSCRIBED');
+    sub.unsubscribe();
+  });
+
+  it('hides stale human_joined notification when humanInControl is false and hides redundant LIVE UPDATE toast when resolved (W2-I6, W3-#3)', async () => {
+    // 1) Resolved case: even if updates contain case_resolved notification, no redundant LIVE UPDATE toast renders.
+    const getGuestUpdatesResolved = vi
+      .fn()
+      .mockResolvedValueOnce(GuestUpdatesResponse.parse({ updates: [], nextAfterSeq: 1 }))
+      .mockResolvedValue(
+        GuestUpdatesResponse.parse({
+          updates: [
+            {
+              id: '0e6f1a2b-3c4d-4e5f-8a9b-0c1d2e3f4a90',
+              seq: 2,
+              kind: 'case_changed',
+              at: iso(0),
+              notificationKind: 'case_resolved',
+            },
+          ],
+          nextAfterSeq: 2,
+        }),
+      );
+    const { unmount } = renderCase(
+      apiFor(
+        caseResponse({
+          status: 'resolved',
+          humanInControl: false,
+          canConfirmResolution: true,
+          canReopen: true,
+        }),
+        { getGuestUpdates: getGuestUpdatesResolved },
+      ),
+    );
+    await screen.findByRole('article', { name: 'Your case pass' });
+    expect(document.querySelector('[data-resolved-banner]')).not.toBeNull();
+    expect(document.querySelector('[data-live-notification]')).toBeNull();
+    unmount();
+
+    // 2) Active case where humanInControl is false: stale human_joined banner is never shown.
+    const getGuestUpdatesHandedBack = vi.fn().mockResolvedValue(
+      GuestUpdatesResponse.parse({
+        updates: [
+          {
+            id: '0e6f1a2b-3c4d-4e5f-8a9b-0c1d2e3f4a91',
+            seq: 3,
+            kind: 'case_changed',
+            at: iso(0),
+            notificationKind: 'human_joined',
+          },
+        ],
+        nextAfterSeq: 3,
+      }),
+    );
+    renderCase(
+      apiFor(
+        caseResponse({
+          status: 'escalated_to_team',
+          humanInControl: false,
+        }),
+        { getGuestUpdates: getGuestUpdatesHandedBack },
+      ),
+    );
+    await screen.findByRole('article', { name: 'Your case pass' });
+    expect(document.querySelector('[data-live-notification="human_joined"]')).toBeNull();
+    expect(screen.queryByText('A person from Arbio has joined your case.')).toBeNull();
   });
 });

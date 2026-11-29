@@ -1361,8 +1361,10 @@ export const auditRecordServiceAcceptanceHandler: ToolHandler<'record_service_ac
   }
 
   // Lock parent case first, then service_request.
-  const caseRows = await tx<{ id: string; conversation_id: string; version: number }[]>`
-    select c.id, c.conversation_id, c.version
+  const caseRows = await tx<
+    { id: string; conversation_id: string; version: number; operational_status: string }[]
+  >`
+    select c.id, c.conversation_id, c.version, c.operational_status
     from public.cases c
     where c.organization_id = ${org}::uuid
       and c.id = (
@@ -1465,17 +1467,48 @@ export const auditRecordServiceAcceptanceHandler: ToolHandler<'record_service_ac
   `;
   const evidenceId = insertedEvidence[0]?.id ?? null;
 
-  const bumped = await tx<{ version: number }[]>`
-    update public.cases
-    set operational_status = case
-          when ${input.outcome} = 'completed' and operational_status = 'waiting_provider' then 'verifying'
-          else operational_status
-        end,
-        version = version + 1
-    where id = ${sr.case_id}::uuid
-      and organization_id = ${org}::uuid
-    returning version
-  `;
+  let transitionToVerifying = false;
+  if (input.outcome === 'completed' && caseRow.operational_status !== 'resolved') {
+    const openServices = await tx<{ ok: number }[]>`
+      select 1 as ok
+      from public.service_requests
+      where case_id = ${sr.case_id}::uuid
+        and organization_id = ${org}::uuid
+        and status in ('requested', 'accepted', 'scheduled')
+      limit 1
+    `;
+    const pendingApprovals =
+      openServices.length === 0
+        ? await tx<{ ok: number }[]>`
+            select 1 as ok
+            from public.approval_requests
+            where case_id = ${sr.case_id}::uuid
+              and organization_id = ${org}::uuid
+              and status = 'pending'
+            limit 1
+          `
+        : [];
+    transitionToVerifying = openServices.length === 0 && pendingApprovals.length === 0;
+  }
+
+  const bumped = transitionToVerifying
+    ? await tx<{ version: number }[]>`
+        update public.cases
+        set operational_status = 'verifying',
+            waiting_reason = null,
+            waiting_on = null,
+            version = version + 1
+        where id = ${sr.case_id}::uuid
+          and organization_id = ${org}::uuid
+        returning version
+      `
+    : await tx<{ version: number }[]>`
+        update public.cases
+        set version = version + 1
+        where id = ${sr.case_id}::uuid
+          and organization_id = ${org}::uuid
+        returning version
+      `;
   const newCaseVersion = Number(bumped[0]?.version ?? Number(caseRow.version) + 1);
 
   if (input.outcome === 'accepted') {

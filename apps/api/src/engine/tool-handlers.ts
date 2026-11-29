@@ -54,6 +54,7 @@ import {
   composeFirstReply,
   resolveHumanTeamLabel,
 } from '../triage/first-reply.js';
+import { formatHumanRefLabel } from './ref-labels.js';
 
 /**
  * Multilingual claim-honesty patterns (en / de / es / it / fr) — I2.
@@ -288,6 +289,17 @@ export const delegateTaskHandler: ToolHandler<'delegate_task'> = async (ctx) => 
 export const requestServiceHandler: ToolHandler<'request_service'> = async (ctx) => {
   const simJson = ctx.tx.json(SIMULATED_MAINTENANCE_MARKER as unknown as postgres.JSONValue);
 
+  const staffLookupRows = await ctx.tx<{ external_ref: string; name: string }[]>`
+    select external_ref, name
+    from public.staff_members
+    where organization_id = ${ctx.organizationId}::uuid
+      and external_ref = ${ctx.input.providerRef}
+    limit 1
+  `.catch(() => [] as { external_ref: string; name: string }[]);
+  const staffMap = new Map(staffLookupRows.map((r) => [r.external_ref, r.name]));
+  const providerLabel =
+    formatHumanRefLabel(ctx.input.providerRef, staffMap, ctx.input.kind) ?? ctx.input.providerRef;
+
   const inserted = await ctx.tx<{ id: string }[]>`
     insert into public.service_requests (
       organization_id, case_id, task_id, kind, status, provider_ref, description, simulation
@@ -312,11 +324,11 @@ export const requestServiceHandler: ToolHandler<'request_service'> = async (ctx)
   await ctx.tx`
     update public.cases
     set operational_status = case
-          when operational_status in ('new', 'reviewing', 'in_progress') then 'waiting_provider'
+          when operational_status in ('new', 'reviewing', 'in_progress', 'reopened') then 'waiting_provider'
           else operational_status
         end,
-        waiting_reason = ${`Awaiting provider confirmation (${ctx.input.providerRef})`},
-        waiting_on = ${ctx.input.providerRef}
+        waiting_reason = ${`Awaiting provider confirmation (${providerLabel})`.slice(0, 300)},
+        waiting_on = ${providerLabel.slice(0, 120)}
     where id = ${ctx.input.caseId}::uuid
       and organization_id = ${ctx.organizationId}::uuid
   `;
@@ -1425,11 +1437,22 @@ export const escalateToHumanHandler: ToolHandler<'escalate_to_human'> = async (c
     return { kind: 'failed', errorCode: 'human_task_insert_failed', message: 'Insert failed', retryable: true };
   }
 
+  const queueStaffRows = await ctx.tx<{ external_ref: string; name: string }[]>`
+    select external_ref, name
+    from public.staff_members
+    where organization_id = ${ctx.organizationId}::uuid
+      and external_ref = ${ctx.input.queue}
+    limit 1
+  `.catch(() => [] as { external_ref: string; name: string }[]);
+  const queueStaffMap = new Map(queueStaffRows.map((r) => [r.external_ref, r.name]));
+  const waitingOnLabel =
+    formatHumanRefLabel(ctx.input.queue, queueStaffMap, 'queue') ?? ctx.input.queue;
+
   await ctx.tx`
     update public.cases
     set operational_status = 'waiting_human',
         waiting_reason = ${ctx.input.reason.slice(0, 300)},
-        waiting_on = ${ctx.input.queue.slice(0, 120)}
+        waiting_on = ${waitingOnLabel.slice(0, 120)}
     where id = ${ctx.input.caseId}::uuid
       and organization_id = ${ctx.organizationId}::uuid
   `;
@@ -1874,11 +1897,38 @@ export const resolveCaseHandler: ToolHandler<'resolve_case'> = async (ctx) => {
   await ctx.tx`
     update public.cases
     set operational_status = 'resolved',
+        control_mode = 'agents',
         waiting_reason = null,
         waiting_on = null,
         resolved_at = now()
     where id = ${ctx.input.caseId}::uuid
       and organization_id = ${ctx.organizationId}::uuid
+  `;
+
+  // Release conversation human lease when no other open case on the conversation remains in human control (W1-B2).
+  await ctx.tx`
+    update public.conversation_controls cc
+    set mode = 'agents',
+        owner_user_id = null,
+        lease_expires_at = null,
+        control_version = cc.control_version + 1
+    where cc.organization_id = ${ctx.organizationId}::uuid
+      and cc.mode = 'human'
+      and cc.conversation_id = (
+        select c.conversation_id
+        from public.cases c
+        where c.id = ${ctx.input.caseId}::uuid
+          and c.organization_id = ${ctx.organizationId}::uuid
+      )
+      and not exists (
+        select 1
+        from public.cases c2
+        where c2.conversation_id = cc.conversation_id
+          and c2.organization_id = cc.organization_id
+          and c2.id <> ${ctx.input.caseId}::uuid
+          and c2.operational_status <> 'resolved'
+          and c2.control_mode = 'human'
+      )
   `;
 
   ctx.emitEvent({

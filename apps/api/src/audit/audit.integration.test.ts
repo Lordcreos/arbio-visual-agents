@@ -888,4 +888,209 @@ describe.skipIf(!probe.reachable)('WP-B7 auditor endpoints against local Postgre
     });
     expect(supersededAttempt.status).toBe('conflict');
   });
+
+  it('transitions case to verifying when completing a service request via record_service_acceptance', async () => {
+    const svcCaseId = randomUUID();
+    const svcTaskId = randomUUID();
+    const svcReqId = randomUUID();
+
+    await db.sql`
+      insert into public.cases (
+        id, organization_id, conversation_id, reservation_id, category, priority,
+        operational_status, commercial_status, waiting_reason, waiting_on, version
+      ) values (
+        ${svcCaseId}::uuid, ${orgA}::uuid, ${conversationA}::uuid, ${reservationA}::uuid,
+        'apartment_equipment', 'high', 'in_progress', 'not_assessed',
+        'Waiting for technician', 'provider:maint-1', 1
+      )
+    `;
+    await db.sql`
+      insert into public.tasks (id, organization_id, case_id, assigned_agent, kind, title, status)
+      values (${svcTaskId}::uuid, ${orgA}::uuid, ${svcCaseId}::uuid, 'operations', 'operational', 'Fix heater', 'in_progress')
+    `;
+    await db.sql`
+      insert into public.service_requests (
+        id, organization_id, case_id, task_id, kind, status, provider_ref, description, accepted_at
+      ) values (
+        ${svcReqId}::uuid, ${orgA}::uuid, ${svcCaseId}::uuid, ${svcTaskId}::uuid,
+        'maintenance', 'scheduled', 'maint-1', 'Replace thermostat', now()
+      )
+    `;
+
+    const res = await call('auditor-a1', 'POST', `/api/audit/service-requests/${svcReqId}/acceptance`, {
+      outcome: 'completed',
+      scheduledFor: null,
+      note: 'Thermostat replaced and verified working',
+      idempotencyKey: `svc-complete-ok-${tag}`,
+    });
+    expect(res.status).toBe(200);
+    expect((await res.json()) as { status: string }).toMatchObject({ status: 'completed' });
+
+    const [updatedCase] = await db.sql<
+      { operational_status: string; waiting_reason: string | null; waiting_on: string | null; version: number }[]
+    >`
+      select operational_status, waiting_reason, waiting_on, version
+      from public.cases
+      where id = ${svcCaseId}::uuid
+    `;
+    expect(updatedCase?.operational_status).toBe('verifying');
+    expect(updatedCase?.waiting_reason).toBeNull();
+    expect(updatedCase?.waiting_on).toBeNull();
+    expect(Number(updatedCase?.version)).toBe(2);
+
+    const events = await db.sql<{ type: string; public_summary: { key: string; params: Record<string, unknown> } | null }[]>`
+      select type, public_summary
+      from public.action_events
+      where case_id = ${svcCaseId}::uuid
+        and organization_id = ${orgA}::uuid
+    `;
+    const completedEv = events.find((e) => e.type === 'service.completed');
+    expect(completedEv).toBeDefined();
+    expect(completedEv?.public_summary).toEqual({ key: 'guest.updates.service_completed', params: {} });
+  });
+
+  it('resolves a case directly via POST /api/audit/cases/:caseId/resolve with org scope, version check, human control release, evidence, guest message, timer cancel, and idempotency', async () => {
+    const resolveCaseId = randomUUID();
+    const timerId = randomUUID();
+
+    await db.sql`
+      insert into public.cases (
+        id, organization_id, conversation_id, reservation_id, category, priority,
+        operational_status, commercial_status, control_mode, waiting_reason, waiting_on, version
+      ) values (
+        ${resolveCaseId}::uuid, ${orgA}::uuid, ${conversationA}::uuid, ${reservationA}::uuid,
+        'wifi', 'medium', 'waiting_human', 'not_assessed', 'human',
+        'Awaiting auditor review', 'queue:guest_experience', 2
+      )
+    `;
+
+    if (probe.caps?.hasFollowUpTimers) {
+      await db.sql`
+        insert into public.followup_timers (
+          id, organization_id, case_id, kind, due_at, owner, note, status
+        ) values (
+          ${timerId}::uuid, ${orgA}::uuid, ${resolveCaseId}::uuid, 'guest_update',
+          now() + interval '30 minutes', ${db.sql.json({ type: 'agent', agentId: 'concierge' })},
+          'Pending follow-up before auditor resolution', 'scheduled'
+        )
+      `;
+    }
+
+    // 1. Foreign org auditor => 404
+    const foreignRes = await call('auditor-b', 'POST', `/api/audit/cases/${resolveCaseId}/resolve`, {
+      expectedCaseVersion: 2,
+      resolutionSummary: 'Should not resolve foreign org case',
+      notifyGuest: true,
+      idempotencyKey: `aud-resolve-foreign-${tag}`,
+    });
+    expect(foreignRes.status).toBe(404);
+
+    // 2. Stale case version => 409 with currentVersion
+    const staleRes = await call('auditor-a1', 'POST', `/api/audit/cases/${resolveCaseId}/resolve`, {
+      expectedCaseVersion: 1,
+      resolutionSummary: 'Stale version attempt',
+      notifyGuest: true,
+      idempotencyKey: `aud-resolve-stale-${tag}`,
+    });
+    expect(staleRes.status).toBe(409);
+    const staleErr = ApiError.parse(await staleRes.json());
+    expect(staleErr.error.code).toBe('conflict');
+    expect(staleErr.error.currentVersion).toBe(2);
+
+    // 3. Valid resolve => 200 with evidence, guest closing message, control_mode reset, cancelled timer, and case.resolved event
+    const resolveKey = `aud-resolve-ok-${tag}`;
+    const okRes = await call('auditor-a1', 'POST', `/api/audit/cases/${resolveCaseId}/resolve`, {
+      expectedCaseVersion: 2,
+      resolutionSummary: 'Router rebooted remotely and connection confirmed stable.',
+      notifyGuest: true,
+      idempotencyKey: resolveKey,
+    });
+    expect(okRes.status).toBe(200);
+    const okBody = (await okRes.json()) as {
+      status: string;
+      caseVersion: number;
+      evidenceId: string;
+      messageId: string | null;
+      replayed: boolean;
+    };
+    expect(okBody.status).toBe('resolved');
+    expect(okBody.caseVersion).toBe(3);
+    expect(okBody.evidenceId).toBeTruthy();
+    expect(okBody.messageId).toBeTruthy();
+    expect(okBody.replayed).toBe(false);
+
+    const [caseRow] = await db.sql<
+      { operational_status: string; control_mode: string; resolved_at: Date | null; waiting_reason: string | null; waiting_on: string | null; version: number; reference: string }[]
+    >`
+      select operational_status, control_mode, resolved_at, waiting_reason, waiting_on, version, reference
+      from public.cases
+      where id = ${resolveCaseId}::uuid
+    `;
+    expect(caseRow?.operational_status).toBe('resolved');
+    expect(caseRow?.control_mode).toBe('agents');
+    expect(caseRow?.resolved_at).not.toBeNull();
+    expect(caseRow?.waiting_reason).toBeNull();
+    expect(caseRow?.waiting_on).toBeNull();
+    expect(Number(caseRow?.version)).toBe(3);
+
+    const [evRow] = await db.sql<{ kind: string; guest_visible: boolean; summary: string }[]>`
+      select kind, guest_visible, summary
+      from public.evidence
+      where id = ${okBody.evidenceId}::uuid
+        and organization_id = ${orgA}::uuid
+    `;
+    expect(evRow).toMatchObject({
+      kind: 'operator_report',
+      guest_visible: true,
+      summary: 'Router rebooted remotely and connection confirmed stable.',
+    });
+
+    const [msgRow] = await db.sql<{ author_type: string; visibility: string; body: string }[]>`
+      select author_type, visibility, body
+      from public.messages
+      where id = ${okBody.messageId!}::uuid
+        and organization_id = ${orgA}::uuid
+    `;
+    expect(msgRow?.author_type).toBe('auditor');
+    expect(msgRow?.visibility).toBe('public');
+    expect(msgRow?.body).toContain('Router rebooted remotely and connection confirmed stable.');
+
+    if (probe.caps?.hasFollowUpTimers) {
+      const [timerRow] = await db.sql<{ status: string }[]>`
+        select status from public.followup_timers where id = ${timerId}::uuid
+      `;
+      expect(timerRow?.status).toBe('cancelled');
+    }
+
+    const actionEvents = await db.sql<{ type: string; public_summary: { key: string; params: Record<string, unknown> } | null }[]>`
+      select type, public_summary
+      from public.action_events
+      where case_id = ${resolveCaseId}::uuid
+        and organization_id = ${orgA}::uuid
+    `;
+    expect(actionEvents.some((e) => e.type === 'evidence.recorded')).toBe(true);
+    expect(actionEvents.some((e) => e.type === 'message.sent')).toBe(true);
+    const resolvedEv = actionEvents.find((e) => e.type === 'case.resolved');
+    expect(resolvedEv).toBeDefined();
+    expect(resolvedEv?.public_summary).toEqual({
+      key: 'guest.updates.case_resolved',
+      params: { reference: caseRow!.reference },
+    });
+
+    // 4. Idempotent replay with the same idempotencyKey (and original expectedCaseVersion) => 200 replayed: true, no duplicate rows
+    const replayRes = await call('auditor-a1', 'POST', `/api/audit/cases/${resolveCaseId}/resolve`, {
+      expectedCaseVersion: 2,
+      resolutionSummary: 'Router rebooted remotely and connection confirmed stable.',
+      notifyGuest: true,
+      idempotencyKey: resolveKey,
+    });
+    expect(replayRes.status).toBe(200);
+    const replayBody = (await replayRes.json()) as typeof okBody;
+    expect(replayBody).toEqual({ ...okBody, replayed: true });
+
+    const [evCount] = await db.sql<{ cnt: string }[]>`
+      select count(*)::text as cnt from public.evidence where case_id = ${resolveCaseId}::uuid
+    `;
+    expect(evCount?.cnt).toBe('1');
+  });
 });

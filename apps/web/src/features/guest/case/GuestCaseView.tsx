@@ -263,7 +263,8 @@ function CaseSummaryPass({
     requestAnimationFrame(() => talkRef.current?.scrollIntoView({ block: 'center', behavior: reduceMotion ? 'auto' : 'smooth' }));
   };
   const showTalk = canRequestHuman(publicCase) || alreadyWithPerson(publicCase);
-  const showResolutionFeedback = canConfirmResolution(publicCase) || canReopen(publicCase);
+  const showResolutionFeedback =
+    canConfirmResolution(publicCase) || canReopen(publicCase) || publicCase.status === 'resolved';
   const showEvidenceSection = photos.length > 0 || publicCase.status !== 'resolved';
   const canUploadMorePhotos = Boolean(onUploadMore) && publicCase.status !== 'resolved' && photos.length < MAX_PHOTOS_PER_TARGET;
   const notificationAnnouncement = latestNotification ? t(`guest.notification.${latestNotification}`) : '';
@@ -280,24 +281,24 @@ function CaseSummaryPass({
       <header
         data-case-pass-header
         className={cn(
-          'flex justify-between gap-3 border-b border-border/80 bg-surface-raised px-4 py-3.5 text-text sm:px-5 sm:py-4',
+          'flex justify-between gap-2.5 border-b border-border/80 bg-surface-raised px-3.5 py-2 text-text min-[1100px]:gap-3 min-[1100px]:px-5 min-[1100px]:py-4',
           publicCase.unitName ? 'items-start' : 'items-center',
         )}
       >
-        <div className="flex min-w-0 flex-1 items-start gap-2.5">
+        <div className="flex min-w-0 flex-1 items-center gap-2 min-[1100px]:items-start min-[1100px]:gap-2.5">
           <span
             aria-hidden="true"
-            className="mt-0.5 inline-flex size-7 shrink-0 items-center justify-center rounded-lg border border-border/75 bg-surface-sunken text-accent-text"
+            className="inline-flex size-6.5 shrink-0 items-center justify-center rounded-lg border border-border/75 bg-surface-sunken text-accent-text min-[1100px]:mt-0.5 min-[1100px]:size-7"
           >
-            <TicketIcon className="size-4" />
+            <TicketIcon className="size-3.5 min-[1100px]:size-4" />
           </span>
           <div className="min-w-0 flex-1">
-            <h2 className="text-[15.5px] leading-snug font-semibold tracking-[-0.02em] text-text sm:text-[16.5px]">
+            <h2 className="text-[14.5px] leading-snug font-semibold tracking-[-0.02em] text-text min-[1100px]:text-[16.5px]">
               {t('guest.pass.title')}
             </h2>
             {publicCase.unitName && (
               <p
-                className="mt-0.5 line-clamp-2 text-[13px] leading-snug font-medium break-words text-text-muted"
+                className="truncate text-[12.5px] leading-snug font-medium text-text-muted min-[1100px]:mt-0.5 min-[1100px]:line-clamp-2 min-[1100px]:whitespace-normal min-[1100px]:break-words min-[1100px]:text-[13px]"
                 title={publicCase.unitName}
               >
                 {publicCase.unitName}
@@ -305,13 +306,13 @@ function CaseSummaryPass({
             )}
           </div>
         </div>
-        <span className="mt-0.5 shrink-0 rounded-lg border border-border/85 bg-surface-sunken px-2.5 py-1 text-right font-code text-xs font-semibold text-accent-text tabular-nums">
+        <span className="mt-0.5 hidden shrink-0 rounded-lg border border-border/85 bg-surface-sunken px-2.5 py-1 text-right font-code text-xs font-semibold text-accent-text tabular-nums min-[1100px]:inline-block">
           {publicCase.reference}
         </span>
       </header>
 
-      {/* Always-visible Status Hero + Guaranteed Next Update (mobile + desktop) */}
-      <PassSegment className="px-4 py-3.5 sm:px-5 sm:py-4">
+      {/* Always-visible Status Hero + Guaranteed Next Update (compact on mobile <1100px, expanded on desktop) */}
+      <PassSegment className="px-3.5 py-2.5 min-[1100px]:px-5 min-[1100px]:py-4">
         <StatusHero
           publicCase={publicCase}
           clockOffsetMs={clockOffsetMs}
@@ -322,17 +323,23 @@ function CaseSummaryPass({
           onFocusChat={onFocusChat}
           announcement={combinedAnnouncement}
           headingRef={heroHeadingRef}
+          expandedOnMobile={detailsOpen}
         />
 
         {showResolutionFeedback && (
-          <div className="mt-3">
-            <ResolutionFeedbackBar api={apiClient} publicCase={publicCase} onCase={onCase} />
+          <div className="mt-2.5 min-[1100px]:mt-3">
+            <ResolutionFeedbackBar
+              api={apiClient}
+              publicCase={publicCase}
+              onCase={onCase}
+              hideReopen={publicCase.status === 'resolved'}
+            />
           </div>
         )}
       </PassSegment>
 
       {/* Mobile collapsible trigger (Stitch 4b): collapsed by default < 1100px so Concierge Chat stays immediately visible */}
-      <div className="px-4 pb-3.5 sm:px-5 sm:pb-4 min-[1100px]:hidden">
+      <div className="px-3.5 pb-2.5 min-[1100px]:hidden">
         <button
           type="button"
           data-case-details-toggle
@@ -607,10 +614,11 @@ export function GuestCaseView({ caseId }: { readonly caseId: string }) {
   const back = (
     <Link
       to="/guest"
-      className="inline-flex min-h-11 min-w-0 items-center gap-1.5 rounded-xl border border-border/80 bg-surface-sunken/75 px-3 text-[13px] font-semibold text-text transition-colors duration-150 ease-standard hover:border-border-strong hover:bg-surface-sunken motion-reduce:transition-none sm:shrink-0 sm:px-3.5"
+      aria-label={t('guest.case.back_to_portal')}
+      className="inline-flex min-h-11 min-w-11 shrink-0 items-center justify-center gap-1.5 rounded-xl border border-border/80 bg-surface-sunken/75 px-2.5 text-[13px] font-semibold text-text transition-colors duration-150 ease-standard hover:border-border-strong hover:bg-surface-sunken motion-reduce:transition-none min-[1100px]:min-w-0 min-[1100px]:px-3.5"
     >
       <ArrowLeftIcon className="size-4 shrink-0 text-text-muted" />
-      <span className="truncate">{t('guest.case.back_to_portal')}</span>
+      <span className="sr-only min-[1100px]:not-sr-only min-[1100px]:truncate">{t('guest.case.back_to_portal')}</span>
     </Link>
   );
 
@@ -705,44 +713,52 @@ export function GuestCaseView({ caseId }: { readonly caseId: string }) {
   const isLive = !offline && feedStatus === 'live';
   const statusPillStyle = subBarStatusPillClasses(publicCase);
   const liveProgress = deriveLiveProgress(publicCase);
+  // Deduplicate green banners when resolved & hide stale human_joined when control is back with agents (W2-I6).
+  const visibleNotification =
+    latestNotification &&
+    dismissedNotification !== latestNotification &&
+    publicCase.status !== 'resolved' &&
+    latestNotification !== 'case_resolved' &&
+    !(latestNotification === 'human_joined' && !publicCase.humanInControl)
+      ? latestNotification
+      : null;
   const isSuccessNotification =
-    latestNotification === 'case_resolved' ||
-    latestNotification === 'benefit_issued' ||
-    latestNotification === 'service_confirmed';
+    visibleNotification === 'benefit_issued' ||
+    visibleNotification === 'service_confirmed';
   const isChangedNotification =
-    latestNotification === 'human_joined' ||
-    latestNotification === 'handling_delayed' ||
-    latestNotification === 'resolution_check' ||
-    latestNotification === 'waiting_on_guest';
+    visibleNotification === 'human_joined' ||
+    visibleNotification === 'handling_delayed' ||
+    visibleNotification === 'resolution_check' ||
+    visibleNotification === 'waiting_on_guest';
 
   return (
     <MotionConfig reducedMotion="user">
-      <div className="mx-auto flex w-full max-w-[1200px] flex-col gap-3 min-[1100px]:gap-4">
-        {/* Ultra-clean Stitch 4_2 top action sub-bar: single sleek rounded bar on desktop, zero overflow at 360px/390px */}
+      <div className="mx-auto flex w-full max-w-[1200px] flex-col gap-2.5 min-[1100px]:gap-4">
+        {/* Single sleek row at 390px/430px (← + #REF + Live dot + Call) with zero ellipsis; full bar on desktop */}
         <div
           data-case-subbar
-          className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-border/90 bg-surface-raised px-3 py-2 shadow-raised sm:px-4 sm:py-2.5 min-[1100px]:flex-nowrap min-[1100px]:gap-3"
+          className="flex flex-nowrap items-center justify-between gap-1.5 rounded-2xl border border-border/90 bg-surface-raised px-2.5 py-1.5 shadow-raised sm:px-3.5 min-[1100px]:gap-3 min-[1100px]:px-4 min-[1100px]:py-2.5"
         >
           {/* Left: Back, monospace #ref pill, category label, and compact status pill */}
-          <div className="flex min-w-0 flex-[1_1_0%] items-center gap-2 sm:gap-2.5 min-[1100px]:flex-1">
+          <div className="flex min-w-0 flex-1 items-center gap-1.5 sm:gap-2.5">
             {back}
-            <span aria-hidden="true" className="hidden h-4 w-px shrink-0 bg-border sm:inline-block" />
+            <span aria-hidden="true" className="hidden h-4 w-px shrink-0 bg-border min-[1100px]:inline-block" />
             <span
               data-subbar-ref
-              className="hidden shrink-0 items-center rounded-lg border border-border/80 bg-surface-sunken px-2.5 py-1 font-code text-xs font-semibold tracking-tight text-accent-text tabular-nums sm:inline-flex"
+              className="inline-flex shrink-0 items-center rounded-lg border border-border/80 bg-surface-sunken px-2 py-1 font-code text-xs font-semibold tracking-tight text-accent-text tabular-nums sm:px-2.5"
             >
               <span aria-hidden="true" className="text-text-subtle">
                 #
               </span>
               <span>{publicCase.reference}</span>
             </span>
-            <span className="hidden min-w-0 truncate text-[13px] font-medium text-text-muted md:inline">
+            <span className="hidden min-w-0 truncate text-[13px] font-medium text-text-muted min-[1100px]:inline">
               {categoryLabel(i18n, publicCase.category) ?? publicCase.category}
             </span>
             <span
               data-subbar-status
               className={cn(
-                'hidden shrink-0 items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-xs font-medium whitespace-nowrap sm:inline-flex',
+                'hidden shrink-0 items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-xs font-medium whitespace-nowrap min-[1100px]:inline-flex',
                 statusPillStyle.pill,
               )}
             >
@@ -755,61 +771,87 @@ export function GuestCaseView({ caseId }: { readonly caseId: string }) {
             </span>
           </div>
 
-          {/* Right (order preserved on desktop): Emerald live updates badge + crisp segmented toggle */}
-          <p
-            className={cn(
-              'inline-flex max-w-[48%] min-w-0 shrink-0 items-center gap-2 rounded-full border px-2.5 py-1.5 text-xs font-medium sm:max-w-none sm:px-3',
-              isLive
-                ? 'border-success/25 bg-success-tint text-success'
-                : 'border-border/80 bg-surface-sunken/80 text-text-muted',
-              // The offline banner already states the reconnecting status on mobile; keep the bar compact.
-              offline && 'max-[1099px]:hidden',
-            )}
-            title={t(offline ? 'feed.status.reconnecting' : `feed.status.${feedStatus}`)}
-            data-feed-status={offline ? 'offline' : feedStatus}
-          >
-            <span className="relative flex size-2 shrink-0" aria-hidden="true">
-              {isLive && (
-                <span className="absolute inline-flex size-full animate-ping rounded-full bg-success opacity-55 motion-reduce:hidden" />
+          {/* Right: Emerald live status pill + compact Call button (<1100px) / segmented Chat|Call toggle (>=1100px) */}
+          <div className="flex shrink-0 items-center gap-1.5 min-[1100px]:gap-2.5">
+            <p
+              className={cn(
+                'inline-flex shrink-0 items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs font-medium whitespace-nowrap min-[1100px]:gap-2 min-[1100px]:px-3 min-[1100px]:py-1.5',
+                isLive
+                  ? 'border-success/25 bg-success-tint text-success'
+                  : 'border-border/80 bg-surface-sunken/80 text-text-muted',
+                // The offline banner already states the reconnecting status on mobile; keep the bar compact.
+                offline && 'max-[1099px]:hidden',
               )}
-              <span
-                className={
-                  isLive
-                    ? 'relative inline-flex size-2 rounded-full bg-success'
-                    : 'relative inline-flex size-2 rounded-full border border-border-strong'
-                }
-              />
-            </span>
-            <span className="truncate">{t(offline ? 'feed.status.reconnecting' : `feed.status.${feedStatus}`)}</span>
-          </p>
+              title={t(offline ? 'feed.status.reconnecting' : `feed.status.${feedStatus}`)}
+              data-feed-status={offline ? 'offline' : feedStatus}
+            >
+              <span className="relative flex size-2 shrink-0" aria-hidden="true">
+                {isLive && (
+                  <span className="absolute inline-flex size-full animate-ping rounded-full bg-success opacity-55 motion-reduce:hidden" />
+                )}
+                <span
+                  className={
+                    isLive
+                      ? 'relative inline-flex size-2 rounded-full bg-success'
+                      : 'relative inline-flex size-2 rounded-full border border-border-strong'
+                  }
+                />
+              </span>
+              <span aria-hidden="true" className="min-[1100px]:hidden">
+                {t(isLive ? 'guest.case.live_short' : 'guest.case.connecting_short')}
+              </span>
+              <span className="hidden min-[1100px]:inline">
+                {t(offline ? 'feed.status.reconnecting' : `feed.status.${feedStatus}`)}
+              </span>
+            </p>
 
-          {/* Segmented Control: Chat | Call in the browser (never truncates in EN/ES/DE at 360px/390px) */}
-          <div
-            role="group"
-            aria-label={t('guest.intake.step.channel')}
-            data-channel-toggle
-            className="order-last grid w-full grid-cols-[auto_minmax(0,1fr)] gap-1 rounded-xl border border-border/75 bg-segmented-track p-1 min-[1100px]:order-none min-[1100px]:inline-flex min-[1100px]:w-auto min-[1100px]:shrink-0"
-          >
-            <button type="button" aria-pressed={!callBarOpen} onClick={openChat} className={segmentClass(!callBarOpen)}>
-              <ChatIcon className="size-3.5 shrink-0" />
-              <span>{t('guest.intake.channel_chat')}</span>
-            </button>
-            <button type="button" aria-pressed={callBarOpen} onClick={openCall} className={segmentClass(callBarOpen)}>
-              <PhoneIcon className="size-3.5 shrink-0" />
-              <span>{t('guest.intake.channel_call')}</span>
-            </button>
+            {/* Compact Call button on <1100px; full Chat | Call in the browser segmented control on >=1100px */}
+            <div
+              role="group"
+              aria-label={t('guest.intake.step.channel')}
+              data-channel-toggle
+              className="inline-flex shrink-0 items-center gap-1 min-[1100px]:rounded-xl min-[1100px]:border min-[1100px]:border-border/75 min-[1100px]:bg-segmented-track min-[1100px]:p-1"
+            >
+              <button
+                type="button"
+                aria-pressed={!callBarOpen}
+                onClick={openChat}
+                className={cn(segmentClass(!callBarOpen), 'hidden min-[1100px]:inline-flex')}
+              >
+                <ChatIcon className="size-3.5 shrink-0" />
+                <span>{t('guest.intake.channel_chat')}</span>
+              </button>
+              <button
+                type="button"
+                aria-pressed={callBarOpen}
+                aria-label={t('guest.intake.channel_call')}
+                onClick={() => (callBarOpen ? openChat() : openCall())}
+                className={cn(
+                  segmentClass(callBarOpen),
+                  'px-2.5 whitespace-nowrap min-[1100px]:px-3.5',
+                  !callBarOpen &&
+                    'border border-border/80 bg-surface-sunken/75 text-text min-[1100px]:border-transparent min-[1100px]:bg-transparent min-[1100px]:text-text-muted',
+                )}
+              >
+                <PhoneIcon className="size-3.5 shrink-0" />
+                <span aria-hidden="true" className="min-[1100px]:hidden">
+                  {t('guest.case.call_short')}
+                </span>
+                <span className="hidden min-[1100px]:inline">{t('guest.intake.channel_call')}</span>
+              </button>
+            </div>
           </div>
         </div>
 
         {offline && <OfflineBanner syncedAt={syncedAt} onRefresh={refresh} />}
 
         <AnimatePresence initial={false}>
-          {latestNotification && dismissedNotification !== latestNotification && (
+          {visibleNotification && (
             <motion.div
-              key={latestNotification}
+              key={visibleNotification}
               role="status"
               aria-live="polite"
-              data-live-notification={latestNotification}
+              data-live-notification={visibleNotification}
               initial={reduceMotion ? false : { opacity: 0, y: -6 }}
               animate={{ opacity: 1, y: 0 }}
               exit={
@@ -846,13 +888,13 @@ export function GuestCaseView({ caseId }: { readonly caseId: string }) {
                     {t('guest.notification.banner_label')}
                   </p>
                   <p className="text-[13px] leading-snug font-semibold text-text sm:text-sm">
-                    {t(`guest.notification.${latestNotification}`)}
+                    {t(`guest.notification.${visibleNotification}`)}
                   </p>
                 </div>
               </div>
               <button
                 type="button"
-                onClick={() => setDismissedNotification(latestNotification)}
+                onClick={() => setDismissedNotification(visibleNotification)}
                 aria-label={t('guest.notification.dismiss')}
                 className="inline-flex min-h-11 min-w-11 shrink-0 cursor-pointer items-center justify-center rounded-xl text-text-muted transition-colors duration-150 hover:bg-surface-sunken/70 hover:text-text motion-reduce:transition-none"
               >
@@ -867,7 +909,7 @@ export function GuestCaseView({ caseId }: { readonly caseId: string }) {
         )}
 
         {/* Desktop: Fluid Concierge chat left, sticky 396px Case Pass right. Mobile: compact StatusHero + collapsible drawer above Chat. */}
-        <div className="grid items-start gap-4 min-[1100px]:grid-cols-[minmax(0,1fr)_396px] min-[1100px]:gap-6">
+        <div className="grid items-start gap-2.5 min-[1100px]:grid-cols-[minmax(0,1fr)_396px] min-[1100px]:gap-6">
           <div ref={chatRef} className="min-w-0 scroll-mt-3">
             <ConversationPanel
               key={conversationId}
