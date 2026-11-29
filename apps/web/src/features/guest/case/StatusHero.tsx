@@ -98,7 +98,7 @@ export function StatusHero({
       <div className="flex flex-wrap items-center justify-between gap-2">
         <p
           id="status-hero-label"
-          className="text-[11.5px] font-semibold tracking-[0.045em] text-text-muted uppercase"
+          className="font-code text-[11px] font-semibold tracking-[0.06em] text-text-subtle uppercase"
         >
           {t('guest.hero.label')}
         </p>
@@ -129,7 +129,7 @@ export function StatusHero({
       <h3
         ref={ref}
         tabIndex={-1}
-        className="mt-2 font-display text-[22px] leading-[1.2] font-normal tracking-[-0.01em] text-pretty break-words text-text outline-none focus-visible:ring-2 focus-visible:ring-focus sm:text-[24px]"
+        className="mt-2 font-display text-[21px] leading-[1.22] font-normal tracking-[-0.01em] text-pretty break-words text-text outline-none focus-visible:ring-2 focus-visible:ring-focus sm:text-[23px]"
       >
         {sentence}
       </h3>
@@ -140,9 +140,9 @@ export function StatusHero({
         </Button>
       )}
 
-      <dl className="mt-2.5 divide-y divide-border/75 rounded-xl border border-border/80 bg-surface-sunken/55 px-3.5 py-1.5">
-        <div className="flex flex-wrap items-baseline gap-x-3 gap-y-0.5 py-1.5">
-          <dt className="w-24 shrink-0 text-xs font-medium text-text-muted">{t('guest.hero.owner_label')}</dt>
+      <dl className="mt-2.5 divide-y divide-border/70 rounded-xl border border-border/80 bg-surface-sunken/60 px-3.5 py-1 shadow-2xs">
+        <div className="flex flex-wrap items-baseline gap-x-3 gap-y-0.5 py-2">
+          <dt className="w-22 shrink-0 text-xs font-medium text-text-muted">{t('guest.hero.owner_label')}</dt>
           <dd className="flex min-w-0 flex-1 items-center gap-2 text-[13px] font-medium text-text">
             <span className="relative flex size-2 shrink-0" aria-hidden="true">
               {owner.mark === 'assistant' && publicCase.status !== 'resolved' && (
@@ -152,7 +152,7 @@ export function StatusHero({
                 className={cn(
                   'relative inline-flex size-2 rounded-full',
                   owner.mark === 'assistant' && 'bg-agent-concierge',
-                  owner.mark === 'person' && 'bg-human',
+                  owner.mark === 'person' && 'bg-changed',
                   owner.mark === 'pending' && 'border-[1.5px] border-border-strong',
                 )}
               />
@@ -160,8 +160,8 @@ export function StatusHero({
             <span className="min-w-0 break-words">{t(owner.key, { name: owner.name ?? '' })}</span>
           </dd>
         </div>
-        <div className="flex flex-wrap items-baseline gap-x-3 gap-y-0.5 py-1.5">
-          <dt className="w-24 shrink-0 text-xs font-medium text-text-muted">{t('guest.hero.last_action_label')}</dt>
+        <div className="flex flex-wrap items-baseline gap-x-3 gap-y-0.5 py-2">
+          <dt className="w-22 shrink-0 text-xs font-medium text-text-muted">{t('guest.hero.last_action_label')}</dt>
           <dd className="min-w-0 flex-1 text-[13px] text-text">
             {lastAction ? (
               <>

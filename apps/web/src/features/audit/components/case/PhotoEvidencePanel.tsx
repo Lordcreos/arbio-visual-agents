@@ -1,16 +1,14 @@
 import { useEffect, useId, useRef, useState } from 'react';
 import {
-  AlertTriangle,
   Camera,
   ChevronLeft,
   ChevronRight,
   Clock,
-  Eye,
   ImageOff,
-  Maximize2,
   ShieldAlert,
   Sparkles,
   X,
+  ZoomIn,
 } from 'lucide-react';
 import type { Evidence } from '@arbio/contracts';
 import { Badge } from '../../../../components/ui/badge';
@@ -314,7 +312,8 @@ function severityBadgeVariant(severity: SeverityLevel) {
 }
 
 function consistencyBadgeVariant(consistency: ConsistencyLevel) {
-  if (consistency === CONSISTENCY_LEVEL.YES) return 'success' as const;
+  // Never emerald: AI visual consistency is an unverified model observation, never a verified fact.
+  if (consistency === CONSISTENCY_LEVEL.YES) return 'accent' as const;
   if (consistency === CONSISTENCY_LEVEL.PARTLY) return 'changed' as const;
   if (consistency === CONSISTENCY_LEVEL.NO) return 'blocked' as const;
   return 'default' as const;
@@ -479,6 +478,7 @@ export function PhotoEvidencePanel({ evidence }: { readonly evidence: readonly E
   }
   const anySafetyHazard = visionItems.some((item) => item.safetyHazard);
   const anyPromptInjection = visionItems.some((item) => item.promptInjectionInImageDetected);
+  const allDetectedIssues = visionItems.flatMap((item) => item.issuesDetected);
 
   const openLightbox = (index: number) => {
     lastOpenedIndexRef.current = index;
@@ -496,8 +496,8 @@ export function PhotoEvidencePanel({ evidence }: { readonly evidence: readonly E
   return (
     <Card className="p-5 sm:p-6">
       <section aria-labelledby="photo-evidence-heading" className="flex flex-col gap-4">
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <div className="flex min-w-0 items-center gap-2.5">
+        <div className="flex flex-wrap items-center justify-between gap-2.5">
+          <div className="flex min-w-0 flex-wrap items-center gap-2.5">
             <span
               aria-hidden="true"
               className="flex size-8 shrink-0 items-center justify-center rounded-lg border border-border/80 bg-surface-sunken/70 text-accent-text"
@@ -510,15 +510,24 @@ export function PhotoEvidencePanel({ evidence }: { readonly evidence: readonly E
             >
               {tx('photo.heading')}
             </h2>
-          </div>
-
-          <div className="flex flex-wrap items-center gap-2">
             {photos.length > 0 && (
               <Badge variant="secondary" className="font-code text-[11px] font-semibold tabular-nums">
                 {tx(photos.length === 1 ? 'photo.header_badge_one' : 'photo.header_badge_many', {
                   count: photos.length,
                 })}
               </Badge>
+            )}
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            {visionItems.length > 0 && (
+              <span
+                data-vision-provenance="unverified"
+                className="inline-flex items-center gap-1.5 rounded-full border border-agent-triage/35 bg-agent-triage/10 px-3 py-1 font-code text-[11px] leading-tight font-medium text-agent-triage-text"
+              >
+                <span aria-hidden="true" className="size-2 shrink-0 rounded-full bg-agent-triage" />
+                <span>{tx('photo.provenance_callout')}</span>
+              </span>
             )}
             {hasPendingAnalysis && visionItems.length === 0 && (
               <Badge variant="waiting" className="text-[11px]">
@@ -529,13 +538,16 @@ export function PhotoEvidencePanel({ evidence }: { readonly evidence: readonly E
           </div>
         </div>
 
-        {/* Thumbnail Grid */}
+        {/* 2-Column Crisp Photo Grid */}
         {photos.length > 0 && (
-          <ul className="grid grid-cols-2 gap-3 sm:grid-cols-3">
+          <ul className="grid grid-cols-1 gap-3.5 sm:grid-cols-2">
             {photos.map((photo, index) => {
               const mimeShort = formatMimeShort(photo.mimeType);
               const sizeText = formatBytes(photo.byteSize, localeTag);
               const timeText = formatTime(photo.createdAt, locale);
+              const metaParts = [mimeShort, sizeText, timeText].filter(
+                (part): part is string => Boolean(part),
+              );
 
               return (
                 <li key={photo.id} className="min-w-0">
@@ -546,24 +558,16 @@ export function PhotoEvidencePanel({ evidence }: { readonly evidence: readonly E
                     type="button"
                     onClick={() => openLightbox(index)}
                     aria-label={tx('photo.open_lightbox', { index: index + 1, total: photos.length })}
-                    className="group flex w-full min-h-11 cursor-pointer flex-col overflow-hidden rounded-xl border border-border/85 bg-surface-sunken/40 text-left transition-[border-color,box-shadow] duration-150 ease-standard hover:border-border-strong hover:shadow-raised motion-reduce:transition-none"
+                    className="group flex min-h-11 w-full cursor-pointer flex-col overflow-hidden rounded-xl border border-border/85 bg-surface-sunken/45 text-left transition-[border-color,box-shadow] duration-150 ease-standard hover:border-border-strong hover:shadow-raised motion-reduce:transition-none"
                   >
                     <div className="relative aspect-[4/3] w-full overflow-hidden bg-surface-sunken">
                       {photo.signedUrl ? (
-                        <>
-                          <img
-                            src={photo.signedUrl}
-                            alt={tx('photo.uploaded_alt', { index: index + 1 })}
-                            loading="lazy"
-                            className="size-full object-cover transition-transform duration-200 ease-standard group-hover:scale-[1.03] motion-reduce:transform-none motion-reduce:transition-none"
-                          />
-                          <span
-                            aria-hidden="true"
-                            className="absolute right-2 bottom-2 inline-flex size-7 items-center justify-center rounded-lg bg-human/75 text-on-human opacity-0 transition-opacity duration-150 group-hover:opacity-100 group-focus-visible:opacity-100 motion-reduce:transition-none"
-                          >
-                            <Maximize2 className="size-3.5" />
-                          </span>
-                        </>
+                        <img
+                          src={photo.signedUrl}
+                          alt={tx('photo.uploaded_alt', { index: index + 1 })}
+                          loading="lazy"
+                          className="size-full object-cover transition-transform duration-200 ease-standard group-hover:scale-[1.03] motion-reduce:transform-none motion-reduce:transition-none"
+                        />
                       ) : (
                         <div className="flex size-full flex-col items-center justify-center gap-1.5 px-2 text-center text-text-muted">
                           <ImageOff className="size-5 opacity-60" aria-hidden="true" />
@@ -572,14 +576,14 @@ export function PhotoEvidencePanel({ evidence }: { readonly evidence: readonly E
                       )}
                     </div>
 
-                    <div className="flex flex-wrap items-center justify-between gap-1.5 px-2.5 py-2 text-[11px] text-text-muted">
-                      <span className="inline-flex items-center gap-1.5 font-code font-medium tabular-nums">
-                        {mimeShort && <span className="text-text">{mimeShort}</span>}
-                        {sizeText && <span>{sizeText}</span>}
+                    <div className="flex items-center justify-between gap-2 border-t border-border/70 bg-surface-sunken/70 px-3 py-2 text-[11.5px] text-text-muted">
+                      <span className="truncate font-code font-medium tabular-nums">
+                        {metaParts.join(' · ')}
                       </span>
-                      <time dateTime={photo.createdAt} className="font-code text-text-subtle tabular-nums">
-                        {timeText}
-                      </time>
+                      <ZoomIn
+                        aria-hidden="true"
+                        className="size-3.5 shrink-0 text-text-subtle transition-colors duration-150 group-hover:text-text motion-reduce:transition-none"
+                      />
                     </div>
                   </button>
                 </li>
@@ -588,29 +592,31 @@ export function PhotoEvidencePanel({ evidence }: { readonly evidence: readonly E
           </ul>
         )}
 
-        {/* Structured AI Vision Analysis + Mandatory Unverified Provenance Callout */}
+        {/* Recessed Gemini Vision Observation Box (violet/neutral provenance — NEVER emerald) */}
         {visionItems.length > 0 && (
-          <div className="flex flex-col gap-3.5 rounded-xl border border-border/80 bg-surface-sunken/40 p-4">
-            {/* Unmistakable Provenance Callout */}
-            <div
-              data-vision-provenance="unverified"
-              className="flex items-start gap-2.5 rounded-xl border border-changed/40 bg-changed-tint px-3.5 py-3 text-changed-text"
-            >
-              <AlertTriangle className="mt-0.5 size-4 shrink-0" aria-hidden="true" />
-              <div className="min-w-0 flex-1">
-                <p className="text-[13px] leading-snug font-semibold tracking-[-0.01em]">
-                  {tx('photo.provenance_callout')}
-                </p>
-                <p className="mt-0.5 text-[12px] leading-snug opacity-90">{tx('photo.provenance_note')}</p>
-              </div>
-            </div>
-
+          <div className="flex flex-col gap-3.5 rounded-xl border border-agent-triage/25 bg-surface-sunken/55 p-4">
             <div className="flex flex-wrap items-center justify-between gap-2">
-              <h3 className="inline-flex items-center gap-1.5 text-[13.5px] font-semibold tracking-[-0.01em] text-text">
-                <Eye className="size-4 shrink-0 text-accent-text" aria-hidden="true" />
+              <h3 className="inline-flex items-center gap-2 text-[12px] font-semibold tracking-[0.04em] text-agent-triage-text uppercase">
+                <span aria-hidden="true" className="size-2 shrink-0 rounded-full bg-agent-triage" />
                 <span>{tx('photo.vision_heading')}</span>
               </h3>
+
               <div className="flex flex-wrap items-center gap-1.5">
+                {allDetectedIssues.map((issue, idx) => (
+                  <span
+                    key={`${issue.type}:${issue.severity}:${idx}`}
+                    className={cn(
+                      'inline-flex items-center rounded-md border px-2 py-0.5 font-code text-[11px] font-medium',
+                      issue.severity === SEVERITY_LEVEL.HIGH
+                        ? 'border-agent-triage/35 bg-agent-triage/12 text-agent-triage-text'
+                        : issue.severity === SEVERITY_LEVEL.MEDIUM
+                          ? 'border-changed/35 bg-changed-tint text-changed-text'
+                          : 'border-border/80 bg-surface-raised text-text-muted',
+                    )}
+                  >
+                    {issue.type} · {issue.severity}
+                  </span>
+                ))}
                 {anySafetyHazard && (
                   <Badge variant="blocked" className="text-[11px] font-semibold">
                     <ShieldAlert className="size-3 shrink-0" aria-hidden="true" />
@@ -625,6 +631,8 @@ export function PhotoEvidencePanel({ evidence }: { readonly evidence: readonly E
                 )}
               </div>
             </div>
+
+            <p className="text-[12px] leading-snug text-text-muted">{tx('photo.provenance_note')}</p>
 
             {distinctSummaries.length > 0 && (
               <div className="rounded-lg border border-border/75 bg-surface-raised px-3.5 py-2.5">

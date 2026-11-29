@@ -33,9 +33,9 @@ function resolveDarkActive(theme: string): boolean {
 }
 
 /**
- * Refined shadcn/Radix utility controls:
+ * Refined Obsidian Atelier utility controls:
  * - Compact Globe dropdown for language selection (EN / DE / ES)
- * - Single tactile Light/Dark toggle button (zero clunky 3-icon sun/moon/computer clutter)
+ * - Single tactile Light/Dark toggle button with ≥44px tap targets
  */
 export function ShellPreferences({ compact = false }: { readonly compact?: boolean }) {
   const { locale, setLocale, t } = useI18n();
@@ -47,16 +47,16 @@ export function ShellPreferences({ compact = false }: { readonly compact?: boole
   };
 
   return (
-    <div className={cn('flex items-center gap-1.5', compact && 'w-full justify-between')}>
+    <div className={cn('flex items-center gap-2', compact && 'w-full justify-between')}>
       <DropdownMenu>
         <DropdownMenuTrigger asChild>
           <button
             type="button"
             aria-label={t('app.language_label')}
             className={cn(
-              'inline-flex min-h-11 cursor-pointer items-center gap-1.5 rounded-xl border border-border/80 bg-surface-raised px-2.5 text-xs font-semibold text-text-muted shadow-2xs',
-              'transition-[background-color,color,border-color,transform] duration-150 ease-standard hover:border-border-strong hover:bg-surface-sunken/70 hover:text-text active:scale-[0.98]',
-              'motion-reduce:transition-none motion-reduce:active:scale-100 sm:min-h-9',
+              'inline-flex min-h-11 shrink-0 cursor-pointer items-center gap-1.5 rounded-[10px] border border-border bg-surface-raised px-3 text-xs font-semibold text-text-muted',
+              'transition-[background-color,color,border-color,transform] duration-150 ease-standard hover:border-border-strong hover:bg-board-high hover:text-text active:scale-[0.98]',
+              'motion-reduce:transition-none motion-reduce:active:scale-100',
             )}
           >
             <Globe className="size-3.5 shrink-0 text-text-subtle" aria-hidden="true" />
@@ -85,9 +85,9 @@ export function ShellPreferences({ compact = false }: { readonly compact?: boole
         aria-label={t(isDark ? 'app.theme_light' : 'app.theme_dark')}
         title={t(isDark ? 'app.theme_light' : 'app.theme_dark')}
         className={cn(
-          'inline-flex size-11 shrink-0 cursor-pointer items-center justify-center rounded-xl border border-border/80 bg-surface-raised text-text-muted shadow-2xs',
-          'transition-[background-color,color,border-color,transform] duration-150 ease-standard hover:border-border-strong hover:bg-surface-sunken/70 hover:text-text active:scale-[0.96]',
-          'motion-reduce:transition-none motion-reduce:active:scale-100 sm:size-9',
+          'inline-flex size-11 shrink-0 cursor-pointer items-center justify-center rounded-[10px] border border-border bg-surface-raised text-text-muted',
+          'transition-[background-color,color,border-color,transform] duration-150 ease-standard hover:border-border-strong hover:bg-board-high hover:text-text active:scale-[0.96]',
+          'motion-reduce:transition-none motion-reduce:active:scale-100',
         )}
       >
         {isDark ? (

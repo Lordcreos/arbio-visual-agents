@@ -308,4 +308,13 @@ describe('LoginPage (server-side email OTP)', () => {
     expect(restoredEmailInput).toHaveFocus();
     expect(restoredEmailInput).toHaveValue('guest@arbio.test');
   });
+
+  it('stays clean without debug state tabs, fake logged-in nav bars, or floating help widgets', async () => {
+    renderLogin();
+
+    await screen.findByRole('heading', { name: 'Sign in' });
+    expect(screen.queryByRole('tablist')).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /Help & Concierge/i })).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Send code' }).className).toContain('bg-accent');
+  });
 });

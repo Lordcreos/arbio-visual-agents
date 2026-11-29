@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { Link, useSearchParams } from 'react-router';
-import { Camera } from 'lucide-react';
+import { Camera, FolderOpen, ImagePlus } from 'lucide-react';
 import { MotionConfig, useReducedMotion } from 'motion/react';
 import type { GuestNotificationKind, PublicCase } from '@arbio/contracts';
 import { useAuth } from '../../../auth/AuthProvider';
@@ -42,11 +42,19 @@ import {
   repairToneForCase,
   type TrackStepModel,
 } from './case-tracks';
-import { ConversationPanel } from './ConversationPanel';
+import { ConversationPanel, type ConversationPanelActions } from './ConversationPanel';
 import { OfflineBanner } from './OfflineBanner';
 import { ResolutionFeedbackBar } from './ResolutionFeedbackBar';
 import { StatusHero, summaryText } from './StatusHero';
-import { alreadyWithPerson, canConfirmResolution, canReopen, canRequestHuman, heroChipKey, serviceKindKey } from './status-model';
+import {
+  alreadyWithPerson,
+  canConfirmResolution,
+  canReopen,
+  canRequestHuman,
+  heroChipKey,
+  isDelayed,
+  serviceKindKey,
+} from './status-model';
 import { TalkToPersonAction } from './TalkToPersonAction';
 import { useGuestCase, useOnlineStatus, useSeenStatus } from './use-guest-case';
 
@@ -192,6 +200,7 @@ interface CaseSummaryPassProps {
   readonly onRefresh: () => void;
   readonly onCase: (publicCase: PublicCase, serverTime?: string | null) => void;
   readonly onFocusChat?: () => void;
+  readonly onUploadMore?: () => void;
 }
 
 function CaseSummaryPass({
@@ -203,6 +212,7 @@ function CaseSummaryPass({
   onRefresh,
   onCase,
   onFocusChat,
+  onUploadMore,
 }: CaseSummaryPassProps) {
   const i18n = useI18n();
   const { t, locale } = i18n;
@@ -245,13 +255,21 @@ function CaseSummaryPass({
   }, [publicCase.status, comp, statusLabel, compLabel, t]);
 
   const openTalk = () => {
+    setDetailsOpen(true);
     setTalkOpen(true);
     requestAnimationFrame(() => talkRef.current?.scrollIntoView({ block: 'center', behavior: reduceMotion ? 'auto' : 'smooth' }));
   };
   const showTalk = canRequestHuman(publicCase) || alreadyWithPerson(publicCase);
-  const showActions = showTalk || canConfirmResolution(publicCase) || canReopen(publicCase);
+  const showResolutionFeedback = canConfirmResolution(publicCase) || canReopen(publicCase);
+  const showEvidenceSection = photos.length > 0 || publicCase.status !== 'resolved';
+  const canUploadMorePhotos = Boolean(onUploadMore) && publicCase.status !== 'resolved' && photos.length < MAX_PHOTOS_PER_TARGET;
   const notificationAnnouncement = latestNotification ? t(`guest.notification.${latestNotification}`) : '';
   const combinedAnnouncement = trackAnnouncement || notificationAnnouncement;
+  const photoCountBadge = tCaseExtra(
+    locale,
+    photos.length === 1 ? 'pass.details_drawer_photos_one' : 'pass.details_drawer_photos_many',
+    { count: photos.length },
+  );
 
   return (
     <CasePass label={t('guest.pass.label')} reveal>
@@ -259,19 +277,19 @@ function CaseSummaryPass({
       <header
         data-case-pass-header
         className={cn(
-          'flex justify-between gap-3 border-b border-border/80 bg-surface-raised px-4 py-3.5 text-text sm:px-6 sm:py-4',
+          'flex justify-between gap-3 border-b border-border/80 bg-surface-raised px-4 py-3.5 text-text sm:px-5 sm:py-4',
           publicCase.unitName ? 'items-start' : 'items-center',
         )}
       >
         <div className="flex min-w-0 flex-1 items-start gap-2.5">
           <span
             aria-hidden="true"
-            className="mt-0.5 inline-flex size-7 shrink-0 items-center justify-center rounded-lg bg-surface-sunken text-accent-text"
+            className="mt-0.5 inline-flex size-7 shrink-0 items-center justify-center rounded-lg border border-border/75 bg-surface-sunken text-accent-text"
           >
             <TicketIcon className="size-4" />
           </span>
           <div className="min-w-0 flex-1">
-            <h2 className="text-[16px] leading-snug font-semibold tracking-[-0.02em] text-text sm:text-[17px]">
+            <h2 className="text-[15.5px] leading-snug font-semibold tracking-[-0.02em] text-text sm:text-[16.5px]">
               {t('guest.pass.title')}
             </h2>
             {publicCase.unitName && (
@@ -284,12 +302,13 @@ function CaseSummaryPass({
             )}
           </div>
         </div>
-        <span className="mt-0.5 shrink-0 rounded-full border border-border bg-surface-sunken px-2.5 py-0.5 text-right font-code text-xs font-medium text-text-muted tabular-nums">
+        <span className="mt-0.5 shrink-0 rounded-lg border border-border/85 bg-surface-sunken px-2.5 py-1 text-right font-code text-xs font-semibold text-accent-text tabular-nums">
           {publicCase.reference}
         </span>
       </header>
 
-      <PassSegment className="px-4 py-3 sm:px-6 sm:py-4">
+      {/* Always-visible Status Hero + Guaranteed Next Update (mobile + desktop) */}
+      <PassSegment className="px-4 py-3.5 sm:px-5 sm:py-4">
         <StatusHero
           publicCase={publicCase}
           clockOffsetMs={clockOffsetMs}
@@ -301,105 +320,175 @@ function CaseSummaryPass({
           announcement={combinedAnnouncement}
           headingRef={heroHeadingRef}
         />
+
+        {showResolutionFeedback && (
+          <div className="mt-3">
+            <ResolutionFeedbackBar api={apiClient} publicCase={publicCase} onCase={onCase} />
+          </div>
+        )}
       </PassSegment>
 
-      <Perforation />
-
-      <PassSegment className="px-4 py-4 sm:px-6">
-        <StatusTrack
-          title={
-            <span className="inline-flex items-center gap-2">
-              <span
-                aria-hidden="true"
-                className="inline-flex size-6 shrink-0 items-center justify-center rounded-lg bg-surface-sunken text-accent-text"
-              >
-                <WrenchIcon className="size-3.5" />
-              </span>
-              {t('guest.track.repair')}
+      {/* Mobile collapsible trigger (Stitch 4b): collapsed by default < 1100px so Concierge Chat stays immediately visible */}
+      <div className="px-4 pb-3.5 sm:px-5 sm:pb-4 min-[1100px]:hidden">
+        <button
+          type="button"
+          data-case-details-toggle
+          aria-expanded={detailsOpen}
+          aria-controls="case-details-content"
+          onClick={() => setDetailsOpen((open) => !open)}
+          className="flex min-h-11 w-full cursor-pointer items-center justify-between gap-2.5 rounded-xl border border-border/80 bg-surface-sunken/75 px-3.5 py-2.5 text-left shadow-2xs transition-colors duration-150 ease-standard hover:border-border-strong hover:bg-surface-sunken motion-reduce:transition-none"
+        >
+          <span className="flex min-w-0 items-center gap-2">
+            <FolderOpen className="size-4 shrink-0 text-accent-text" aria-hidden="true" />
+            <span className="truncate text-[13px] font-semibold text-text">
+              {tCaseExtra(locale, 'pass.details_drawer_title')}
             </span>
-          }
-          stateLabels={stateLabels}
-          chip={<Chip tone={repairToneForCase(publicCase)}>{t(`guest.status.${publicCase.status}`)}</Chip>}
-          steps={toTrackSteps(i18n, repairSteps(publicCase))}
-          note={t('guest.track.repair_note')}
-        />
-      </PassSegment>
-
-      <Perforation />
-
-      <PassSegment className="px-4 py-4 sm:px-6">
-        <StatusTrack
-          title={
-            <span className="inline-flex items-center gap-2">
-              <span
-                aria-hidden="true"
-                className="inline-flex size-6 shrink-0 items-center justify-center rounded-lg bg-surface-sunken text-agent-compensation-text"
-              >
-                <GiftIcon className="size-3.5" />
-              </span>
-              {t('guest.track.compensation')}
+            <span className="shrink-0 rounded-full border border-border/80 bg-surface-raised px-2 py-0.5 font-code text-[11px] font-medium text-text-muted tabular-nums">
+              {photoCountBadge}
             </span>
-          }
-          stateLabels={stateLabels}
-          chip={<Chip tone={COMPENSATION_TONES[comp]}>{compLabel}</Chip>}
-          steps={toTrackSteps(i18n, compSteps)}
-          note={compSteps.length === 0 ? t('guest.track.comp_none_body') : t('guest.track.compensation_note')}
-        />
-        {issuedBenefits.map((benefit, index) => (
-          // Order follows the persisted benefits array in PublicCase.
-          // eslint-disable-next-line react/no-array-index-key
-          <IssuedVoucherTicket key={`${benefit.code ?? benefit.kind}-${index}`} benefit={benefit} />
-        ))}
-      </PassSegment>
+          </span>
+          <ChevronIcon
+            className={cn(
+              'size-4 shrink-0 text-text-muted transition-transform duration-150 ease-standard motion-reduce:transition-none',
+              detailsOpen ? '-rotate-90' : 'rotate-90',
+            )}
+          />
+        </button>
+      </div>
 
-      {photos.length > 0 && (
-        <>
-          <Perforation />
-          <PassSegment className="px-4 py-4 sm:px-6">
-            <section
-              aria-labelledby="case-photos-heading"
-              data-case-photo-gallery
-              className="flex flex-col gap-3"
-            >
-              <div className="flex items-center justify-between gap-2 border-b border-border/75 pb-2.5">
-                <h3
-                  id="case-photos-heading"
-                  className="inline-flex items-center gap-2 text-[15px] font-semibold tracking-[-0.015em] text-text"
-                >
+      {/* Collapsible body on < 1100px, always expanded on desktop >= 1100px */}
+      <div
+        id="case-details-content"
+        data-case-details-drawer
+        data-open={detailsOpen ? 'true' : 'false'}
+        className={cn(detailsOpen ? 'block' : 'hidden', 'min-[1100px]:block')}
+      >
+        <Perforation />
+
+        {/* Dual-Track Resolution Monitor: Track 1 (Repair) & Track 2 (Compensation) as two separated cards */}
+        <PassSegment className="flex flex-col gap-3 px-4 py-4 sm:px-5">
+          <div className="flex items-center justify-between gap-2">
+            <p className="font-code text-[11px] font-semibold tracking-[0.06em] text-text-subtle uppercase">
+              {tCaseExtra(locale, 'pass.tracks_heading')}
+            </p>
+          </div>
+
+          <div
+            data-track-card="repair"
+            className="rounded-xl border border-border/80 bg-surface-sunken/45 p-3.5 shadow-2xs"
+          >
+            <StatusTrack
+              title={
+                <span className="inline-flex items-center gap-1.5">
                   <span
                     aria-hidden="true"
-                    className="inline-flex size-6 shrink-0 items-center justify-center rounded-lg bg-surface-sunken text-accent-text"
+                    className="inline-flex size-6 shrink-0 items-center justify-center rounded-lg border border-border/75 bg-surface-raised text-accent-text"
                   >
-                    <Camera className="size-3.5" />
+                    <WrenchIcon className="size-3.5" />
                   </span>
-                  <span>{tCaseExtra(locale, 'gallery.title')}</span>
-                </h3>
-                <span className="rounded-full border border-border/80 bg-surface-sunken px-2.5 py-0.5 font-code text-xs font-medium text-text-muted tabular-nums">
-                  {tCaseExtra(locale, 'gallery.count', {
-                    count: photos.length,
-                    max: MAX_PHOTOS_PER_TARGET,
-                  })}
+                  <span aria-hidden="true" className="font-code text-xs font-medium text-text-muted">
+                    {tCaseExtra(locale, 'pass.track_1_prefix')}
+                  </span>
+                  <span>{t('guest.track.repair')}</span>
                 </span>
-              </div>
-              <PhotoGallery
-                photos={photos}
-                locale={locale}
-                onRefreshUrl={onRefreshPhotoUrl}
-                labels={getCaseGalleryLabels(locale)}
-                lightboxLabels={getCaseLightboxLabels(locale)}
-                className="grid-cols-2 gap-2.5 sm:grid-cols-3 min-[1100px]:grid-cols-2"
-              />
-            </section>
-          </PassSegment>
-        </>
-      )}
+              }
+              stateLabels={stateLabels}
+              chip={<Chip tone={repairToneForCase(publicCase)}>{t(`guest.status.${publicCase.status}`)}</Chip>}
+              steps={toTrackSteps(i18n, repairSteps(publicCase))}
+              note={t('guest.track.repair_note')}
+            />
+          </div>
 
-      {showActions && (
-        <>
-          <Perforation />
-          <PassSegment className="flex flex-col gap-3 px-4 py-4 sm:px-6">
-            <ResolutionFeedbackBar api={apiClient} publicCase={publicCase} onCase={onCase} />
-            {showTalk && (
+          <div
+            data-track-card="compensation"
+            className="rounded-xl border border-border/80 bg-surface-sunken/45 p-3.5 shadow-2xs"
+          >
+            <StatusTrack
+              title={
+                <span className="inline-flex items-center gap-1.5">
+                  <span
+                    aria-hidden="true"
+                    className="inline-flex size-6 shrink-0 items-center justify-center rounded-lg border border-border/75 bg-surface-raised text-agent-compensation-text"
+                  >
+                    <GiftIcon className="size-3.5" />
+                  </span>
+                  <span aria-hidden="true" className="font-code text-xs font-medium text-text-muted">
+                    {tCaseExtra(locale, 'pass.track_2_prefix')}
+                  </span>
+                  <span>{t('guest.track.compensation')}</span>
+                </span>
+              }
+              stateLabels={stateLabels}
+              chip={<Chip tone={COMPENSATION_TONES[comp]}>{compLabel}</Chip>}
+              steps={toTrackSteps(i18n, compSteps)}
+              note={compSteps.length === 0 ? t('guest.track.comp_none_body') : t('guest.track.compensation_note')}
+            />
+            {issuedBenefits.map((benefit, index) => (
+              // Order follows the persisted benefits array in PublicCase.
+              // eslint-disable-next-line react/no-array-index-key
+              <IssuedVoucherTicket key={`${benefit.code ?? benefit.kind}-${index}`} benefit={benefit} />
+            ))}
+          </div>
+        </PassSegment>
+
+        {showEvidenceSection && (
+          <>
+            <Perforation />
+            <PassSegment className="px-4 py-4 sm:px-5">
+              <section
+                aria-labelledby="case-photos-heading"
+                data-case-photo-gallery
+                className="flex flex-col gap-3"
+              >
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <h3
+                    id="case-photos-heading"
+                    className="inline-flex min-w-0 items-center gap-2 font-code text-[11px] font-semibold tracking-[0.05em] text-text-subtle uppercase"
+                  >
+                    <span
+                      aria-hidden="true"
+                      className="inline-flex size-6 shrink-0 items-center justify-center rounded-lg border border-border/75 bg-surface-sunken text-accent-text"
+                    >
+                      <Camera className="size-3.5" />
+                    </span>
+                    <span className="truncate">{tCaseExtra(locale, 'gallery.title')}</span>
+                    <span className="shrink-0 rounded-full border border-border/80 bg-surface-sunken px-2 py-0.5 font-code text-[11px] font-medium tracking-normal text-text-muted normal-case tabular-nums">
+                      {tCaseExtra(locale, 'gallery.count', {
+                        count: photos.length,
+                        max: MAX_PHOTOS_PER_TARGET,
+                      })}
+                    </span>
+                  </h3>
+                  {canUploadMorePhotos && (
+                    <button
+                      type="button"
+                      data-upload-more-photos
+                      onClick={onUploadMore}
+                      className="inline-flex min-h-11 shrink-0 cursor-pointer items-center gap-1.5 rounded-lg px-2 text-xs font-semibold text-accent-text transition-colors duration-150 ease-standard hover:bg-accent/10 hover:underline motion-reduce:transition-none"
+                    >
+                      <ImagePlus className="size-3.5 shrink-0" aria-hidden="true" />
+                      <span>{tCaseExtra(locale, 'gallery.upload_more')}</span>
+                    </button>
+                  )}
+                </div>
+                <PhotoGallery
+                  photos={photos}
+                  locale={locale}
+                  showEmptyState={photos.length === 0}
+                  onRefreshUrl={onRefreshPhotoUrl}
+                  labels={getCaseGalleryLabels(locale)}
+                  lightboxLabels={getCaseLightboxLabels(locale)}
+                  className="grid-cols-2 gap-2.5 sm:grid-cols-2 lg:grid-cols-2"
+                />
+              </section>
+            </PassSegment>
+          </>
+        )}
+
+        {showTalk && (
+          <>
+            <Perforation />
+            <PassSegment className="px-4 py-4 sm:px-5">
               <div ref={talkRef}>
                 <TalkToPersonAction
                   api={apiClient}
@@ -409,30 +498,13 @@ function CaseSummaryPass({
                   onCase={onCase}
                 />
               </div>
-            )}
-          </PassSegment>
-        </>
-      )}
+            </PassSegment>
+          </>
+        )}
 
-      <Perforation />
+        <Perforation />
 
-      <PassSegment className="bg-surface-sunken/35 px-4 py-3.5 sm:px-6 sm:py-4">
-        <button
-          type="button"
-          aria-expanded={detailsOpen}
-          aria-controls="guest-pass-details"
-          onClick={() => setDetailsOpen((open) => !open)}
-          className="inline-flex min-h-11 w-full cursor-pointer items-center justify-between gap-2 text-sm font-semibold text-accent-text hover:opacity-85 min-[1100px]:hidden"
-        >
-          <span>{t(detailsOpen ? 'guest.pass.details_hide' : 'guest.pass.details_show')}</span>
-          <ChevronIcon
-            className={cn(
-              'size-4 transition-transform duration-150 ease-standard motion-reduce:transition-none',
-              detailsOpen ? '-rotate-90' : 'rotate-90',
-            )}
-          />
-        </button>
-        <div id="guest-pass-details" className={cn(detailsOpen ? 'mt-3 block' : 'hidden', 'min-[1100px]:mt-0 min-[1100px]:block')}>
+        <PassSegment className="bg-surface-sunken/35 px-4 py-3.5 sm:px-5 sm:py-4">
           <dl className="grid grid-cols-1 gap-y-3.5 min-[420px]:grid-cols-2 min-[420px]:gap-x-4">
             {publicCase.unitName && (
               <PassField className="min-[420px]:col-span-2" label={t('guest.pass.apartment')} value={publicCase.unitName} />
@@ -441,10 +513,40 @@ function CaseSummaryPass({
             <PassField label={t('guest.pass.detail')} value={subcategoryLabel(i18n, publicCase.category, publicCase.subcategory)} />
             <PassField className="min-[420px]:col-span-2" label={t('guest.pass.reference')} value={publicCase.reference} mono />
           </dl>
-        </div>
-      </PassSegment>
+        </PassSegment>
+      </div>
     </CasePass>
   );
+}
+
+function subBarStatusPillClasses(publicCase: PublicCase): { readonly pill: string; readonly dot: string } {
+  if (isDelayed(publicCase) || publicCase.services.some((service) => service.status === 'unavailable')) {
+    return {
+      pill: 'border-blocked bg-blocked text-on-blocked',
+      dot: 'bg-on-blocked',
+    };
+  }
+  if (publicCase.status === 'resolved') {
+    return {
+      pill: 'border-success/25 bg-success-tint text-success',
+      dot: 'bg-success',
+    };
+  }
+  if (
+    publicCase.humanInControl ||
+    publicCase.status === 'escalated_to_team' ||
+    publicCase.status === 'awaiting_staff_review' ||
+    publicCase.status === 'human_agent'
+  ) {
+    return {
+      pill: 'border-changed/35 bg-changed-tint text-changed-text',
+      dot: 'bg-changed',
+    };
+  }
+  return {
+    pill: 'border-accent/25 bg-accent/10 text-accent-text',
+    dot: 'bg-accent',
+  };
 }
 
 /** /guest/case/:id — live Concierge chat, Browser Call, and sticky luxury Case Pass tracker. */
@@ -461,6 +563,7 @@ export function GuestCaseView({ caseId }: { readonly caseId: string }) {
   const [mediaRefreshTick, setMediaRefreshTick] = useState(0);
   const reduceMotion = useReducedMotion();
   const chatRef = useRef<HTMLDivElement | null>(null);
+  const conversationActionsRef = useRef<ConversationPanelActions | null>(null);
 
   const isCaseReady = load.status === 'ready';
   const caseSyncedAt = load.status === 'ready' ? load.syncedAt : 0;
@@ -499,7 +602,7 @@ export function GuestCaseView({ caseId }: { readonly caseId: string }) {
   const back = (
     <Link
       to="/guest"
-      className="inline-flex min-h-11 min-w-0 items-center gap-1.5 rounded-xl border border-border/80 bg-surface-sunken/70 px-3 text-[13px] font-semibold text-text transition-colors duration-150 ease-standard hover:border-border-strong hover:bg-surface-sunken motion-reduce:transition-none sm:px-3.5 sm:text-sm"
+      className="inline-flex min-h-11 min-w-0 items-center gap-1.5 rounded-xl border border-border/80 bg-surface-sunken/75 px-3 text-[13px] font-semibold text-text transition-colors duration-150 ease-standard hover:border-border-strong hover:bg-surface-sunken motion-reduce:transition-none sm:shrink-0 sm:px-3.5"
     >
       <ArrowLeftIcon className="size-4 shrink-0 text-text-muted" />
       <span className="truncate">{t('guest.case.back_to_portal')}</span>
@@ -576,55 +679,67 @@ export function GuestCaseView({ caseId }: { readonly caseId: string }) {
     scrollToChat();
   };
 
+  const handleUploadMorePhotos = () => {
+    setCallBarOpen(false);
+    // Open the native photo picker synchronously inside the user gesture so browsers never block it.
+    conversationActionsRef.current?.openPhotoPicker();
+    requestAnimationFrame(() => {
+      chatRef.current?.scrollIntoView?.({ block: 'nearest', behavior: reduceMotion ? 'auto' : 'smooth' });
+      conversationActionsRef.current?.focusComposer();
+    });
+  };
+
   const segmentClass = (active: boolean) =>
     cn(
-      'inline-flex min-h-11 min-w-0 cursor-pointer items-center justify-center gap-1.5 rounded-full px-3 text-center text-[13px] leading-tight font-semibold tracking-[-0.01em] transition-[background-color,color,box-shadow] duration-150 ease-standard motion-reduce:transition-none min-[1100px]:px-4 min-[1100px]:text-sm',
+      'inline-flex min-h-11 min-w-0 cursor-pointer items-center justify-center gap-1.5 rounded-lg px-3 text-center text-[13px] leading-tight font-semibold tracking-[-0.01em] transition-[background-color,color,box-shadow] duration-150 ease-standard motion-reduce:transition-none min-[1100px]:px-3.5',
       active
-        ? 'bg-segmented-active text-text shadow-xs ring-1 ring-border/60'
-        : 'text-text-muted hover:text-text',
+        ? 'bg-accent text-on-accent shadow-xs'
+        : 'text-text-muted hover:bg-surface-raised/60 hover:text-text',
     );
 
   const isLive = !offline && feedStatus === 'live';
+  const statusPillStyle = subBarStatusPillClasses(publicCase);
 
   return (
     <MotionConfig reducedMotion="user">
-      <div className="mx-auto flex w-full max-w-[1200px] flex-col gap-2.5 min-[1100px]:gap-4">
-        {/* Compact luxury context strip: stays tight on mobile so StatusHero fits cleanly inside 390x844 (UX-AC01). */}
-        <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-border/90 bg-surface-raised px-3 py-2 shadow-raised sm:px-4 sm:py-2.5 min-[1100px]:gap-3">
-          <div className="flex min-w-0 flex-[1_1_0%] items-center gap-2.5 min-[1100px]:flex-initial">
+      <div className="mx-auto flex w-full max-w-[1200px] flex-col gap-3 min-[1100px]:gap-4">
+        {/* Ultra-clean Stitch 4_2 top action sub-bar: single sleek rounded bar on desktop, zero overflow at 360px/390px */}
+        <div
+          data-case-subbar
+          className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-border/90 bg-surface-raised px-3 py-2 shadow-raised sm:px-4 sm:py-2.5 min-[1100px]:flex-nowrap min-[1100px]:gap-3"
+        >
+          {/* Left: Back, monospace #ref pill, category label, and compact status pill */}
+          <div className="flex min-w-0 flex-[1_1_0%] items-center gap-2 sm:gap-2.5 min-[1100px]:flex-1">
             {back}
-            <span aria-hidden="true" className="hidden h-5 w-px bg-border min-[1100px]:inline-block" />
-            <div className="hidden min-w-0 items-center gap-2 min-[1100px]:flex">
-              <Badge variant="default" className="px-2.5 py-0.5 font-code text-xs font-semibold text-text tabular-nums">
-                {publicCase.reference}
-              </Badge>
-              <span className="truncate text-sm font-medium text-text-muted">
-                {categoryLabel(i18n, publicCase.category) ?? publicCase.category}
+            <span aria-hidden="true" className="hidden h-4 w-px shrink-0 bg-border sm:inline-block" />
+            <span
+              data-subbar-ref
+              className="hidden shrink-0 items-center rounded-lg border border-border/80 bg-surface-sunken px-2.5 py-1 font-code text-xs font-semibold tracking-tight text-accent-text tabular-nums sm:inline-flex"
+            >
+              <span aria-hidden="true" className="text-text-subtle">
+                #
               </span>
-            </div>
+              <span>{publicCase.reference}</span>
+            </span>
+            <span className="hidden min-w-0 truncate text-[13px] font-medium text-text-muted md:inline">
+              {categoryLabel(i18n, publicCase.category) ?? publicCase.category}
+            </span>
+            <span
+              data-subbar-status
+              className={cn(
+                'hidden shrink-0 items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-xs font-medium whitespace-nowrap sm:inline-flex',
+                statusPillStyle.pill,
+              )}
+            >
+              <span aria-hidden="true" className={cn('size-1.5 shrink-0 rounded-full', statusPillStyle.dot)} />
+              <span>{t(`guest.status.${publicCase.status}`)}</span>
+            </span>
           </div>
 
-          {/* Segmented Control: Chat | Call in browser (never truncates in EN/ES/DE at 360px/390px). */}
-          <div
-            role="group"
-            aria-label={t('guest.intake.step.channel')}
-            data-channel-toggle
-            className="order-last grid w-full grid-cols-[auto_minmax(0,1fr)] gap-1 rounded-full bg-segmented-track p-1 min-[1100px]:order-none min-[1100px]:inline-flex min-[1100px]:w-auto"
-          >
-            <button type="button" aria-pressed={!callBarOpen} onClick={openChat} className={segmentClass(!callBarOpen)}>
-              <ChatIcon className="size-3.5 shrink-0" />
-              <span>{t('guest.intake.channel_chat')}</span>
-            </button>
-            <button type="button" aria-pressed={callBarOpen} onClick={openCall} className={segmentClass(callBarOpen)}>
-              <PhoneIcon className="size-3.5 shrink-0" />
-              <span>{t('guest.intake.channel_call')}</span>
-            </button>
-          </div>
-
-          {/* Live emerald connection badge */}
+          {/* Right (order preserved on desktop): Emerald live updates badge + crisp segmented toggle */}
           <p
             className={cn(
-              'inline-flex max-w-[50%] min-w-0 items-center gap-2 rounded-full border px-3 py-1.5 text-xs font-medium min-[1100px]:max-w-none',
+              'inline-flex max-w-[48%] min-w-0 shrink-0 items-center gap-2 rounded-full border px-2.5 py-1.5 text-xs font-medium sm:max-w-none sm:px-3',
               isLive
                 ? 'border-success/25 bg-success-tint text-success'
                 : 'border-border/80 bg-surface-sunken/80 text-text-muted',
@@ -648,11 +763,28 @@ export function GuestCaseView({ caseId }: { readonly caseId: string }) {
             </span>
             <span className="truncate">{t(offline ? 'feed.status.reconnecting' : `feed.status.${feedStatus}`)}</span>
           </p>
+
+          {/* Segmented Control: Chat | Call in the browser (never truncates in EN/ES/DE at 360px/390px) */}
+          <div
+            role="group"
+            aria-label={t('guest.intake.step.channel')}
+            data-channel-toggle
+            className="order-last grid w-full grid-cols-[auto_minmax(0,1fr)] gap-1 rounded-xl border border-border/75 bg-segmented-track p-1 min-[1100px]:order-none min-[1100px]:inline-flex min-[1100px]:w-auto min-[1100px]:shrink-0"
+          >
+            <button type="button" aria-pressed={!callBarOpen} onClick={openChat} className={segmentClass(!callBarOpen)}>
+              <ChatIcon className="size-3.5 shrink-0" />
+              <span>{t('guest.intake.channel_chat')}</span>
+            </button>
+            <button type="button" aria-pressed={callBarOpen} onClick={openCall} className={segmentClass(callBarOpen)}>
+              <PhoneIcon className="size-3.5 shrink-0" />
+              <span>{t('guest.intake.channel_call')}</span>
+            </button>
+          </div>
         </div>
 
         {offline && <OfflineBanner syncedAt={syncedAt} onRefresh={refresh} />}
 
-        {/* Desktop: Concierge chat left, sticky 396px Case Pass right. Mobile: Case Pass (StatusHero) above always-visible chat. */}
+        {/* Desktop: Fluid Concierge chat left, sticky 396px Case Pass right. Mobile: compact StatusHero + collapsible drawer above Chat. */}
         <div className="grid items-start gap-4 min-[1100px]:grid-cols-[minmax(0,1fr)_396px] min-[1100px]:gap-6">
           <div ref={chatRef} className="min-w-0 scroll-mt-3">
             <ConversationPanel
@@ -667,6 +799,7 @@ export function GuestCaseView({ caseId }: { readonly caseId: string }) {
               waitingStatus={waitingLine}
               activeProcessing={activeProcessing}
               emptyNotice={emptyNotice}
+              actionsRef={conversationActionsRef}
               callBar={
                 callBarOpen ? (
                   <BrowserCallBar api={apiClient} conversationId={conversationId} onClose={() => setCallBarOpen(false)} />
@@ -687,6 +820,7 @@ export function GuestCaseView({ caseId }: { readonly caseId: string }) {
               onRefresh={refresh}
               onCase={applyCase}
               onFocusChat={openChat}
+              onUploadMore={handleUploadMorePhotos}
             />
           </div>
         </div>

@@ -1,9 +1,13 @@
 import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { AGENT_IDS, computeCaseSla } from '@arbio/contracts';
+import { AGENT_IDS, KANBAN_COLUMNS, ReviewDecision, computeCaseSla } from '@arbio/contracts';
+import { ApiClientError } from '../../lib/api-client';
 import { AuditBoardScreen } from './AuditBoardScreen';
 import {
+  AUDITOR,
+  ORG,
+  T0,
   at,
   buildAgentRoster,
   buildAgents,
@@ -14,6 +18,7 @@ import {
   buildSeen,
   buildTriage,
   renderAudit,
+  uuid,
 } from './test/fixtures';
 
 beforeEach(() => {
@@ -509,5 +514,233 @@ describe('AuditBoardScreen (WP-P4 / WP-P6 / contracts v2)', () => {
     expect(within(strip).getByRole('heading', { name: 'Verifier' })).toBeInTheDocument();
     expect(within(strip).getByRole('heading', { name: 'Sentinel' })).toBeInTheDocument();
     expect(within(strip).getByText('ARB-5010')).toBeInTheDocument();
+  });
+
+  it('renders 6 fixed-width scrollable Kanban columns with live agent presence pills and mini-console telemetry', async () => {
+    const activeCard = buildCard(
+      { reference: 'ARB-6101', operationalStatus: 'in_progress', priority: 'urgent' },
+      { guestName: 'Sarah Whitfield', unitName: 'Lindenhof Balcony 21' },
+    );
+    const triageCard = buildCard(
+      { reference: 'ARB-6102', operationalStatus: 'reviewing', category: 'wifi', priority: 'medium' },
+      {
+        triage: buildTriage(uuid(), {
+          reason: 'Router reset playbook matched automatically.',
+        }),
+      },
+    );
+
+    renderAudit(<AuditBoardScreen />, {
+      getAuditBoard: vi.fn().mockResolvedValue(
+        buildBoard({
+          cases: [activeCard, triageCard],
+          agents: buildAgents({
+            operations: {
+              status: 'working',
+              currentCaseId: activeCard.case.id,
+              currentAction: 'Routed appliance_broken via night_shift_fallback',
+              targetRef: `case:${activeCard.case.reference}`,
+            },
+          }),
+        }),
+      ),
+      getAuditEvents: vi.fn().mockResolvedValue({ events: [], nextAfterSeq: 0 }),
+    });
+
+    await screen.findByRole('region', { name: /^In progress/ });
+
+    // All 6 real contract columns sit inside a non-overlapping horizontal scroll track with fixed desktop width
+    const scrollWrap = document.querySelector('[data-stages-scroll]')!;
+    expect(scrollWrap.className).toContain('min-w-0');
+    expect(scrollWrap.className).toContain('overflow-x-auto');
+    for (const column of KANBAN_COLUMNS) {
+      const col = document.querySelector(`[data-column="${column}"]`)!;
+      expect(col).not.toBeNull();
+      expect(col.className).toContain('shrink-0');
+      expect(col.className).toContain('sm:w-[280px]');
+    }
+
+    // Active card displays header live agent presence pill + live mini-console grounded in AgentCard.currentAction
+    const activeEl = document.querySelector(`[data-case-id="${activeCard.case.id}"]`)!;
+    expect(activeEl).toHaveAttribute('data-has-active-agent', 'true');
+    const presencePill = activeEl.querySelector('[data-card-presence-pill="operations"]')!;
+    expect(presencePill).toHaveTextContent('OPS');
+    expect(presencePill).toHaveTextContent('Working');
+    // Floating Figma-style cursor pill in PresenceOverlay displays agent code + currentAction
+    const floatingCursor = document.querySelector('[data-presence="operations"]')!;
+    expect(floatingCursor).toHaveTextContent('OPS');
+    expect(floatingCursor).toHaveTextContent('Routed appliance_broken via night_shift_fallback');
+    const opsConsole = activeEl.querySelector('[data-agent-console="operations"]')!;
+    expect(opsConsole).toHaveTextContent('OPS>');
+    expect(opsConsole).toHaveTextContent('Routed appliance_broken via night_shift_fallback');
+
+    // Card without an active agent falls back to grounded triage reason telemetry
+    const triageEl = document.querySelector(`[data-case-id="${triageCard.case.id}"]`)!;
+    const triConsole = triageEl.querySelector('[data-agent-console="triage"]')!;
+    expect(triConsole).toHaveTextContent('TRI>');
+    expect(triConsole).toHaveTextContent('Router reset playbook matched automatically.');
+  });
+
+  it('shows transient "Moved by <Agent>" indicator and presence trail cursor on persisted cross-column move', async () => {
+    const before = buildCard({ reference: 'ARB-6301', operationalStatus: 'in_progress', version: 3 });
+    const afterCase = { ...before.case, operationalStatus: 'verifying' as const, version: 4 };
+    const after = {
+      ...before,
+      column: 'verifying' as const,
+      case: afterCase,
+      seen: buildSeen(before.case, { seenCaseVersion: 3, seenEventSeq: 10 }),
+    };
+    const moveEvent = buildEvent({
+      seq: 11,
+      caseId: before.case.id,
+      type: 'case.status_changed',
+      actor: { type: 'agent', agentId: 'operations', runId: uuid() },
+    });
+    const getAuditBoard = vi
+      .fn()
+      .mockResolvedValueOnce(
+        buildBoard({
+          cases: [before],
+          lastEventSeq: 10,
+          agents: buildAgents({
+            operations: {
+              status: 'working',
+              currentCaseId: before.case.id,
+              currentAction: 'Routing repair',
+              targetRef: `case:${before.case.reference}`,
+            },
+          }),
+        }),
+      )
+      .mockResolvedValue(
+        buildBoard({
+          cases: [after],
+          lastEventSeq: 11,
+          agents: buildAgents({
+            operations: {
+              status: 'done',
+              currentCaseId: after.case.id,
+              currentAction: 'Repair dispatched',
+              targetRef: `case:${after.case.reference}`,
+              updatedAt: T0,
+            },
+          }),
+        }),
+      );
+
+    renderAudit(<AuditBoardScreen />, {
+      getAuditBoard,
+      getAuditEvents: vi.fn().mockResolvedValue({ events: [moveEvent], nextAfterSeq: 11 }),
+    });
+
+    const verifying = await screen.findByRole('region', { name: /^Verifying/ });
+    await within(verifying).findByRole('link', { name: /Apartment equipment/ }, { timeout: 2000 });
+
+    const movedIndicator = verifying.querySelector('[data-moved-by="operations"]');
+    expect(movedIndicator).not.toBeNull();
+    expect(movedIndicator).toHaveTextContent('Moved by Operations');
+
+    const trailCursor = document.querySelector('[data-presence-trail="operations"]');
+    expect(trailCursor).not.toBeNull();
+    expect(trailCursor).toHaveTextContent('OPS');
+    expect(trailCursor).toHaveTextContent('Repair dispatched');
+  });
+
+  it('supports 1-click Cobalt Approve, Inspect link, and honest 409 handling in ReviewQueue', async () => {
+    const user = userEvent.setup();
+    const cardA = buildCard({ reference: 'ARB-6201' });
+    const cardB = buildCard({ reference: 'ARB-6202', category: 'payments' });
+    const reviewA = buildReview(cardA.case.id, { proposalVersion: 2 });
+    const reviewB = buildReview(cardB.case.id, { proposalVersion: 1, action: 'request_refund' });
+
+    const getAuditBoard = vi
+      .fn()
+      .mockResolvedValueOnce(
+        buildBoard({
+          cases: [
+            { ...cardA, pendingReviewIds: [reviewA.id] },
+            { ...cardB, pendingReviewIds: [reviewB.id] },
+          ],
+          pendingReviews: [reviewA, reviewB],
+        }),
+      )
+      .mockResolvedValue(
+        buildBoard({
+          cases: [cardA, { ...cardB, pendingReviewIds: [reviewB.id] }],
+          pendingReviews: [reviewB],
+        }),
+      );
+
+    const submitReviewDecision = vi
+      .fn()
+      .mockResolvedValueOnce(
+        ReviewDecision.parse({
+          id: uuid(),
+          organizationId: ORG,
+          requestId: reviewA.id,
+          auditorUserId: AUDITOR.userId,
+          decision: 'approve',
+          reason: null,
+          proposalVersion: 2,
+          correlationId: 'corr-queue-1',
+          createdAt: T0,
+        }),
+      )
+      .mockRejectedValueOnce(
+        new ApiClientError({
+          status: 409,
+          code: 'conflict',
+          messageKey: 'errors.conflict',
+          detail: 'Proposal already decided (previous decision="approve")',
+        }),
+      );
+
+    renderAudit(<AuditBoardScreen />, {
+      getAuditBoard,
+      getAuditEvents: vi.fn().mockResolvedValue({ events: [], nextAfterSeq: 0 }),
+      submitReviewDecision,
+    });
+
+    const queue = await screen.findByRole('region', { name: /Needs your decision/ });
+    const inspectLink = within(queue).getByRole('link', { name: 'Inspect ARB-6201' });
+    expect(inspectLink).toHaveAttribute('href', `/audit/case/${cardA.case.id}`);
+
+    // 1-click Approve calls submitReviewDecision with idempotency key and refreshes board
+    await user.click(within(queue).getByRole('button', { name: 'Approve ARB-6201' }));
+    expect(submitReviewDecision).toHaveBeenCalledWith(
+      reviewA.id,
+      expect.objectContaining({
+        requestId: reviewA.id,
+        decision: 'approve',
+        reason: null,
+        expectedProposalVersion: 2,
+        expectedProposalHash: reviewA.proposalHash,
+        idempotencyKey: expect.any(String),
+      }),
+    );
+    expect(await within(queue).findByRole('status')).toHaveTextContent(
+      'Execution authorised for proposal v2. The backend revalidates before executing; nothing has been paid or issued yet.',
+    );
+    await waitFor(() => expect(getAuditBoard).toHaveBeenCalledTimes(2));
+
+    // 409 conflict displays honest already-decided notice and refreshes board
+    await user.click(within(queue).getByRole('button', { name: 'Approve ARB-6202' }));
+    const conflictAlert = await within(queue).findByRole('alert');
+    expect(conflictAlert).toHaveAttribute('data-review-queue-notice', 'conflict');
+    expect(conflictAlert).toHaveTextContent('This proposal was already decided. The latest state is loaded.');
+    await waitFor(() => expect(getAuditBoard).toHaveBeenCalledTimes(3));
+  });
+
+  it('focuses the case search input when pressing Ctrl+K', async () => {
+    const user = userEvent.setup();
+    renderAudit(<AuditBoardScreen />, {
+      getAuditBoard: vi.fn().mockResolvedValue(buildBoard({ cases: [buildCard()] })),
+      getAuditEvents: vi.fn().mockResolvedValue({ events: [], nextAfterSeq: 0 }),
+    });
+
+    const search = await screen.findByLabelText('Search cases');
+    expect(search).not.toHaveFocus();
+    await user.keyboard('{Control>}k{/Control}');
+    expect(search).toHaveFocus();
   });
 });

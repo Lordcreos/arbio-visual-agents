@@ -13,6 +13,7 @@ export interface AgentCardLike {
   readonly currentCaseId: string | null;
   readonly currentAction: string | null;
   readonly targetRef?: string | null;
+  readonly updatedAt?: string;
 }
 
 /** Server-computed due timestamp (`CaseCard.slaDueAt`): first reply → 5-min handling → next follow-up. */

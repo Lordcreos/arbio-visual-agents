@@ -48,12 +48,15 @@ export interface HelpCenterCopy {
   readonly hubSubtitle: string;
   readonly searchLabel: string;
   readonly searchPlaceholder: string;
+  readonly searchShortcutHint: string;
   readonly clearSearchLabel: string;
   readonly guidesHeading: string;
   readonly guidesCountLabel: string;
   readonly stepsHeading: string;
   readonly safetyHeading: string;
   readonly whenToContactHeading: string;
+  readonly stillNeedHelpPrompt: string;
+  readonly openSupportCaseCta: string;
   readonly stillNeedHelpCta: string;
   readonly askInQuickChatCta: string;
   readonly showGuideLabel: string;
@@ -78,6 +81,7 @@ export interface HelpCenterCopy {
   readonly tabQuickChatCaption: string;
 
   // Quick Chat (Direct Concierge)
+  readonly quickChatEyebrow: string;
   readonly quickChatHeading: string;
   readonly quickChatSubtitle: string;
   readonly quickChatAiNotice: string;
@@ -113,12 +117,15 @@ export const HELP_CENTER_COPY: Readonly<Record<UiLocale, HelpCenterCopy>> = {
     hubSubtitle: 'Check practical apartment guides first, or open our Concierge assistant whenever you need us.',
     searchLabel: 'Search help guides and support topics',
     searchPlaceholder: 'Search Wi-Fi, check-in, hot water, checkout, noise…',
+    searchShortcutHint: '⌘K',
     clearSearchLabel: 'Clear search',
     guidesHeading: 'Essential stay guides',
     guidesCountLabel: '{{count}} guides',
     stepsHeading: 'Quick checklist',
     safetyHeading: 'Safety notice',
     whenToContactHeading: 'When to open a support case',
+    stillNeedHelpPrompt: 'Still need help?',
+    openSupportCaseCta: 'Open a support case',
     stillNeedHelpCta: 'Still need help? Open a support case',
     askInQuickChatCta: 'Ask in Quick Chat',
     showGuideLabel: 'Read guide',
@@ -141,6 +148,7 @@ export const HELP_CENTER_COPY: Readonly<Record<UiLocale, HelpCenterCopy>> = {
     tabQuickChatLabel: 'Quick Chat',
     tabQuickChatCaption: 'Direct Concierge',
 
+    quickChatEyebrow: 'Direct Concierge Desk',
     quickChatHeading: 'Message our Concierge directly',
     quickChatSubtitle: 'Write your question or issue in your own words. We link it to your stay and open a live case right away.',
     quickChatAiNotice: 'Our AI Concierge responds first and coordinates repairs or escalates to our team whenever needed.',
@@ -179,12 +187,15 @@ export const HELP_CENTER_COPY: Readonly<Record<UiLocale, HelpCenterCopy>> = {
     hubSubtitle: 'Revisa primero estas guías prácticas del apartamento o abre nuestro asistente Concierge cuando quieras.',
     searchLabel: 'Buscar guías de ayuda y temas de soporte',
     searchPlaceholder: 'Buscar Wi-Fi, check-in, agua caliente, check-out, ruido…',
+    searchShortcutHint: '⌘K',
     clearSearchLabel: 'Borrar búsqueda',
     guidesHeading: 'Guías esenciales de tu estancia',
     guidesCountLabel: '{{count}} guías',
     stepsHeading: 'Comprobación rápida',
     safetyHeading: 'Aviso de seguridad',
     whenToContactHeading: 'Cuándo abrir un caso de soporte',
+    stillNeedHelpPrompt: '¿Sigues necesitando ayuda?',
+    openSupportCaseCta: 'Abrir un caso',
     stillNeedHelpCta: '¿Sigues necesitando ayuda? Abrir un caso',
     askInQuickChatCta: 'Preguntar en Chat rápido',
     showGuideLabel: 'Ver guía',
@@ -207,6 +218,7 @@ export const HELP_CENTER_COPY: Readonly<Record<UiLocale, HelpCenterCopy>> = {
     tabQuickChatLabel: 'Chat rápido',
     tabQuickChatCaption: 'Concierge directo',
 
+    quickChatEyebrow: 'Concierge directo',
     quickChatHeading: 'Escribe directamente a nuestro Concierge',
     quickChatSubtitle: 'Cuéntanos tu consulta o incidencia con tus propias palabras. Lo vinculamos a tu estancia y abrimos el caso al instante.',
     quickChatAiNotice: 'Nuestro Concierge de IA responde primero y coordina reparaciones o escala al equipo humano cuando hace falta.',
@@ -245,12 +257,15 @@ export const HELP_CENTER_COPY: Readonly<Record<UiLocale, HelpCenterCopy>> = {
     hubSubtitle: 'Prüfen Sie zuerst unsere praktischen Hinweise oder öffnen Sie jederzeit unseren Concierge-Assistenten.',
     searchLabel: 'Hilfe-Anleitungen und Themen durchsuchen',
     searchPlaceholder: 'Suchen: WLAN, Check-in, Warmwasser, Check-out, Lärm…',
+    searchShortcutHint: '⌘K',
     clearSearchLabel: 'Suche leeren',
     guidesHeading: 'Wichtige Aufenthalts-Guides',
     guidesCountLabel: '{{count}} Guides',
     stepsHeading: 'Schnell-Checkliste',
     safetyHeading: 'Sicherheitshinweis',
     whenToContactHeading: 'Wann Sie einen Support-Fall öffnen sollten',
+    stillNeedHelpPrompt: 'Noch Hilfe nötig?',
+    openSupportCaseCta: 'Support-Fall öffnen',
     stillNeedHelpCta: 'Noch Hilfe nötig? Support-Fall öffnen',
     askInQuickChatCta: 'Im Schnell-Chat fragen',
     showGuideLabel: 'Guide lesen',
@@ -273,6 +288,7 @@ export const HELP_CENTER_COPY: Readonly<Record<UiLocale, HelpCenterCopy>> = {
     tabQuickChatLabel: 'Schnell-Chat',
     tabQuickChatCaption: 'Direkter Concierge',
 
+    quickChatEyebrow: 'Direkter Concierge-Desk',
     quickChatHeading: 'Schreiben Sie direkt an unseren Concierge',
     quickChatSubtitle: 'Beschreiben Sie Ihr Anliegen in eigenen Worten. Wir ordnen es direkt Ihrem Aufenthalt zu und öffnen sofort einen Fall.',
     quickChatAiNotice: 'Unser KI-Concierge antwortet zuerst und koordiniert Reparaturen oder übergibt bei Bedarf an unser Team.',
@@ -400,40 +416,40 @@ export const HELP_GUIDES: readonly HelpGuide[] = [
     copy: {
       en: {
         title: 'Hot Water & Heating',
-        summary: 'Safe thermostat and breaker checks — plus when we dispatch building or repair support.',
+        summary: 'Safe thermostat checks — plus when we dispatch maintenance or building support.',
         steps: [
           'Check whether both hot water and radiators are cold, or if only one tap or single room is affected.',
-          'Verify that wall thermostats and radiator valves are turned up above room temperature and not set to eco or night mode.',
+          'Verify that wall thermostats and radiator dials are turned up above room temperature and not set to eco or night mode.',
           'Allow 2–3 minutes of running water if the apartment was unoccupied before arrival, as building circulation pipes can take a moment to warm.',
-          'You may glance at the apartment fuse panel to see if a standard electrical switch is tripped — reset once only if dry and clearly safe.',
+          'Note when the issue started and whether lights or power outlets still work — do not touch electrical panels or boiler controls, and share those details with us.',
         ],
-        safetyNote: 'Never open, adjust, or tamper with gas lines, boiler panels, or internal heating controls. If you smell gas, leave the building immediately and call 112.',
+        safetyNote: 'Never open, adjust, or tamper with gas lines, boiler valves, heating panels, or electrical panels. If you smell gas, leave the building immediately and call 112.',
         whenToOpenCase: 'Open a support case if hot water or heating stays out, affects the whole apartment, or if a small child or vulnerable guest is staying with you.',
         quickChatPrompt: 'There is an issue with hot water or heating in the apartment — ',
       },
       es: {
         title: 'Agua caliente y Calefacción',
-        summary: 'Comprobaciones seguras de termostato y cuadro eléctrico, y cuándo enviamos soporte.',
+        summary: 'Comprobaciones seguras del termostato y cuándo enviamos mantenimiento o soporte del edificio.',
         steps: [
           'Comprueba si falla tanto el agua caliente como los radiadores, o solo un grifo o una habitación.',
           'Verifica que los termostatos de pared y las válvulas de los radiadores estén por encima de la temperatura ambiente y no en modo eco o noche.',
           'Deja correr el agua 2–3 minutos si el apartamento estuvo vacío antes de tu llegada.',
-          'Puedes mirar el cuadro eléctrico general para ver si saltó un interruptor doméstico; súbelo solo una vez si está seco y es seguro.',
+          'Anota cuándo empezó el problema y si las luces y enchufes funcionan — sin tocar cuadros eléctricos ni la caldera — y compártelo con nosotros.',
         ],
-        safetyNote: 'Nunca abras, manipules ni ajustes tuberías de gas, calderas ni componentes internos. Si hueles a gas, sal inmediatamente del edificio y llama al 112.',
+        safetyNote: 'Nunca abras, manipules ni ajustes tuberías de gas, válvulas de caldera ni cuadros eléctricos. Si hueles a gas, sal inmediatamente del edificio y llama al 112.',
         whenToOpenCase: 'Abre un caso si el agua caliente o la calefacción siguen sin funcionar, afecta a todo el piso o viajas con un niño pequeño o persona vulnerable.',
         quickChatPrompt: 'Hay un problema con el agua caliente o la calefacción en el apartamento: ',
       },
       de: {
         title: 'Warmwasser & Heizung',
-        summary: 'Sichere Thermostat- und Sicherungs-Checks sowie wann wir Technik oder Hausverwaltung einschalten.',
+        summary: 'Sichere Thermostat-Checks sowie wann wir Technik oder Hausverwaltung einschalten.',
         steps: [
           'Prüfen Sie, ob sowohl Warmwasser als auch Heizkörper kalt sind oder nur ein Wasserhahn bzw. ein einzelner Raum.',
-          'Stellen Sie sicher, dass Raumthermostate und Heizkörperventile hochgedreht und nicht im Eco- oder Nachtmodus sind.',
+          'Stellen Sie sicher, dass Raumthermostate und Heizkörperregler hochgedreht und nicht im Eco- oder Nachtmodus sind.',
           'Lassen Sie das Wasser 2–3 Minuten laufen, falls das Apartment vor Ihrer Anreise leer stand.',
-          'Sie können am Sicherungskasten prüfen, ob eine normale Sicherung ausgelöst hat — nur einmal zurückstellen, wenn alles trocken und sicher ist.',
+          'Notieren Sie, seit wann das Problem besteht und ob Licht und Steckdosen funktionieren — berühren Sie niemals Sicherungskästen oder Heizkessel — und teilen Sie uns diese Details mit.',
         ],
-        safetyNote: 'Öffnen oder verstellen Sie niemals Gasleitungen, Heizkessel-Abdeckungen oder interne Anlagen. Bei Gasgeruch sofort das Gebäude verlassen und 112 rufen.',
+        safetyNote: 'Öffnen oder verstellen Sie niemals Gasleitungen, Heizkessel-Ventile, Abdeckungen oder Sicherungskästen. Bei Gasgeruch sofort das Gebäude verlassen und 112 rufen.',
         whenToOpenCase: 'Öffnen Sie einen Fall, wenn Warmwasser oder Heizung ausbleiben, das ganze Apartment betroffen ist oder ein Kleinkind bzw. eine schutzbedürftige Person mitreist.',
         quickChatPrompt: 'Es gibt ein Problem mit Warmwasser oder Heizung im Apartment: ',
       },

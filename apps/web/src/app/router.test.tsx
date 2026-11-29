@@ -103,6 +103,37 @@ function renderWithRouter(
 }
 
 describe('AppRouter auth & route guards', () => {
+  it('renders the commercial LandingPage at / for unauthenticated visitors and links to /login', async () => {
+    const user = userEvent.setup();
+    renderWithRouter('/', { session: null, me: GUEST_ME });
+
+    expect(
+      await screen.findByRole('heading', {
+        level: 1,
+        name: /Quiet hospitality operations, orchestrated by autonomous intelligence\./i,
+      }),
+    ).toBeInTheDocument();
+
+    await user.click(screen.getByRole('link', { name: 'Sign in' }));
+    expect(await screen.findByRole('heading', { name: 'Sign in' })).toBeInTheDocument();
+  });
+
+  it('renders LandingPage at / for authenticated users with direct portal entry to ROLE_HOME', async () => {
+    const user = userEvent.setup();
+    const auditorSession: AuthSessionSnapshot = {
+      access_token: 'auditor-token',
+      user: { id: AUDITOR_ME.userId },
+    };
+
+    renderWithRouter('/', { session: auditorSession, me: AUDITOR_ME });
+
+    const openPortalLinks = await screen.findAllByRole('link', { name: 'Open Portal' });
+    expect(openPortalLinks[0]).toHaveAttribute('href', ROLE_HOME.auditor);
+
+    await user.click(openPortalLinks[0]!);
+    expect(await screen.findByRole('heading', { name: 'Auditor console' })).toBeInTheDocument();
+  });
+
   it('redirects unauthenticated users from protected routes to /login', async () => {
     renderWithRouter('/audit', { session: null, me: AUDITOR_ME });
 

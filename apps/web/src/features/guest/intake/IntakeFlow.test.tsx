@@ -363,4 +363,37 @@ describe('IntakeFlow (WP-P2)', () => {
     expect(submitIntake).toHaveBeenCalledTimes(1);
     expect(onSubmitted).toHaveBeenCalledWith(submitted, 'chat');
   });
+
+  it('renders Stitch modal progress rail, DRAFT Case pass with amber provenance badge, separate Repair/Compensation rows, and Detail-step photo dropzone', async () => {
+    const user = userEvent.setup();
+    renderFlow({}, { initialCategory: 'apartment_equipment' });
+
+    // 5-step progress indicator
+    const progressNav = screen.getByRole('navigation', { name: 'Progress' });
+    expect(within(progressNav).getByText('1 Issue')).toBeInTheDocument();
+    expect(within(progressNav).getByText('2 Detail')).toBeInTheDocument();
+    expect(within(progressNav).getByText('3 Questions')).toBeInTheDocument();
+    expect(within(progressNav).getByText('4 Check')).toBeInTheDocument();
+    expect(within(progressNav).getByText('5 Channel')).toBeInTheDocument();
+
+    // Right-side Case pass panel with DRAFT tag, amber provenance badge, and separate tracks
+    const passArticle = screen.getByRole('article', { name: 'Your case pass' });
+    expect(within(passArticle).getByText('DRAFT')).toBeInTheDocument();
+    expect(within(passArticle).getByText('Sarah Whitfield')).toBeInTheDocument();
+    expect(within(passArticle).getByText('Lindenhof Balcony 21 · Berlin')).toBeInTheDocument();
+    expect(within(passArticle).getByText('Your statement · not yet verified')).toBeInTheDocument();
+    expect(within(passArticle).getByText('Repair')).toBeInTheDocument();
+    expect(within(passArticle).getByText('Compensation')).toBeInTheDocument();
+    expect(within(passArticle).getAllByText('Not started')).toHaveLength(2);
+
+    // Optional photo dropzone is available directly on the Detail step with Stitch copy
+    expect(screen.getByText('Attach up to 5 photos')).toBeInTheDocument();
+    expect(screen.getByText('JPG, PNG, WebP · max 8 MB')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Browse files' })).toBeInTheDocument();
+
+    const photo = createPhotoFile('damp-wall.jpg');
+    await user.upload(screen.getByLabelText('Attach photos'), photo);
+    expect(screen.getByText('1 / 5 attached')).toBeInTheDocument();
+    expect(document.querySelector('[data-draft-pass-photos]')).toHaveTextContent('1/5');
+  });
 });

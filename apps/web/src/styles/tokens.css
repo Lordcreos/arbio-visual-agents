@@ -1,89 +1,89 @@
 /* ─────────────────────────────────────────────────────────────────────────────
-   Arbio Visual Agents · V2 Flagship Design System (Atelier Alabaster + Linear Obsidian)
-   Typography: Plus Jakarta Sans (UI), Instrument Serif (editorial hospitality display),
+   Arbio Visual Agents · Obsidian Atelier (Dark) + Atelier Alabaster (Light)
+   Typography: Plus Jakarta Sans (UI), Instrument Serif 400 (editorial display),
    JetBrains Mono (tabular figures for refs, SLA timers, amounts, hashes).
-   All colors are OKLCH with WCAG 2.2 AA (≥ 4.5:1) contrast verified in Light and Dark.
+   All colors calibrated for WCAG 2.2 AA (≥ 4.5:1) contrast in Light and Dark.
    ───────────────────────────────────────────────────────────────────────────── */
 
 :root,
 :root[data-theme="light"] {
   color-scheme: light;
 
-  /* ── Surfaces (Warm Atelier Alabaster — tactile editorial luxury) ── */
-  --color-surface: oklch(0.978 0.004 82);           /* warm alabaster #FAF9F6 */
-  --color-surface-raised: oklch(1 0 0);             /* pure crisp white #FFFFFF */
-  --color-surface-sunken: oklch(0.952 0.006 80);    /* soft limestone #F2F0EB */
-  --color-sidebar: oklch(0.962 0.005 80);           /* subtle linen rail #F5F4F0 */
-  --color-sidebar-border: oklch(0.895 0.007 80);
+  /* ── Surfaces (Atelier Alabaster — tactile editorial luxury) ── */
+  --color-surface: #faf9f6;
+  --color-surface-raised: #ffffff;
+  --color-surface-sunken: #f2f0eb;
+  --color-sidebar: #f5f4f0;
+  --color-sidebar-border: #e6e4df;
 
-  /* ── Text ── */
-  --color-text: oklch(0.185 0.006 70);              /* deep charcoal ink #141413 */
-  --color-text-muted: oklch(0.475 0.008 70);        /* secondary warm slate (≥ 5.6:1) */
-  --color-text-subtle: oklch(0.53 0.008 70);        /* quiet metadata & placeholders (≥ 4.6:1) */
+  /* ── Text (WCAG AA ≥ 4.5:1 across all alabaster & white surfaces) ── */
+  --color-text: #141413;
+  --color-text-muted: #575550;
+  --color-text-subtle: #66645f;
 
-  /* ── Lines & Focus ── */
-  --color-border: oklch(0.90 0.007 80);             /* hairline sand border #E6E4DF */
-  --color-border-strong: oklch(0.81 0.009 78);      /* input & interactive edges */
-  --color-focus: oklch(0.52 0.21 262);              /* royal cobalt focus ring */
+  /* ── Lines & Focus (1px crisp architectural borders) ── */
+  --color-border: #e6e4df;
+  --color-border-strong: #cfccc4;
+  --color-focus: #2563eb;
 
-  /* ── Brand Accent (Royal Cobalt #2563EB — crisp SaaS precision) ── */
-  --color-accent: oklch(0.52 0.21 262);
-  --color-accent-hover: oklch(0.47 0.21 262);
-  --color-accent-text: oklch(0.47 0.20 262);        /* ≥ 5.5:1 on white/alabaster */
-  --color-on-accent: oklch(1 0 0);
+  /* ── Brand Accent (Royal Cobalt #2563EB) ── */
+  --color-accent: #2563eb;
+  --color-accent-hover: #1d4ed8;
+  --color-accent-text: #1d4ed8;
+  --color-on-accent: #ffffff;
 
-  /* ── Workspace Board (Attio / Linear Alabaster Canvas + crisp cards) ── */
-  --color-board: oklch(0.96 0.005 80);
-  --color-board-raised: oklch(1 0 0);
-  --color-board-high: oklch(0.942 0.006 80);
-  --color-board-border: oklch(0.895 0.007 80);
-  --color-board-text: oklch(0.185 0.006 70);
-  --color-board-text-muted: oklch(0.48 0.008 70);
-  --color-signal: oklch(0.50 0.20 262);
-  --color-on-signal: oklch(1 0 0);
+  /* ── Workspace Board (Atelier Alabaster Canvas + crisp cards) ── */
+  --color-board: #f5f4f0;
+  --color-board-raised: #ffffff;
+  --color-board-high: #ebe8e1;
+  --color-board-border: #e6e4df;
+  --color-board-text: #141413;
+  --color-board-text-muted: #575550;
+  --color-signal: #2563eb;
+  --color-on-signal: #ffffff;
 
-  /* ── State: changed / alert (Warm Terracotta Amber — reserved for "changed since Seen") ── */
-  --color-changed: oklch(0.64 0.175 48);
-  --color-changed-text: oklch(0.46 0.145 45);
-  --color-changed-tint: oklch(0.66 0.175 50 / 0.12);
-  --color-changed-on-board: oklch(0.48 0.155 46);
-  --color-changed-tint-board: oklch(0.66 0.175 50 / 0.10);
+  /* ── State: changed / alert (Amber — human decision & changed delta only) ── */
+  --color-changed: #f59e0b;
+  --color-changed-text: #b45309;
+  --color-changed-tint: rgba(245, 158, 11, 0.12);
+  --color-changed-on-board: #b45309;
+  --color-changed-tint-board: rgba(245, 158, 11, 0.11);
   --color-alert: var(--color-changed);
   --color-alert-text: var(--color-changed-text);
 
-  /* ── State: success (Refined Emerald, persisted verified facts only) ── */
-  --color-success: oklch(0.47 0.145 158);
-  --color-success-tint: oklch(0.54 0.15 158 / 0.11);
+  /* ── State: success (Emerald — live connection & verified facts only) ── */
+  --color-success: #047857;
+  --color-success-tint: rgba(4, 120, 87, 0.10);
 
   /* ── State: waiting ── */
-  --color-waiting: oklch(0.46 0.01 70);
-  --color-waiting-tint: oklch(0.948 0.006 80);
+  --color-waiting: #575550;
+  --color-waiting-tint: #f2f0eb;
 
   /* ── State: blocked / error ── */
-  --color-blocked: oklch(0.22 0.01 260);
-  --color-on-blocked: oklch(1 0 0);
-  --color-blocked-hatch: repeating-linear-gradient(135deg, oklch(0.22 0.01 260 / 0.10) 0 6px, transparent 6px 12px);
+  --color-blocked: #1e212b;
+  --color-on-blocked: #ffffff;
+  --color-blocked-hatch: repeating-linear-gradient(135deg, rgba(20, 20, 19, 0.08) 0 6px, transparent 6px 12px);
 
-  /* ── Human in control (Obsidian ink — authoritative & unmistakable) ── */
-  --color-human: oklch(0.185 0.008 260);
-  --color-on-human: oklch(0.985 0.002 80);
+  /* ── Human in control (Inverse high-contrast authority surface) ── */
+  --color-human: #141413;
+  --color-on-human: #faf9f6;
 
-  /* ── Multi-Agent Identity Palette (Light): refined hues, WCAG AA ≥ 4.5:1 with pure white ── */
-  --color-agent-triage: oklch(0.50 0.20 302);       /* Violet */
-  --color-agent-concierge: oklch(0.51 0.20 262);    /* Royal Cobalt */
-  --color-agent-operations: oklch(0.47 0.145 158);  /* Emerald */
-  --color-agent-stays: oklch(0.47 0.12 198);        /* Deep Teal */
-  --color-agent-compensation: oklch(0.51 0.20 8);   /* Rose */
-  --color-agent-verifier: oklch(0.48 0.14 230);     /* Cerulean */
-  --color-agent-sentinel: oklch(0.47 0.18 280);     /* Indigo */
-  --color-agent-triage-text: oklch(0.46 0.20 302);
-  --color-agent-concierge-text: oklch(0.46 0.20 262);
-  --color-agent-operations-text: oklch(0.43 0.145 158);
-  --color-agent-stays-text: oklch(0.43 0.12 198);
-  --color-agent-compensation-text: oklch(0.47 0.20 8);
-  --color-agent-verifier-text: oklch(0.44 0.14 230);
-  --color-agent-sentinel-text: oklch(0.44 0.18 280);
-  --color-on-agent: oklch(1 0 0);
+  /* ── Multi-Agent Identity Palette (Light — WCAG AA calibrated) ── */
+  --color-agent-triage: #7c3aed;        /* Violet (TRI) */
+  --color-agent-concierge: #2563eb;     /* Royal Cobalt (CON) */
+  --color-agent-operations: #059669;    /* Emerald (OPS) */
+  --color-agent-stays: #0d9488;         /* Deep Teal (STA) */
+  --color-agent-compensation: #e11d48;  /* Rose (CMP) */
+  --color-agent-verifier: #0284c7;      /* Cerulean (VER) */
+  --color-agent-sentinel: #4f46e5;      /* Indigo (SEN) */
+  --color-agent-triage-text: #6d28d9;
+  --color-agent-concierge-text: #1d4ed8;
+  --color-agent-operations-text: #047857;
+  --color-agent-stays-text: #0f766e;
+  --color-agent-compensation-text: #be123c;
+  --color-agent-verifier-text: #0369a1;
+  --color-agent-sentinel-text: #4338ca;
+  --color-on-agent: #ffffff;
 
   /* Contract aliases matching AGENTS[id].colorToken */
   --agent-triage: var(--color-agent-triage);
@@ -94,136 +94,166 @@
   --agent-verifier: var(--color-agent-verifier);
   --agent-sentinel: var(--color-agent-sentinel);
 
-  /* ── Elevation (Attio / Stripe multi-layered micro shadows) ── */
-  --shadow-raised: 0 1px 1px oklch(0 0 0 / 0.03), 0 3px 10px -4px oklch(0 0 0 / 0.06), 0 10px 24px -12px oklch(0 0 0 / 0.07);
-  --shadow-lift: 0 2px 6px oklch(0 0 0 / 0.06), 0 14px 34px -10px oklch(0 0 0 / 0.16);
+  /* ── Elevation (Restrained tonal stepping + micro hairline depth) ── */
+  --shadow-raised: 0 1px 2px rgba(20, 20, 19, 0.04), 0 4px 14px -6px rgba(20, 20, 19, 0.07);
+  --shadow-lift: 0 2px 6px rgba(20, 20, 19, 0.06), 0 14px 32px -12px rgba(20, 20, 19, 0.14);
 
   /* ── Segmented control tokens ── */
-  --color-segmented-track: oklch(0.935 0.005 80);
-  --color-segmented-active: oklch(1 0 0);
+  --color-segmented-track: #ebe8e1;
+  --color-segmented-active: #ffffff;
 }
 
-/* ── Dark Mode (Linear Obsidian — calibrated charcoal, WCAG AA ≥ 4.5:1 verified) ── */
+/* ── Dark Mode (Stitch "Obsidian Atelier" — deep obsidian navy, 1px crisp borders) ── */
 :root[data-theme="dark"] {
   color-scheme: dark;
-  --color-surface: oklch(0.145 0.010 265);          /* #080A0E deep obsidian canvas */
-  --color-surface-raised: oklch(0.215 0.013 265);   /* #161920 elevated card surface */
-  --color-surface-sunken: oklch(0.265 0.014 265);   /* #22252C interactive well & icon tile */
-  --color-sidebar: oklch(0.12 0.009 265);           /* deeper nav rail */
-  --color-sidebar-border: oklch(1 0 0 / 0.12);
-  --color-text: oklch(0.975 0.004 80);              /* ≥ 16.3:1 on raised */
-  --color-text-muted: oklch(0.82 0.010 260);        /* ≥ 10.0:1 on raised, ≥ 8.7:1 on sunken */
-  --color-text-subtle: oklch(0.72 0.010 260);       /* ≥ 7.0:1 on raised, ≥ 6.1:1 on sunken */
-  --color-border: oklch(1 0 0 / 0.15);              /* crisp visible card edges */
-  --color-border-strong: oklch(1 0 0 / 0.26);       /* clear interactive & input borders */
-  --color-focus: oklch(0.72 0.17 258);
-  --color-accent: oklch(0.54 0.205 262);            /* royal cobalt (≥ 5.2:1 with white text) */
-  --color-accent-hover: oklch(0.50 0.205 262);
-  --color-accent-text: oklch(0.79 0.145 258);       /* ≥ 8.7:1 on raised */
-  --color-on-accent: oklch(1 0 0);
-  --color-board: oklch(0.16 0.010 265);
-  --color-board-raised: oklch(0.215 0.013 265);
-  --color-board-high: oklch(0.265 0.014 265);
-  --color-board-border: oklch(1 0 0 / 0.14);
-  --color-board-text: oklch(0.975 0.004 80);
-  --color-board-text-muted: oklch(0.81 0.010 260);
-  --color-signal: oklch(0.85 0.15 84);
-  --color-on-signal: oklch(0.14 0.008 265);
-  --color-changed: oklch(0.76 0.165 54);
-  --color-changed-text: oklch(0.85 0.145 58);       /* ≥ 10.0:1 on raised */
-  --color-changed-tint: oklch(0.76 0.165 54 / 0.20);
-  --color-changed-on-board: oklch(0.83 0.155 56);
-  --color-changed-tint-board: oklch(0.76 0.165 54 / 0.18);
-  --color-success: oklch(0.80 0.15 158);            /* ≥ 9.9:1 on raised */
-  --color-success-tint: oklch(0.76 0.155 158 / 0.18);
-  --color-waiting: oklch(0.79 0.010 260);           /* ≥ 7.9:1 on sunken */
-  --color-waiting-tint: oklch(0.265 0.014 265);
-  --color-blocked: oklch(0.95 0.004 80);
-  --color-on-blocked: oklch(0.14 0.008 265);
-  --color-blocked-hatch: repeating-linear-gradient(135deg, oklch(0.95 0.004 80 / 0.12) 0 6px, transparent 6px 12px);
-  --color-human: oklch(0.97 0.004 80);
-  --color-on-human: oklch(0.14 0.008 265);
-  --color-agent-triage: oklch(0.76 0.16 302);
-  --color-agent-concierge: oklch(0.74 0.16 258);
-  --color-agent-operations: oklch(0.76 0.15 158);
-  --color-agent-stays: oklch(0.77 0.11 198);
-  --color-agent-compensation: oklch(0.75 0.175 10);
-  --color-agent-verifier: oklch(0.78 0.125 225);
-  --color-agent-sentinel: oklch(0.75 0.15 278);
-  --color-agent-triage-text: oklch(0.78 0.155 302);
-  --color-agent-concierge-text: oklch(0.78 0.15 258);
-  --color-agent-operations-text: oklch(0.79 0.145 158);
-  --color-agent-stays-text: oklch(0.80 0.11 198);
-  --color-agent-compensation-text: oklch(0.79 0.165 10);
-  --color-agent-verifier-text: oklch(0.80 0.12 225);
-  --color-agent-sentinel-text: oklch(0.78 0.145 278);
-  --color-on-agent: oklch(0.13 0.008 265);
-  --shadow-raised: 0 1px 0 oklch(1 0 0 / 0.09) inset, 0 2px 10px oklch(0 0 0 / 0.45), 0 14px 32px -12px oklch(0 0 0 / 0.65);
-  --shadow-lift: 0 1px 0 oklch(1 0 0 / 0.13) inset, 0 8px 22px oklch(0 0 0 / 0.52), 0 26px 52px -14px oklch(0 0 0 / 0.78);
-  --color-segmented-track: oklch(0.155 0.010 265);
-  --color-segmented-active: oklch(0.27 0.014 265);
+
+  /* Surfaces */
+  --color-surface: #0e131f;
+  --color-surface-sunken: #090e1a;
+  --color-surface-raised: #161b28;
+  --color-sidebar: #0b101b;
+  --color-sidebar-border: #232a3b;
+
+  /* Text */
+  --color-text: #dde2f3;
+  --color-text-muted: #a6aec5;
+  --color-text-subtle: #828ba4;
+
+  /* Borders & Focus */
+  --color-border: #252c3f;
+  --color-border-strong: #37415a;
+  --color-focus: #7aa2ff;
+
+  /* Brand Cobalt Accent */
+  --color-accent: #2563eb;
+  --color-accent-hover: #1d4ed8;
+  --color-accent-text: #7aa2ff;
+  --color-on-accent: #ffffff;
+
+  /* Workspace Board */
+  --color-board: #0e131f;
+  --color-board-raised: #161b28;
+  --color-board-high: #1d2436;
+  --color-board-border: #283044;
+  --color-board-text: #dde2f3;
+  --color-board-text-muted: #a6aec5;
+  --color-signal: #7aa2ff;
+  --color-on-signal: #0e131f;
+
+  /* State: changed / alert (Amber) */
+  --color-changed: #f59e0b;
+  --color-changed-text: #ffb77d;
+  --color-changed-tint: rgba(245, 158, 11, 0.16);
+  --color-changed-on-board: #ffb77d;
+  --color-changed-tint-board: rgba(245, 158, 11, 0.14);
+  --color-alert: var(--color-changed);
+  --color-alert-text: var(--color-changed-text);
+
+  /* State: success (Emerald) */
+  --color-success: #4edea3;
+  --color-success-tint: rgba(78, 222, 163, 0.14);
+
+  /* State: waiting */
+  --color-waiting: #a6aec5;
+  --color-waiting-tint: #1d2436;
+
+  /* State: blocked / error */
+  --color-blocked: #dde2f3;
+  --color-on-blocked: #0e131f;
+  --color-blocked-hatch: repeating-linear-gradient(135deg, rgba(221, 226, 243, 0.10) 0 6px, transparent 6px 12px);
+
+  /* Human in control (Inverse high-contrast authority surface) */
+  --color-human: #f4f6fc;
+  --color-on-human: #0e131f;
+
+  /* Multi-Agent Identity Palette (Obsidian Atelier exact channel colors) */
+  --color-agent-triage: #8b5cf6;        /* Violet (TRI) */
+  --color-agent-concierge: #2563eb;     /* Royal Cobalt (CON) */
+  --color-agent-operations: #10b981;    /* Emerald (OPS) */
+  --color-agent-stays: #14b8a6;         /* Teal (STA) */
+  --color-agent-compensation: #f43f5e;  /* Rose (CMP) */
+  --color-agent-verifier: #0ea5e9;      /* Sky / Cerulean (VER) */
+  --color-agent-sentinel: #6366f1;      /* Indigo (SEN) */
+  --color-agent-triage-text: #c4b5fd;
+  --color-agent-concierge-text: #7aa2ff;
+  --color-agent-operations-text: #4edea3;
+  --color-agent-stays-text: #5eead4;
+  --color-agent-compensation-text: #fda4af;
+  --color-agent-verifier-text: #7dd3fc;
+  --color-agent-sentinel-text: #a5b4fc;
+  --color-on-agent: #ffffff;
+
+  /* Elevation */
+  --shadow-raised: 0 1px 0 rgba(221, 226, 243, 0.04) inset, 0 2px 10px rgba(4, 7, 15, 0.42);
+  --shadow-lift: 0 1px 0 rgba(221, 226, 243, 0.06) inset, 0 10px 28px -6px rgba(4, 7, 15, 0.65);
+
+  /* Segmented controls */
+  --color-segmented-track: #090e1a;
+  --color-segmented-active: #1d2436;
 }
 
 /* Follow OS when no explicit choice */
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme]) {
     color-scheme: dark;
-    --color-surface: oklch(0.145 0.010 265);
-    --color-surface-raised: oklch(0.215 0.013 265);
-    --color-surface-sunken: oklch(0.265 0.014 265);
-    --color-sidebar: oklch(0.12 0.009 265);
-    --color-sidebar-border: oklch(1 0 0 / 0.12);
-    --color-text: oklch(0.975 0.004 80);
-    --color-text-muted: oklch(0.82 0.010 260);
-    --color-text-subtle: oklch(0.72 0.010 260);
-    --color-border: oklch(1 0 0 / 0.15);
-    --color-border-strong: oklch(1 0 0 / 0.26);
-    --color-focus: oklch(0.72 0.17 258);
-    --color-accent: oklch(0.54 0.205 262);
-    --color-accent-hover: oklch(0.50 0.205 262);
-    --color-accent-text: oklch(0.79 0.145 258);
-    --color-on-accent: oklch(1 0 0);
-    --color-board: oklch(0.16 0.010 265);
-    --color-board-raised: oklch(0.215 0.013 265);
-    --color-board-high: oklch(0.265 0.014 265);
-    --color-board-border: oklch(1 0 0 / 0.14);
-    --color-board-text: oklch(0.975 0.004 80);
-    --color-board-text-muted: oklch(0.81 0.010 260);
-    --color-signal: oklch(0.85 0.15 84);
-    --color-on-signal: oklch(0.14 0.008 265);
-    --color-changed: oklch(0.76 0.165 54);
-    --color-changed-text: oklch(0.85 0.145 58);
-    --color-changed-tint: oklch(0.76 0.165 54 / 0.20);
-    --color-changed-on-board: oklch(0.83 0.155 56);
-    --color-changed-tint-board: oklch(0.76 0.165 54 / 0.18);
-    --color-success: oklch(0.80 0.15 158);
-    --color-success-tint: oklch(0.76 0.155 158 / 0.18);
-    --color-waiting: oklch(0.79 0.010 260);
-    --color-waiting-tint: oklch(0.265 0.014 265);
-    --color-blocked: oklch(0.95 0.004 80);
-    --color-on-blocked: oklch(0.14 0.008 265);
-    --color-blocked-hatch: repeating-linear-gradient(135deg, oklch(0.95 0.004 80 / 0.12) 0 6px, transparent 6px 12px);
-    --color-human: oklch(0.97 0.004 80);
-    --color-on-human: oklch(0.14 0.008 265);
-    --color-agent-triage: oklch(0.76 0.16 302);
-    --color-agent-concierge: oklch(0.74 0.16 258);
-    --color-agent-operations: oklch(0.76 0.15 158);
-    --color-agent-stays: oklch(0.77 0.11 198);
-    --color-agent-compensation: oklch(0.75 0.175 10);
-    --color-agent-verifier: oklch(0.78 0.125 225);
-    --color-agent-sentinel: oklch(0.75 0.15 278);
-    --color-agent-triage-text: oklch(0.78 0.155 302);
-    --color-agent-concierge-text: oklch(0.78 0.15 258);
-    --color-agent-operations-text: oklch(0.79 0.145 158);
-    --color-agent-stays-text: oklch(0.80 0.11 198);
-    --color-agent-compensation-text: oklch(0.79 0.165 10);
-    --color-agent-verifier-text: oklch(0.80 0.12 225);
-    --color-agent-sentinel-text: oklch(0.78 0.145 278);
-    --color-on-agent: oklch(0.13 0.008 265);
-    --shadow-raised: 0 1px 0 oklch(1 0 0 / 0.09) inset, 0 2px 10px oklch(0 0 0 / 0.45), 0 14px 32px -12px oklch(0 0 0 / 0.65);
-    --shadow-lift: 0 1px 0 oklch(1 0 0 / 0.13) inset, 0 8px 22px oklch(0 0 0 / 0.52), 0 26px 52px -14px oklch(0 0 0 / 0.78);
-    --color-segmented-track: oklch(0.155 0.010 265);
-    --color-segmented-active: oklch(0.27 0.014 265);
+    --color-surface: #0e131f;
+    --color-surface-sunken: #090e1a;
+    --color-surface-raised: #161b28;
+    --color-sidebar: #0b101b;
+    --color-sidebar-border: #232a3b;
+    --color-text: #dde2f3;
+    --color-text-muted: #a6aec5;
+    --color-text-subtle: #828ba4;
+    --color-border: #252c3f;
+    --color-border-strong: #37415a;
+    --color-focus: #7aa2ff;
+    --color-accent: #2563eb;
+    --color-accent-hover: #1d4ed8;
+    --color-accent-text: #7aa2ff;
+    --color-on-accent: #ffffff;
+    --color-board: #0e131f;
+    --color-board-raised: #161b28;
+    --color-board-high: #1d2436;
+    --color-board-border: #283044;
+    --color-board-text: #dde2f3;
+    --color-board-text-muted: #a6aec5;
+    --color-signal: #7aa2ff;
+    --color-on-signal: #0e131f;
+    --color-changed: #f59e0b;
+    --color-changed-text: #ffb77d;
+    --color-changed-tint: rgba(245, 158, 11, 0.16);
+    --color-changed-on-board: #ffb77d;
+    --color-changed-tint-board: rgba(245, 158, 11, 0.14);
+    --color-alert: var(--color-changed);
+    --color-alert-text: var(--color-changed-text);
+    --color-success: #4edea3;
+    --color-success-tint: rgba(78, 222, 163, 0.14);
+    --color-waiting: #a6aec5;
+    --color-waiting-tint: #1d2436;
+    --color-blocked: #dde2f3;
+    --color-on-blocked: #0e131f;
+    --color-blocked-hatch: repeating-linear-gradient(135deg, rgba(221, 226, 243, 0.10) 0 6px, transparent 6px 12px);
+    --color-human: #f4f6fc;
+    --color-on-human: #0e131f;
+    --color-agent-triage: #8b5cf6;
+    --color-agent-concierge: #2563eb;
+    --color-agent-operations: #10b981;
+    --color-agent-stays: #14b8a6;
+    --color-agent-compensation: #f43f5e;
+    --color-agent-verifier: #0ea5e9;
+    --color-agent-sentinel: #6366f1;
+    --color-agent-triage-text: #c4b5fd;
+    --color-agent-concierge-text: #7aa2ff;
+    --color-agent-operations-text: #4edea3;
+    --color-agent-stays-text: #5eead4;
+    --color-agent-compensation-text: #fda4af;
+    --color-agent-verifier-text: #7dd3fc;
+    --color-agent-sentinel-text: #a5b4fc;
+    --color-on-agent: #ffffff;
+    --shadow-raised: 0 1px 0 rgba(221, 226, 243, 0.04) inset, 0 2px 10px rgba(4, 7, 15, 0.42);
+    --shadow-lift: 0 1px 0 rgba(221, 226, 243, 0.06) inset, 0 10px 28px -6px rgba(4, 7, 15, 0.65);
+    --color-segmented-track: #090e1a;
+    --color-segmented-active: #1d2436;
   }
 }
 
@@ -274,7 +304,7 @@
   --radius-xs: 6px;
   --radius-sm: 8px;
   --radius-md: 12px;
-  --radius-lg: 18px;
+  --radius-lg: 16px;
   --radius-pill: 999px;
 
   /* Motion: durations */

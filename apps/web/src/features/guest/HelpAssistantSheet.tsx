@@ -7,8 +7,7 @@ import {
   type IntakeCategory,
   type UiLocale,
 } from '@arbio/contracts';
-import { Compass, LifeBuoy, MessageSquare, ShieldAlert, X } from 'lucide-react';
-import { Badge } from '../../components/ui/badge';
+import { Compass, Headphones, Info, LifeBuoy, MessageSquare, ShieldAlert, X } from 'lucide-react';
 import { Button } from '../../components/ui/Button';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '../../components/ui/tabs';
 import { useI18n } from '../../i18n';
@@ -16,7 +15,7 @@ import { ApiClientError, type ApiClient, type SubmitIntakeResponseType } from '.
 import { cn } from '../../lib/cn';
 import { MAX_PHOTOS_PER_TARGET, PHOTO_UPLOADER_VARIANTS, PhotoUploader } from '../media';
 import { getHelpCenterCopy, interpolateCopy } from './help-guides';
-import { AlertIcon, SendIcon } from './intake/CategoryIcon';
+import { AlertIcon, ArrowRightIcon } from './intake/CategoryIcon';
 import { getPhotoUploaderLabels, IntakeFlow } from './intake/IntakeFlow';
 import { formatStay, type GuestReservation } from './StayBand';
 
@@ -35,7 +34,7 @@ interface QuickChatPhotoCopy {
 const QUICK_CHAT_PHOTO_COPY: Readonly<Record<UiLocale, QuickChatPhotoCopy>> = {
   en: {
     sectionLabel: 'Attach photos',
-    optionalHint: 'Optional · up to 5 photos',
+    optionalHint: 'Optional · JPG, PNG, WebP · max 8 MB · up to 5 photos',
     uploadingCta: 'Uploading photos…',
     uploadErrorTitle: "Your chat is open, but we couldn't upload your photos",
     uploadErrorBody: 'Retry uploading your photos or continue to your chat without them.',
@@ -44,7 +43,7 @@ const QUICK_CHAT_PHOTO_COPY: Readonly<Record<UiLocale, QuickChatPhotoCopy>> = {
   },
   es: {
     sectionLabel: 'Adjuntar fotos',
-    optionalHint: 'Opcional · hasta 5 fotos',
+    optionalHint: 'Opcional · JPG, PNG, WebP · máx. 8 MB · hasta 5 fotos',
     uploadingCta: 'Subiendo fotos…',
     uploadErrorTitle: 'Tu chat está abierto, pero no pudimos subir tus fotos',
     uploadErrorBody: 'Reintenta subir las fotos o continúa a tu chat sin ellas.',
@@ -53,7 +52,7 @@ const QUICK_CHAT_PHOTO_COPY: Readonly<Record<UiLocale, QuickChatPhotoCopy>> = {
   },
   de: {
     sectionLabel: 'Fotos anhängen',
-    optionalHint: 'Optional · bis zu 5 Fotos',
+    optionalHint: 'Optional · JPG, PNG, WebP · max. 8 MB · bis zu 5 Fotos',
     uploadingCta: 'Fotos werden hochgeladen…',
     uploadErrorTitle: 'Ihr Chat ist geöffnet, aber die Fotos konnten nicht hochgeladen werden',
     uploadErrorBody: 'Versuchen Sie den Upload erneut oder wechseln Sie ohne Fotos in Ihren Chat.',
@@ -88,7 +87,7 @@ export function HelpLauncherButton({ open, onClick }: HelpLauncherButtonProps) {
       aria-label={copy.launcherAriaLabel}
       aria-haspopup="dialog"
       aria-expanded={open}
-      className="fixed right-5 bottom-5 z-40 inline-flex min-h-12 min-w-12 cursor-pointer items-center justify-center gap-2.5 rounded-full border border-transparent bg-accent px-4.5 py-3 text-[14.5px] font-semibold tracking-[-0.01em] text-on-accent shadow-lift ring-1 ring-on-accent/20 transition-[background-color,box-shadow,transform] duration-150 ease-standard hover:-translate-y-0.5 hover:bg-accent-hover active:scale-[0.98] motion-reduce:transition-none motion-reduce:hover:translate-y-0 motion-reduce:active:scale-100"
+      className="fixed right-5 bottom-5 z-40 inline-flex min-h-12 min-w-12 cursor-pointer items-center justify-center gap-2.5 rounded-full border border-transparent bg-accent px-5 py-3 text-[14px] font-semibold tracking-[-0.01em] text-on-accent shadow-lift ring-1 ring-on-accent/20 transition-[background-color,box-shadow,transform] duration-150 ease-standard hover:-translate-y-0.5 hover:bg-accent-hover active:scale-[0.98] motion-reduce:transition-none motion-reduce:hover:translate-y-0 motion-reduce:active:scale-100"
     >
       <LifeBuoy aria-hidden="true" className="size-5 shrink-0" />
       <span className="hidden sm:inline">{copy.launcherText}</span>
@@ -124,9 +123,9 @@ interface StartedQuickChatCase {
 }
 
 /**
- * Interactive Help Assistant modal/drawer with two clear modes:
- * 1) Guided Assistant (full IntakeFlow with draft persistence, urgent path, and live Case Pass)
- * 2) Quick Chat (Direct Concierge free-text message + optional photo attachments via apiClient.startGuestConversation)
+ * Interactive Help & Concierge Modal (Stitch 3._modal_help_concierge polish):
+ * 1) Guided Assistant (5-step IntakeFlow with live Case Pass & optional photo dropzone)
+ * 2) Quick Chat · Direct Concierge (free-text message + optional photo attachments)
  */
 export function HelpAssistantSheet({
   open,
@@ -328,14 +327,19 @@ export function HelpAssistantSheet({
       }}
     >
       <Dialog.Portal>
-        <Dialog.Overlay className="fixed inset-0 z-50 bg-blocked/55 backdrop-blur-[2px]" />
+        <Dialog.Overlay className="fixed inset-0 z-50 bg-black/65 backdrop-blur-sm" />
 
         <Dialog.Content
           className={cn(
-            'fixed inset-x-0 top-5 bottom-0 z-50 flex flex-col overflow-hidden rounded-t-3xl border-t border-border bg-surface text-text shadow-lift outline-none',
-            'sm:inset-auto sm:top-1/2 sm:left-1/2 sm:h-[min(88dvh,860px)] sm:w-[min(94vw,1120px)] sm:-translate-x-1/2 sm:-translate-y-1/2 sm:rounded-3xl sm:border',
+            'fixed inset-x-0 top-3 bottom-0 z-50 flex flex-col overflow-hidden rounded-t-2xl border-t border-border-strong bg-surface-raised text-text shadow-lift outline-none',
+            'sm:inset-auto sm:top-1/2 sm:left-1/2 sm:h-auto sm:max-h-[min(90dvh,860px)] sm:w-[min(94vw,1020px)] sm:-translate-x-1/2 sm:-translate-y-1/2 sm:rounded-2xl sm:border sm:border-border-strong',
           )}
         >
+          {/* Subtle mobile bottom-sheet drag handle */}
+          <div aria-hidden="true" className="flex shrink-0 justify-center pt-2.5 pb-1 sm:hidden">
+            <span className="h-1 w-10 rounded-full bg-border-strong" />
+          </div>
+
           <Tabs
             value={activeTab}
             onValueChange={(value) => {
@@ -345,57 +349,64 @@ export function HelpAssistantSheet({
             }}
             className="flex min-h-0 flex-1 flex-col"
           >
-            {/* Sticky Sheet Header + Mode Switcher */}
-            <div className="flex shrink-0 flex-col gap-3.5 border-b border-border bg-surface-raised px-4 py-4 sm:px-6 sm:py-4.5">
-              <div className="flex items-start justify-between gap-3">
-                <div className="flex min-w-0 items-center gap-3">
-                  <span
-                    aria-hidden="true"
-                    className="inline-flex size-10 shrink-0 items-center justify-center rounded-xl bg-accent text-on-accent shadow-2xs"
-                  >
-                    <LifeBuoy className="size-5" />
-                  </span>
-                  <div className="flex min-w-0 flex-col">
-                    <Dialog.Title className="truncate text-[17px] leading-tight font-semibold tracking-[-0.015em] text-text">
-                      {copy.sheetTitle}
-                    </Dialog.Title>
-                    <Dialog.Description className="mt-0.5 truncate text-[13px] text-text-muted">
-                      {sheetDescription}
-                    </Dialog.Description>
-                  </div>
+            {/* Elevated Modal Header */}
+            <div className="flex shrink-0 items-start justify-between gap-3 border-b border-border bg-surface-raised px-4 pt-3 pb-4 sm:px-6 sm:pt-5 sm:pb-4">
+              <div className="flex min-w-0 items-center gap-3.5">
+                <span
+                  aria-hidden="true"
+                  className="inline-flex size-10 shrink-0 items-center justify-center rounded-xl bg-accent text-on-accent shadow-2xs"
+                >
+                  <Headphones className="size-5" strokeWidth={1.85} />
+                </span>
+                <div className="flex min-w-0 flex-col">
+                  <Dialog.Title className="truncate text-[19px] leading-tight font-semibold tracking-[-0.015em] text-text sm:text-[21px]">
+                    {copy.sheetTitle}
+                  </Dialog.Title>
+                  <Dialog.Description className="mt-0.5 truncate text-[13px] text-text-muted">
+                    {sheetDescription}
+                  </Dialog.Description>
                 </div>
-
-                <Dialog.Close asChild>
-                  <button
-                    type="button"
-                    aria-label={copy.closeSheetAriaLabel}
-                    className="inline-flex min-h-11 min-w-11 shrink-0 cursor-pointer items-center justify-center rounded-xl border border-border bg-surface-sunken/70 text-text-muted transition-colors duration-150 hover:border-border-strong hover:bg-surface-sunken hover:text-text motion-reduce:transition-none"
-                  >
-                    <X aria-hidden="true" className="size-4.5" />
-                  </button>
-                </Dialog.Close>
               </div>
 
-              <TabsList className="grid w-full grid-cols-2 sm:w-auto sm:self-start">
-                <TabsTrigger value="guided" className="min-h-11 gap-2 px-3.5 sm:px-4">
-                  <Compass aria-hidden="true" className="size-4 shrink-0" />
+              <Dialog.Close asChild>
+                <button
+                  type="button"
+                  aria-label={copy.closeSheetAriaLabel}
+                  className="inline-flex size-11 shrink-0 cursor-pointer items-center justify-center rounded-xl border border-border bg-surface-sunken/70 text-text-muted transition-colors duration-150 hover:border-border-strong hover:bg-surface-sunken hover:text-text motion-reduce:transition-none"
+                >
+                  <X aria-hidden="true" className="size-4.5" />
+                </button>
+              </Dialog.Close>
+            </div>
+
+            {/* Segmented Pill Mode Switcher */}
+            <div className="shrink-0 border-b border-border bg-surface/65 px-4 py-3 sm:px-6 sm:py-3.5">
+              <TabsList className="flex w-full items-stretch gap-1 rounded-xl border border-border bg-segmented-track p-1 sm:inline-flex sm:w-auto">
+                <TabsTrigger
+                  value="guided"
+                  className="min-h-11 min-w-0 flex-1 gap-2 rounded-lg px-2.5 py-2 text-center text-[13px] leading-tight whitespace-normal sm:flex-initial sm:px-4 sm:whitespace-nowrap data-[state=active]:bg-segmented-active data-[state=active]:text-text data-[state=active]:ring-1 data-[state=active]:ring-border-strong/75 data-[state=active]:shadow-xs"
+                >
+                  <Compass aria-hidden="true" className="hidden size-4 shrink-0 text-accent-text min-[420px]:block" />
                   <span>{copy.tabGuidedLabel}</span>
-                  <Badge variant="accent" className="hidden px-2 py-0 text-[10.5px] font-semibold sm:inline-flex">
+                  <span className="hidden rounded-full bg-accent px-2 py-0.5 text-[10.5px] font-semibold tracking-[0.02em] text-on-accent sm:inline-flex">
                     {copy.tabRecommendedBadge}
-                  </Badge>
+                  </span>
                 </TabsTrigger>
-                <TabsTrigger value="quick-chat" className="min-h-11 gap-2 px-3.5 sm:px-4">
-                  <MessageSquare aria-hidden="true" className="size-4 shrink-0" />
+                <TabsTrigger
+                  value="quick-chat"
+                  className="min-h-11 min-w-0 flex-1 gap-1.5 rounded-lg px-2.5 py-2 text-center text-[13px] leading-tight whitespace-normal sm:flex-initial sm:px-4 sm:whitespace-nowrap data-[state=active]:bg-segmented-active data-[state=active]:text-text data-[state=active]:ring-1 data-[state=active]:ring-border-strong/75 data-[state=active]:shadow-xs"
+                >
+                  <MessageSquare aria-hidden="true" className="hidden size-4 shrink-0 min-[420px]:block" />
                   <span>{copy.tabQuickChatLabel}</span>
-                  <span className="hidden text-[11.5px] font-normal text-text-subtle md:inline">
+                  <span className="hidden text-[12px] font-normal text-text-muted sm:inline">
                     · {copy.tabQuickChatCaption}
                   </span>
                 </TabsTrigger>
               </TabsList>
             </div>
 
-            {/* Scrollable Assistant Body */}
-            <div className="min-h-0 flex-1 overflow-y-auto px-4 py-5 sm:px-6 sm:py-6">
+            {/* Smooth Scrollable Modal Body */}
+            <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain bg-surface-raised px-4 py-5 sm:px-6 sm:py-6">
               <TabsContent value="guided" className="mt-0">
                 <IntakeFlow
                   key={`${reservation.reservationId}-${intakeFlowKey}`}
@@ -416,23 +427,26 @@ export function HelpAssistantSheet({
                     event.preventDefault();
                     void handleQuickChatSubmit();
                   }}
-                  className="mx-auto flex w-full max-w-[680px] flex-col gap-5"
+                  className="mx-auto flex w-full max-w-[660px] flex-col gap-5"
                 >
                   <div className="flex flex-col gap-1.5">
-                    <h2 className="font-display text-[30px] leading-[1.1] font-normal tracking-[-0.015em] text-text sm:text-[36px]">
+                    <span className="font-code text-[11px] font-semibold tracking-[0.06em] text-accent-text uppercase">
+                      {copy.quickChatEyebrow}
+                    </span>
+                    <h2 className="font-display text-[28px] leading-[1.1] font-normal tracking-[-0.015em] text-text sm:text-[34px]">
                       {copy.quickChatHeading}
                     </h2>
-                    <p className="text-[15px] leading-relaxed text-text-muted">{copy.quickChatSubtitle}</p>
+                    <p className="text-[14.5px] leading-relaxed text-text-muted">{copy.quickChatSubtitle}</p>
                   </div>
 
-                  {/* Honest AI Concierge note */}
-                  <div className="flex items-start gap-3 rounded-xl border border-border bg-surface-raised px-4 py-3 text-[13.5px] leading-relaxed text-text-muted">
-                    <MessageSquare aria-hidden="true" className="mt-0.5 size-4 shrink-0 text-accent-text" />
+                  {/* Quiet info notice */}
+                  <div className="flex items-start gap-3 rounded-xl border border-border bg-surface/65 px-4 py-3.5 text-[13.5px] leading-relaxed text-text-muted">
+                    <Info aria-hidden="true" className="mt-0.5 size-4 shrink-0 text-accent-text" />
                     <span>{copy.quickChatAiNotice}</span>
                   </div>
 
-                  {/* Main composer card */}
-                  <div className="flex flex-col gap-4 rounded-2xl border border-border bg-surface-raised p-4 shadow-raised sm:p-6">
+                  {/* Composer fields */}
+                  <div className="flex flex-col gap-4">
                     <div className="flex flex-col gap-2">
                       <label htmlFor={textareaId} className="text-sm font-semibold tracking-[-0.01em] text-text">
                         {copy.quickChatFieldLabel}
@@ -444,11 +458,11 @@ export function HelpAssistantSheet({
                         onKeyDown={handleKeyDown}
                         placeholder={copy.quickChatPlaceholder}
                         maxLength={QUICK_CHAT_MAX}
-                        rows={5}
+                        rows={4}
                         disabled={isBusy || startedCase !== null}
                         aria-invalid={errorMessage ? true : undefined}
                         aria-describedby={errorMessage ? `${hintId} ${errorId}` : hintId}
-                        className="min-h-36 w-full resize-y rounded-xl border border-border-strong bg-surface-sunken/50 px-4 py-3 text-base leading-relaxed text-text placeholder:text-text-subtle transition-[border-color,background-color] duration-150 ease-standard hover:border-border-strong focus:border-focus focus:bg-surface-raised disabled:cursor-not-allowed disabled:opacity-55 motion-reduce:transition-none"
+                        className="min-h-32 w-full resize-y rounded-xl border border-border-strong bg-surface/65 px-4 py-3 text-base leading-relaxed text-text placeholder:text-text-subtle transition-[border-color,background-color] duration-150 ease-standard hover:border-border-strong focus:border-accent focus:bg-surface-raised disabled:cursor-not-allowed disabled:opacity-55 motion-reduce:transition-none"
                       />
                       <div className="flex flex-wrap items-center justify-between gap-2">
                         <p id={hintId} className="text-xs leading-relaxed text-text-muted">
@@ -460,7 +474,7 @@ export function HelpAssistantSheet({
                       </div>
                     </div>
 
-                    {/* Quick starter chips when empty */}
+                    {/* Starter chips when empty */}
                     {message.trim().length === 0 && startedCase === null && (
                       <div className="flex flex-col gap-2">
                         <p className="text-xs font-medium text-text-muted">{copy.quickChatStartersLabel}</p>
@@ -471,7 +485,7 @@ export function HelpAssistantSheet({
                               type="button"
                               disabled={isBusy}
                               onClick={() => handleMessageChange(starter)}
-                              className="inline-flex min-h-10 cursor-pointer items-center rounded-full border border-border bg-surface-sunken/70 px-3.5 py-1.5 text-[13px] font-medium text-text transition-colors duration-150 hover:border-border-strong hover:bg-surface-sunken motion-reduce:transition-none"
+                              className="inline-flex min-h-11 cursor-pointer items-center rounded-full border border-border bg-surface/65 px-3.5 py-2 text-[13px] font-medium text-text-muted transition-colors duration-150 hover:border-border-strong hover:bg-surface-sunken hover:text-text motion-reduce:transition-none"
                             >
                               {starter}
                             </button>
@@ -480,13 +494,13 @@ export function HelpAssistantSheet({
                       </div>
                     )}
 
-                    {/* Optional compact photo uploader */}
+                    {/* Inline optional photo uploader */}
                     <div className="flex flex-col gap-2">
                       <div className="flex flex-wrap items-center justify-between gap-2">
-                        <span className="text-xs font-semibold tracking-[0.01em] text-text-muted">
+                        <span className="text-xs font-semibold tracking-[0.01em] text-text">
                           {photoCopy.sectionLabel}
                         </span>
-                        <span className="text-xs text-text-subtle">{photoCopy.optionalHint}</span>
+                        <span className="text-xs text-text-muted">{photoCopy.optionalHint}</span>
                       </div>
                       <PhotoUploader
                         files={photos}
@@ -499,8 +513,8 @@ export function HelpAssistantSheet({
                       />
                     </div>
 
-                    {/* Calm urgent toggle */}
-                    <div className="flex flex-col gap-2.5 rounded-xl border border-border bg-surface-sunken/45 p-3.5">
+                    {/* Calm amber urgent toggle */}
+                    <div className="flex flex-col gap-2.5 rounded-xl border border-border bg-surface/65 p-3.5">
                       <label className="flex min-h-11 cursor-pointer items-start gap-3">
                         <input
                           type="checkbox"
@@ -510,8 +524,8 @@ export function HelpAssistantSheet({
                           className="mt-1 size-5 shrink-0 cursor-pointer accent-changed"
                         />
                         <span className="flex min-w-0 flex-col gap-0.5">
-                          <span className="inline-flex items-center gap-1.5 text-sm font-semibold text-text">
-                            <AlertIcon className="size-4 shrink-0 text-changed-text" />
+                          <span className="inline-flex items-center gap-1.5 text-sm font-semibold text-changed-text">
+                            <AlertIcon className="size-4 shrink-0" />
                             <span>{copy.quickChatUrgentLabel}</span>
                           </span>
                           <span className="text-xs leading-relaxed text-text-muted">{copy.quickChatUrgentHint}</span>
@@ -571,16 +585,15 @@ export function HelpAssistantSheet({
                       </div>
                     )}
 
-                    <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
+                    <div className="flex flex-col-reverse gap-3 border-t border-border pt-4 sm:flex-row sm:items-center sm:justify-between">
                       <span className="hidden text-xs text-text-subtle sm:inline">{copy.quickChatShortcutHint}</span>
                       <Button
                         type="submit"
                         variant={urgent ? 'urgent' : 'primary'}
                         disabled={isBusy}
                         aria-busy={isBusy || undefined}
-                        className="min-h-12 w-full px-6 text-[15px] sm:w-auto"
+                        className="min-h-12 w-full px-6 text-[14.5px] sm:w-auto"
                       >
-                        <SendIcon className="size-4 shrink-0" />
                         <span>
                           {uploadingPhotos
                             ? photoCopy.uploadingCta
@@ -588,6 +601,7 @@ export function HelpAssistantSheet({
                               ? copy.quickChatSubmittingCta
                               : copy.quickChatSubmitCta}
                         </span>
+                        <ArrowRightIcon className="size-4 shrink-0" />
                       </Button>
                     </div>
                   </div>

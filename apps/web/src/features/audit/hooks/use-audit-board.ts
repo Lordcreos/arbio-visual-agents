@@ -121,6 +121,8 @@ export function useAuditBoard() {
     }
   };
 
+  const triggerReload = () => setReloadToken((n) => n + 1);
+
   return {
     board,
     status,
@@ -131,6 +133,7 @@ export function useAuditBoard() {
     tracks,
     clockOffsetMs,
     acknowledge,
-    retry: () => setReloadToken((n) => n + 1),
+    refresh: triggerReload,
+    retry: triggerReload,
   };
 }

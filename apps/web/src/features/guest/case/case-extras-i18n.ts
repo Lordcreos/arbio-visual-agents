@@ -32,9 +32,18 @@ const CASE_EXTRAS_EN = {
   'quick_replies.attach_photo': 'Attach a photo',
   'quick_replies.speak_human': "I'd like to speak with a person",
 
+  // Case pass & resolution tracks
+  'pass.details_drawer_title': 'Case details & evidence',
+  'pass.details_drawer_photos_one': '{{count}} photo',
+  'pass.details_drawer_photos_many': '{{count}} photos',
+  'pass.tracks_heading': 'Resolution tracks',
+  'pass.track_1_prefix': 'Track 1:',
+  'pass.track_2_prefix': 'Track 2:',
+
   // Case photo gallery & lightbox
-  'gallery.title': 'Photos',
+  'gallery.title': 'Attached evidence',
   'gallery.count': '{{count}}/{{max}}',
+  'gallery.upload_more': 'Upload more',
   'gallery.section_label': 'Case photos',
   'gallery.open_photo': 'Inspect photo {{index}} of {{total}}',
   'gallery.ai_reviewed': 'AI-reviewed',
@@ -84,8 +93,16 @@ const CASE_EXTRAS_ES: CaseExtraDictionary = {
   'quick_replies.attach_photo': 'Adjuntar una foto',
   'quick_replies.speak_human': 'Me gustaría hablar con una persona',
 
-  'gallery.title': 'Fotos',
+  'pass.details_drawer_title': 'Detalles y pruebas del caso',
+  'pass.details_drawer_photos_one': '{{count}} foto',
+  'pass.details_drawer_photos_many': '{{count}} fotos',
+  'pass.tracks_heading': 'Seguimiento de resolución',
+  'pass.track_1_prefix': 'Vía 1:',
+  'pass.track_2_prefix': 'Vía 2:',
+
+  'gallery.title': 'Pruebas adjuntas',
   'gallery.count': '{{count}}/{{max}}',
+  'gallery.upload_more': 'Subir más',
   'gallery.section_label': 'Fotos del caso',
   'gallery.open_photo': 'Ver foto {{index}} de {{total}}',
   'gallery.ai_reviewed': 'Revisada por IA',
@@ -131,8 +148,16 @@ const CASE_EXTRAS_DE: CaseExtraDictionary = {
   'quick_replies.attach_photo': 'Foto anhängen',
   'quick_replies.speak_human': 'Ich möchte mit einer Person sprechen',
 
-  'gallery.title': 'Fotos',
+  'pass.details_drawer_title': 'Falldetails & Nachweise',
+  'pass.details_drawer_photos_one': '{{count}} Foto',
+  'pass.details_drawer_photos_many': '{{count}} Fotos',
+  'pass.tracks_heading': 'Lösungswege',
+  'pass.track_1_prefix': 'Spur 1:',
+  'pass.track_2_prefix': 'Spur 2:',
+
+  'gallery.title': 'Angehängte Nachweise',
   'gallery.count': '{{count}}/{{max}}',
+  'gallery.upload_more': 'Mehr hochladen',
   'gallery.section_label': 'Fallfotos',
   'gallery.open_photo': 'Foto {{index}} von {{total}} ansehen',
   'gallery.ai_reviewed': 'Von KI geprüft',

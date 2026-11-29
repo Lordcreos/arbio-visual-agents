@@ -1,14 +1,14 @@
 import { Fragment, useEffect, useReducer, useRef, useState, type ReactNode } from 'react';
 import { Camera } from 'lucide-react';
-import { LayoutGroup, motion, useReducedMotion } from 'motion/react';
+import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
 import type { Channel, GuestCatalog, IntakeCategory, UiLocale } from '@arbio/contracts';
 import { Badge } from '../../../components/ui/badge';
 import { Button } from '../../../components/ui/Button';
-import { Card } from '../../../components/ui/card';
 import {
   DURATION_ENTER_S,
   EASE_OUT,
-  SPRING_SETTLE,
+  TRANSITION_ENTER,
+  TRANSITION_EXIT,
   TRANSITION_INSTANT,
 } from '../../../components/ui/motion';
 import { StatePanel } from '../../../components/ui/StatePanel';
@@ -23,11 +23,21 @@ import {
   PhotoUploader,
   type PhotoUploaderLabels,
 } from '../../media';
-import type { GuestReservation } from '../StayBand';
-import { ArrowLeftIcon, CheckIcon, ChevronIcon } from './CategoryIcon';
-import { DraftPass, PassStub } from './DraftPass';
+import { labelFor } from '../guest-labels';
+import { formatStay, type GuestReservation } from '../StayBand';
+import {
+  AlertIcon,
+  ArrowLeftIcon,
+  CheckIcon,
+  ChevronIcon,
+  GiftIcon,
+  TicketIcon,
+  WrenchIcon,
+} from './CategoryIcon';
 import {
   createIntakeReducer,
+  findCategory,
+  findSubcategory,
   INITIAL_INTAKE_STATE,
   INTAKE_STEPS,
   stepIndex,
@@ -38,6 +48,7 @@ import {
   CategoryStep,
   ChannelStep,
   CheckStep,
+  formatAnswer,
   QuestionsStep,
   StepHeading,
   SubcategoryStep,
@@ -95,10 +106,44 @@ export function getPhotoUploaderLabels(locale: UiLocale): PhotoUploaderLabels {
   return PHOTO_UPLOADER_LABELS_BY_LOCALE[locale] ?? PHOTO_UPLOADER_LABELS_BY_LOCALE.en;
 }
 
-interface IntakePhotoCopy {
-  readonly cardTitle: string;
-  readonly cardSubtitle: string;
-  readonly optionalBadge: string;
+const INTAKE_DROPZONE_OVERRIDES_BY_LOCALE: Readonly<Record<UiLocale, Partial<PhotoUploaderLabels>>> = {
+  en: {
+    dropzoneTitle: 'Attach up to 5 photos',
+    dropzoneHint: 'JPG, PNG, WebP · max {{maxSizeMb}} MB',
+    chooseButton: 'Browse files',
+    addMoreButton: 'Browse files',
+    countSummary: '{{count}} / {{maxFiles}} attached',
+    limitReached: '{{count}} / {{maxFiles}} attached',
+  },
+  es: {
+    dropzoneTitle: 'Adjunta hasta 5 fotos',
+    dropzoneHint: 'JPG, PNG, WebP · máx. {{maxSizeMb}} MB',
+    chooseButton: 'Explorar archivos',
+    addMoreButton: 'Explorar archivos',
+    countSummary: '{{count}} / {{maxFiles}} adjuntas',
+    limitReached: '{{count}} / {{maxFiles}} adjuntas',
+  },
+  de: {
+    dropzoneTitle: 'Bis zu 5 Fotos anhängen',
+    dropzoneHint: 'JPG, PNG, WebP · max. {{maxSizeMb}} MB',
+    chooseButton: 'Dateien wählen',
+    addMoreButton: 'Dateien wählen',
+    countSummary: '{{count}} / {{maxFiles}} angehängt',
+    limitReached: '{{count}} / {{maxFiles}} angehängt',
+  },
+};
+
+function getIntakeDropzoneLabels(locale: UiLocale): PhotoUploaderLabels {
+  return {
+    ...getPhotoUploaderLabels(locale),
+    ...(INTAKE_DROPZONE_OVERRIDES_BY_LOCALE[locale] ?? INTAKE_DROPZONE_OVERRIDES_BY_LOCALE.en),
+  };
+}
+
+interface IntakeModalCopy {
+  readonly stepEyebrow: string;
+  readonly draftTag: string;
+  readonly notStarted: string;
   readonly passPhotosLabel: string;
   readonly passPhotosEmptyHint: string;
   readonly passPhotosAttachedSingular: string;
@@ -112,15 +157,15 @@ interface IntakePhotoCopy {
   readonly submitWithoutPhotosCta: string;
 }
 
-const INTAKE_PHOTO_COPY: Readonly<Record<UiLocale, IntakePhotoCopy>> = {
+const INTAKE_MODAL_COPY: Readonly<Record<UiLocale, IntakeModalCopy>> = {
   en: {
-    cardTitle: 'Add photos (optional)',
-    cardSubtitle: 'Share up to {{maxFiles}} photos of the issue so our team can diagnose and act faster.',
-    optionalBadge: 'Optional',
+    stepEyebrow: 'Step {{current}} of {{total}} · {{step}}',
+    draftTag: 'DRAFT',
+    notStarted: 'Not started',
     passPhotosLabel: 'Photo evidence',
     passPhotosEmptyHint: 'No photos attached yet',
-    passPhotosAttachedSingular: '1 photo attached · uploads when you open your case',
-    passPhotosAttachedPlural: '{{count}} photos attached · upload when you open your case',
+    passPhotosAttachedSingular: '1 photo attached · uploads on open',
+    passPhotosAttachedPlural: '{{count}} photos attached · upload on open',
     channelPhotosPendingSingular: '1 photo attached — it will upload automatically when you open your case.',
     channelPhotosPendingPlural: '{{count}} photos attached — they will upload automatically when you open your case.',
     channelPhotosUploading: 'Uploading your photos before opening your case…',
@@ -130,13 +175,13 @@ const INTAKE_PHOTO_COPY: Readonly<Record<UiLocale, IntakePhotoCopy>> = {
     submitWithoutPhotosCta: 'Submit without photos',
   },
   es: {
-    cardTitle: 'Añadir fotos (opcional)',
-    cardSubtitle: 'Adjunta hasta {{maxFiles}} fotos de la incidencia para que el equipo pueda actuar más rápido.',
-    optionalBadge: 'Opcional',
+    stepEyebrow: 'Paso {{current}} de {{total}} · {{step}}',
+    draftTag: 'BORRADOR',
+    notStarted: 'Sin iniciar',
     passPhotosLabel: 'Fotos adjuntas',
     passPhotosEmptyHint: 'Sin fotos adjuntas todavía',
-    passPhotosAttachedSingular: '1 foto adjunta · se subirá al abrir tu caso',
-    passPhotosAttachedPlural: '{{count}} fotos adjuntas · se subirán al abrir tu caso',
+    passPhotosAttachedSingular: '1 foto adjunta · se subirá al abrir',
+    passPhotosAttachedPlural: '{{count}} fotos adjuntas · se subirán al abrir',
     channelPhotosPendingSingular: '1 foto adjunta: se subirá automáticamente al abrir tu caso.',
     channelPhotosPendingPlural: '{{count}} fotos adjuntas: se subirán automáticamente al abrir tu caso.',
     channelPhotosUploading: 'Subiendo tus fotos antes de abrir tu caso…',
@@ -146,13 +191,13 @@ const INTAKE_PHOTO_COPY: Readonly<Record<UiLocale, IntakePhotoCopy>> = {
     submitWithoutPhotosCta: 'Enviar sin fotos',
   },
   de: {
-    cardTitle: 'Fotos hinzufügen (optional)',
-    cardSubtitle: 'Hängen Sie bis zu {{maxFiles}} Fotos an, damit unser Team das Problem schneller lösen kann.',
-    optionalBadge: 'Optional',
+    stepEyebrow: 'Schritt {{current}} von {{total}} · {{step}}',
+    draftTag: 'ENTWURF',
+    notStarted: 'Nicht gestartet',
     passPhotosLabel: 'Fotonachweise',
     passPhotosEmptyHint: 'Noch keine Fotos angehängt',
-    passPhotosAttachedSingular: '1 Foto angehängt · wird beim Öffnen des Falls hochgeladen',
-    passPhotosAttachedPlural: '{{count}} Fotos angehängt · werden beim Öffnen des Falls hochgeladen',
+    passPhotosAttachedSingular: '1 Foto angehängt · Upload beim Öffnen',
+    passPhotosAttachedPlural: '{{count}} Fotos angehängt · Upload beim Öffnen',
     channelPhotosPendingSingular: '1 Foto angehängt — es wird automatisch beim Öffnen des Falls hochgeladen.',
     channelPhotosPendingPlural: '{{count}} Fotos angehängt — sie werden automatisch beim Öffnen des Falls hochgeladen.',
     channelPhotosUploading: 'Fotos werden vor dem Öffnen Ihres Falls hochgeladen…',
@@ -163,8 +208,8 @@ const INTAKE_PHOTO_COPY: Readonly<Record<UiLocale, IntakePhotoCopy>> = {
   },
 };
 
-function getIntakePhotoCopy(locale: UiLocale): IntakePhotoCopy {
-  return INTAKE_PHOTO_COPY[locale] ?? INTAKE_PHOTO_COPY.en;
+function getIntakeModalCopy(locale: UiLocale): IntakeModalCopy {
+  return INTAKE_MODAL_COPY[locale] ?? INTAKE_MODAL_COPY.en;
 }
 
 function buildInitialIntakeState(
@@ -186,6 +231,284 @@ function buildInitialIntakeState(
     };
   }
   return storedState ?? INITIAL_INTAKE_STATE;
+}
+
+/**
+ * Stitch 3 right-side Case Pass panel inside the Help & Concierge modal:
+ * DRAFT mono tag, Guest / Stay / Apartment rows, amber provenance badge
+ * ("YOUR STATEMENT · NOT YET VERIFIED"), separate Repair / Compensation status rows,
+ * and attached photo counter.
+ */
+function ModalCasePass({
+  catalog,
+  state,
+  reservation,
+  guestName,
+  pendingPhotosCount,
+  includePhotosTestAttr = false,
+}: {
+  readonly catalog: GuestCatalog | null;
+  readonly state: IntakeState;
+  readonly reservation: GuestReservation;
+  readonly guestName: string | null;
+  readonly pendingPhotosCount: number;
+  readonly includePhotosTestAttr?: boolean;
+}) {
+  const i18n = useI18n();
+  const { t, locale } = i18n;
+  const copy = getIntakeModalCopy(locale);
+
+  const category = findCategory(catalog, state.category);
+  const sub = findSubcategory(catalog, state.category, state.subcategory);
+  const answered = (sub?.questions ?? []).filter((question) => state.answers[question.id] !== undefined);
+  const stayFormatted = formatStay(reservation, locale, t);
+  const categoryTitle = category ? labelFor(i18n, category.labelKey) : null;
+  const subTitle = sub ? labelFor(i18n, sub.labelKey) : null;
+  const combinedIssue =
+    categoryTitle && subTitle
+      ? `${categoryTitle} · ${subTitle}`
+      : (categoryTitle ?? null);
+
+  const photoCountText =
+    pendingPhotosCount === 0
+      ? copy.passPhotosEmptyHint
+      : pendingPhotosCount === 1
+        ? copy.passPhotosAttachedSingular
+        : interpolateMediaLabel(copy.passPhotosAttachedPlural, {
+            count: pendingPhotosCount,
+          });
+
+  return (
+    <article
+      aria-label={t('guest.pass.label')}
+      className="flex flex-col gap-4 rounded-xl border border-border bg-surface/75 p-5 text-text"
+    >
+      {/* Header: Case pass + DRAFT mono tag */}
+      <header className="flex items-center justify-between gap-2 border-b border-border pb-3">
+        <div className="flex min-w-0 items-center gap-2">
+          <TicketIcon className="size-4.5 shrink-0 text-accent-text" />
+          <h2 className="truncate text-[15px] font-semibold tracking-[-0.01em] text-text">
+            {t('guest.pass.title')}
+          </h2>
+        </div>
+        <span className="shrink-0 rounded-md border border-border bg-surface-raised px-2 py-0.5 font-code text-[11px] font-semibold tracking-[0.05em] text-text-muted uppercase">
+          {copy.draftTag}
+        </span>
+      </header>
+
+      {/* Guest / Stay / Apartment rows */}
+      <dl className="flex flex-col gap-2.5 text-[13px]">
+        <div className="flex items-baseline justify-between gap-3">
+          <dt className="shrink-0 text-text-muted">{t('guest.pass.guest')}</dt>
+          <dd className="min-w-0 truncate text-right font-medium text-text">
+            {guestName ?? <span className="text-text-subtle">—</span>}
+          </dd>
+        </div>
+        <div className="flex items-baseline justify-between gap-3">
+          <dt className="shrink-0 text-text-muted">{t('guest.pass.stay')}</dt>
+          <dd className="shrink-0 text-right font-code text-[12px] font-medium text-text tabular-nums">
+            {stayFormatted}
+          </dd>
+        </div>
+        <div className="flex items-baseline justify-between gap-3">
+          <dt className="shrink-0 text-text-muted">{t('guest.pass.apartment')}</dt>
+          <dd className="min-w-0 truncate text-right font-medium text-text">
+            {reservation.city ? `${reservation.unitName} · ${reservation.city}` : reservation.unitName}
+          </dd>
+        </div>
+      </dl>
+
+      {/* Issue + Amber Provenance Badge */}
+      <div className="flex flex-col gap-2.5 border-t border-border pt-3.5">
+        <div className="flex items-center justify-between gap-2">
+          <span className="text-[12.5px] text-text-muted">{t('guest.pass.issue')}</span>
+          {state.urgent && (
+            <Badge variant="changed" className="gap-1 px-2 py-0.5 text-[11px] font-semibold">
+              <AlertIcon className="size-3" />
+              <span>{t('guest.intake.summary.urgent')}</span>
+            </Badge>
+          )}
+        </div>
+
+        <p className="text-[14.5px] leading-snug font-semibold tracking-[-0.01em] break-words text-text">
+          {combinedIssue ?? <span className="font-normal text-text-subtle">—</span>}
+        </p>
+
+        {answered.length > 0 && (
+          <dl className="flex flex-col gap-1.5 rounded-lg border border-border/80 bg-surface-raised/80 px-3 py-2.5 text-xs">
+            {answered.map((question) => (
+              <div key={question.id} className="flex items-baseline justify-between gap-2">
+                <dt className="truncate text-text-muted">{labelFor(i18n, question.labelKey) ?? question.id}</dt>
+                <dd className="shrink-0 font-medium text-text">
+                  {formatAnswer(i18n, question, state.answers[question.id]) ?? '—'}
+                </dd>
+              </div>
+            ))}
+          </dl>
+        )}
+
+        {/* Honest Provenance: Amber Guest Statement Unverified Badge */}
+        <div
+          data-provenance="guest-statement-unverified"
+          className="inline-flex items-center gap-2 self-start rounded-md border border-changed/40 bg-changed-tint px-2.5 py-1"
+        >
+          <span aria-hidden="true" className="size-2 shrink-0 rounded-full bg-changed" />
+          <span className="font-code text-[11px] font-semibold tracking-[0.04em] text-changed-text uppercase">
+            {t('guest.pass.statement_stamp')}
+          </span>
+        </div>
+      </div>
+
+      {/* Two Separate Tracks: Repair & Compensation */}
+      <div className="flex flex-col gap-2 border-t border-border pt-3.5">
+        <div className="flex items-center justify-between gap-2 rounded-lg border border-border bg-surface-raised px-3 py-2 text-[13px]">
+          <span className="inline-flex items-center gap-2 text-text-muted">
+            <WrenchIcon className="size-3.5 shrink-0 text-accent-text" />
+            <span>{t('guest.track.repair')}</span>
+          </span>
+          <span className="font-code text-[12px] text-text-muted">{copy.notStarted}</span>
+        </div>
+
+        <div className="flex items-center justify-between gap-2 rounded-lg border border-border bg-surface-raised px-3 py-2 text-[13px]">
+          <span className="inline-flex items-center gap-2 text-text-muted">
+            <GiftIcon className="size-3.5 shrink-0 text-agent-compensation-text" />
+            <span>{t('guest.track.compensation')}</span>
+          </span>
+          <span className="font-code text-[12px] text-text-muted">{copy.notStarted}</span>
+        </div>
+
+        <p className="pt-0.5 text-[11.5px] leading-relaxed text-text-subtle">{t('guest.track.repair_note')}</p>
+      </div>
+
+      {/* Attached Photos Summary */}
+      <div
+        data-draft-pass-photos={includePhotosTestAttr ? '' : undefined}
+        className="flex items-center justify-between gap-3 border-t border-border pt-3.5"
+      >
+        <div className="flex min-w-0 items-center gap-2.5">
+          <span
+            aria-hidden="true"
+            className={cn(
+              'inline-flex size-7 shrink-0 items-center justify-center rounded-lg border',
+              pendingPhotosCount > 0
+                ? 'border-accent/35 bg-accent/12 text-accent-text'
+                : 'border-border bg-surface-raised text-text-muted',
+            )}
+          >
+            <Camera className="size-3.5" />
+          </span>
+          <div className="flex min-w-0 flex-col">
+            <span className="text-xs font-semibold text-text">{copy.passPhotosLabel}</span>
+            <span className="truncate text-[11.5px] text-text-muted">{photoCountText}</span>
+          </div>
+        </div>
+        <Badge
+          variant={pendingPhotosCount > 0 ? 'accent' : 'default'}
+          className="shrink-0 font-code text-[11.5px] font-semibold tabular-nums"
+        >
+          {pendingPhotosCount}/{MAX_PHOTOS_PER_TARGET}
+        </Badge>
+      </div>
+
+      {/* Reference pending note */}
+      <p className="border-t border-border/75 pt-3 font-code text-[11px] leading-relaxed text-text-subtle">
+        {t('guest.pass.reference_pending')}
+      </p>
+    </article>
+  );
+}
+
+/**
+ * Compact 1-line Case Pass summary shown on mobile/tablet (< lg) inside the modal,
+ * expanding smoothly on tap to inspect the full Case Pass.
+ */
+function MobileCasePassStub({
+  catalog,
+  state,
+  reservation,
+  guestName,
+  pendingPhotosCount,
+}: {
+  readonly catalog: GuestCatalog | null;
+  readonly state: IntakeState;
+  readonly reservation: GuestReservation;
+  readonly guestName: string | null;
+  readonly pendingPhotosCount: number;
+}) {
+  const i18n = useI18n();
+  const { t, locale } = i18n;
+  const reduceMotion = useReducedMotion();
+  const [expanded, setExpanded] = useState(false);
+
+  const category = findCategory(catalog, state.category);
+  const sub = findSubcategory(catalog, state.category, state.subcategory);
+  const summarySubject =
+    (sub ? labelFor(i18n, sub.labelKey) : null) ??
+    (category ? labelFor(i18n, category.labelKey) : null) ??
+    reservation.unitName;
+  const stayFormatted = formatStay(reservation, locale, t);
+
+  return (
+    <div className="flex flex-col gap-2">
+      <div className="flex items-center justify-between gap-2 rounded-xl border border-border bg-surface/75 px-3.5 py-2 text-text">
+        <div className="flex min-w-0 items-center gap-2">
+          <span aria-hidden="true" className="size-2 shrink-0 rounded-full bg-changed" />
+          <div className="flex min-w-0 flex-col">
+            <span className="truncate text-[13px] leading-snug text-text">
+              <span className="text-text-muted">{t('guest.pass.title')}: </span>
+              <strong className="font-semibold">{summarySubject}</strong>
+            </span>
+            <span className="font-code text-[11.5px] text-text-muted tabular-nums">
+              {stayFormatted}
+              {pendingPhotosCount > 0 ? ` · ${pendingPhotosCount}/${MAX_PHOTOS_PER_TARGET}` : ''}
+            </span>
+          </div>
+        </div>
+
+        <button
+          type="button"
+          aria-expanded={expanded}
+          aria-controls="mobile-draft-pass"
+          aria-label={t(expanded ? 'guest.pass.details_hide' : 'guest.pass.details_show')}
+          onClick={() => setExpanded((open) => !open)}
+          className="inline-flex min-h-11 min-w-11 shrink-0 cursor-pointer items-center justify-center gap-1 rounded-lg border border-border bg-surface-raised px-2.5 py-1.5 text-xs font-semibold text-accent-text transition-colors duration-150 ease-standard hover:border-border-strong hover:bg-surface-sunken motion-reduce:transition-none"
+        >
+          <span className="hidden min-[400px]:inline">{t('guest.pass.title')}</span>
+          <ChevronIcon
+            className={cn(
+              'size-4 text-accent-text transition-transform duration-150 ease-standard motion-reduce:transition-none',
+              expanded ? '-rotate-90' : 'rotate-90',
+            )}
+          />
+        </button>
+      </div>
+
+      <AnimatePresence initial={false}>
+        {expanded && (
+          <motion.div
+            id="mobile-draft-pass"
+            key="mobile-draft-pass"
+            initial={reduceMotion ? false : { opacity: 0, y: -6 }}
+            animate={{ opacity: 1, y: 0 }}
+            exit={
+              reduceMotion
+                ? { opacity: 0, transition: TRANSITION_INSTANT }
+                : { opacity: 0, y: -6, transition: TRANSITION_EXIT }
+            }
+            transition={reduceMotion ? TRANSITION_INSTANT : TRANSITION_ENTER}
+          >
+            <ModalCasePass
+              catalog={catalog}
+              state={state}
+              reservation={reservation}
+              guestName={guestName}
+              pendingPhotosCount={pendingPhotosCount}
+            />
+          </motion.div>
+        )}
+      </AnimatePresence>
+    </div>
+  );
 }
 
 export interface IntakeFlowProps {
@@ -259,8 +582,8 @@ export function IntakeFlow({
   const [stepAnnouncement, setStepAnnouncement] = useState('');
   const [pendingPhotos, setPendingPhotos] = useState<File[]>([]);
 
-  const photoCopy = getIntakePhotoCopy(locale);
-  const uploaderLabels = getPhotoUploaderLabels(locale);
+  const modalCopy = getIntakeModalCopy(locale);
+  const dropzoneLabels = getIntakeDropzoneLabels(locale);
   const currentIdx = stepIndex(state.step);
 
   // If initialCategory arrived while catalog was still loading, advance once catalog becomes ready.
@@ -326,50 +649,22 @@ export function IntakeFlow({
     uploadingPhotos ||
     submission.status === SUBMISSION_STATUSES.SUBMITTING;
 
-  const photoCountText =
-    pendingPhotos.length === 0
-      ? photoCopy.passPhotosEmptyHint
-      : pendingPhotos.length === 1
-        ? photoCopy.passPhotosAttachedSingular
-        : interpolateMediaLabel(photoCopy.passPhotosAttachedPlural, {
-            count: pendingPhotos.length,
-          });
+  const stepEyebrow = interpolateMediaLabel(modalCopy.stepEyebrow, {
+    current: currentIdx + 1,
+    total: INTAKE_STEPS.length,
+    step: t(STEPPER_KEYS[state.step]),
+  });
 
-  const photoEvidenceCard = (
-    <Card className="flex flex-col gap-3.5 p-5 sm:p-6">
-      <div className="flex flex-wrap items-start justify-between gap-2">
-        <div className="flex min-w-0 flex-col gap-1">
-          <div className="flex flex-wrap items-center gap-2">
-            <h2 className="inline-flex items-center gap-2 text-[15.5px] leading-snug font-semibold tracking-[-0.015em] text-text">
-              <Camera aria-hidden="true" className="size-4 shrink-0 text-accent-text" />
-              <span>{photoCopy.cardTitle}</span>
-            </h2>
-            <Badge variant="default" className="text-[11px] font-medium">
-              {photoCopy.optionalBadge}
-            </Badge>
-          </div>
-          <p className="text-xs leading-relaxed text-text-muted">
-            {interpolateMediaLabel(photoCopy.cardSubtitle, { maxFiles: MAX_PHOTOS_PER_TARGET })}
-          </p>
-        </div>
-
-        {pendingPhotos.length > 0 && (
-          <Badge variant="accent" className="shrink-0 font-code text-xs font-semibold tabular-nums">
-            {pendingPhotos.length}/{MAX_PHOTOS_PER_TARGET}
-          </Badge>
-        )}
-      </div>
-
-      <PhotoUploader
-        files={pendingPhotos}
-        onFilesChange={handlePhotosChange}
-        maxFiles={MAX_PHOTOS_PER_TARGET}
-        disabled={busy}
-        isUploading={uploadingPhotos}
-        variant={PHOTO_UPLOADER_VARIANTS.DROPZONE}
-        labels={uploaderLabels}
-      />
-    </Card>
+  const photoDropzone = (
+    <PhotoUploader
+      files={pendingPhotos}
+      onFilesChange={handlePhotosChange}
+      maxFiles={MAX_PHOTOS_PER_TARGET}
+      disabled={busy}
+      isUploading={uploadingPhotos}
+      variant={PHOTO_UPLOADER_VARIANTS.DROPZONE}
+      labels={dropzoneLabels}
+    />
   );
 
   let body: ReactNode = null;
@@ -391,17 +686,22 @@ export function IntakeFlow({
   } else if (state.step === 'category' && catalog) {
     body = <CategoryStep catalog={catalog} state={state} dispatch={dispatch} />;
   } else if (state.step === 'subcategory' && catalog) {
-    body = <SubcategoryStep catalog={catalog} state={state} dispatch={dispatch} />;
+    body = (
+      <div className="flex flex-col gap-4">
+        <SubcategoryStep catalog={catalog} state={state} dispatch={dispatch} />
+        {photoDropzone}
+      </div>
+    );
   } else if (state.step === 'questions' && catalog) {
     body = (
-      <div className="flex flex-col gap-5">
+      <div className="flex flex-col gap-4">
         <QuestionsStep catalog={catalog} state={state} dispatch={dispatch} />
-        {photoEvidenceCard}
+        {photoDropzone}
       </div>
     );
   } else if (state.step === 'check') {
     body = (
-      <div className="flex flex-col gap-5">
+      <div className="flex flex-col gap-4">
         <CheckStep
           catalog={catalog}
           state={state}
@@ -409,7 +709,7 @@ export function IntakeFlow({
           saving={submission.status === SUBMISSION_STATUSES.SAVING}
           onConfirm={() => void confirmSummary()}
         />
-        {photoEvidenceCard}
+        {photoDropzone}
       </div>
     );
   } else if (state.step === 'channel') {
@@ -418,16 +718,16 @@ export function IntakeFlow({
         {pendingPhotos.length > 0 && (
           <div
             role="status"
-            className="flex items-center justify-between gap-3 rounded-xl border border-accent/30 bg-accent/8 px-4 py-3 text-sm text-text"
+            className="flex items-center justify-between gap-3 rounded-xl border border-accent/30 bg-accent/10 px-4 py-3 text-sm text-text"
           >
             <span className="flex min-w-0 items-center gap-2.5">
               <Camera aria-hidden="true" className="size-4 shrink-0 text-accent-text" />
               <span className="text-[13.5px] leading-snug">
                 {uploadingPhotos
-                  ? photoCopy.channelPhotosUploading
+                  ? modalCopy.channelPhotosUploading
                   : pendingPhotos.length === 1
-                    ? photoCopy.channelPhotosPendingSingular
-                    : interpolateMediaLabel(photoCopy.channelPhotosPendingPlural, {
+                    ? modalCopy.channelPhotosPendingSingular
+                    : interpolateMediaLabel(modalCopy.channelPhotosPendingPlural, {
                         count: pendingPhotos.length,
                       })}
               </span>
@@ -449,149 +749,155 @@ export function IntakeFlow({
   const retryChannel: Channel = submission.failedChannel ?? 'chat';
 
   return (
-    <div className="flex flex-col gap-6 pt-0.5">
+    <div className="grid grid-cols-1 items-start gap-6 lg:grid-cols-12">
       <div role="status" aria-live="polite" aria-atomic="true" className="sr-only">
         {stepAnnouncement}
       </div>
 
-      {/* Sleek numbered 5-step progress rail (1 Issue -> 2 Detail -> 3 Questions -> 4 Check -> 5 Channel) */}
-      <nav aria-label={t('guest.intake.steps_label')} className="border-b border-border/75 pb-4">
-        <LayoutGroup id="intake-progress-rail">
-          <ol className="flex flex-wrap items-center gap-1.5 sm:gap-2">
+      {/* Mobile / Tablet (< lg) 1-line Case Pass summary */}
+      <div className="lg:hidden">
+        <MobileCasePassStub
+          reservation={reservation}
+          catalog={catalog}
+          state={state}
+          guestName={guestName}
+          pendingPhotosCount={pendingPhotos.length}
+        />
+      </div>
+
+      {/* Left Column: 5-step progress rail + active step + optional photos + actions */}
+      <div className="flex min-w-0 flex-col gap-5 lg:col-span-7">
+        {/* Stitch 5-Step Progress Indicator (1 Issue ✓ — 2 Detail — 3 Questions — 4 Check — 5 Channel) */}
+        <nav aria-label={t('guest.intake.steps_label')} className="w-full overflow-x-auto pb-1">
+          <ol className="flex min-w-0 items-center justify-between gap-1 sm:gap-2">
             {INTAKE_STEPS.map((step, index) => {
               const name = t(STEPPER_KEYS[step]);
               const active = index === currentIdx;
               const done = index < currentIdx;
               const hasNext = index < INTAKE_STEPS.length - 1;
+
               return (
                 <Fragment key={step}>
                   <li
                     aria-current={active ? 'step' : undefined}
-                    className={cn(
-                      'relative inline-flex min-h-9 items-center gap-2 rounded-full text-[13px] font-medium tracking-[-0.01em]',
-                      active ? 'py-1 pr-3.5 pl-1 font-semibold text-text' : 'text-text-muted',
-                    )}
+                    className="flex shrink-0 items-center gap-1.5"
                   >
-                    {active && (
-                      <motion.span
-                        aria-hidden="true"
-                        layoutId={reduceMotion ? undefined : 'intake-rail-active-pill'}
-                        transition={reduceMotion ? TRANSITION_INSTANT : SPRING_SETTLE}
-                        className="pointer-events-none absolute inset-0 rounded-full border border-border/90 bg-surface-raised shadow-raised"
-                      />
-                    )}
                     <span
                       aria-hidden="true"
                       className={cn(
-                        'relative inline-flex size-7 items-center justify-center rounded-full border font-code text-xs font-semibold tabular-nums transition-colors duration-[180ms] motion-reduce:transition-none',
-                        active
-                          ? 'border-accent bg-accent text-on-accent'
-                          : done
-                            ? 'border-success/35 bg-success-tint text-success'
-                            : 'border-border-strong/90 bg-surface-raised text-text-muted',
+                        'inline-flex size-6 shrink-0 items-center justify-center rounded-full border font-code text-[11.5px] font-semibold tabular-nums transition-colors duration-150 motion-reduce:transition-none',
+                        done
+                          ? 'border-success/35 bg-success-tint text-success'
+                          : active
+                            ? 'border-accent bg-accent text-on-accent'
+                            : 'border-border-strong bg-surface/75 text-text-muted',
                       )}
                     >
                       {done ? <CheckIcon className="size-3.5" /> : index + 1}
                     </span>
-                    <span className={cn('relative', active ? '' : 'sr-only md:not-sr-only')}>{name}</span>
+                    <span
+                      className={cn(
+                        'text-[11.5px] leading-none font-semibold tracking-[0.01em] whitespace-nowrap',
+                        done
+                          ? 'hidden text-success sm:inline'
+                          : active
+                            ? 'text-text'
+                            : 'hidden text-text-muted sm:inline',
+                      )}
+                    >
+                      {index + 1} {name}
+                    </span>
                   </li>
+
                   {hasNext && (
-                    <li aria-hidden="true" className="hidden items-center text-text-subtle/75 md:inline-flex">
-                      <ChevronIcon className="size-3.5" />
-                    </li>
+                    <li
+                      aria-hidden="true"
+                      className={cn(
+                        'h-px min-w-2 flex-1 transition-colors duration-150 motion-reduce:transition-none',
+                        done ? 'bg-success/45' : 'bg-border-strong/70',
+                      )}
+                    />
                   )}
                 </Fragment>
               );
             })}
           </ol>
-        </LayoutGroup>
-      </nav>
+        </nav>
 
-      <div className="flex flex-col gap-2 min-[1100px]:hidden">
-        <PassStub reservation={reservation} catalog={catalog} state={state} guestName={guestName} />
-        {pendingPhotos.length > 0 && (
-          <div className="flex items-center justify-between gap-2 rounded-xl border border-border/90 bg-surface-raised px-3.5 py-2 text-xs text-text shadow-2xs">
-            <span className="inline-flex min-w-0 items-center gap-2 font-medium">
-              <Camera aria-hidden="true" className="size-3.5 shrink-0 text-accent-text" />
-              <span className="truncate">{photoCopy.passPhotosLabel}</span>
-            </span>
-            <Badge variant="accent" className="shrink-0 font-code text-[11px] font-semibold tabular-nums">
-              {pendingPhotos.length}/{MAX_PHOTOS_PER_TARGET}
-            </Badge>
-          </div>
-        )}
-      </div>
+        <motion.div
+          key={state.step}
+          initial={reduceMotion ? false : { opacity: 0, y: 6 }}
+          animate={{ opacity: 1, y: 0 }}
+          transition={reduceMotion ? TRANSITION_INSTANT : { duration: DURATION_ENTER_S, ease: EASE_OUT }}
+          className="flex flex-col gap-4 will-change-transform"
+        >
+          <StepHeading
+            headingRef={headingRef}
+            eyebrow={stepEyebrow}
+            title={t(STEP_TITLE_KEYS[state.step])}
+            lead={t(STEP_LEAD_KEYS[state.step])}
+          />
+          {body}
+        </motion.div>
 
-      <div className="grid items-start gap-8 min-[1100px]:grid-cols-[minmax(0,1fr)_380px] min-[1100px]:gap-10">
-        <div className="flex min-w-0 flex-col gap-6 @container">
-          <motion.div
-            key={state.step}
-            initial={reduceMotion ? false : { opacity: 0, y: 8 }}
-            animate={{ opacity: 1, y: 0 }}
-            transition={reduceMotion ? TRANSITION_INSTANT : { duration: DURATION_ENTER_S, ease: EASE_OUT }}
-            className="flex flex-col gap-6 will-change-transform"
-          >
-            <StepHeading headingRef={headingRef} title={t(STEP_TITLE_KEYS[state.step])} lead={t(STEP_LEAD_KEYS[state.step])} />
-            {body}
-          </motion.div>
-
-          {submission.status === SUBMISSION_STATUSES.ERROR &&
-            submission.failedAction === SUBMISSION_FAILED_ACTIONS.UPLOAD_PHOTOS && (
-              <div
-                role="alert"
-                className="flex flex-col gap-3 rounded-2xl border border-blocked/35 border-l-4 border-l-blocked bg-surface-raised p-4 shadow-raised"
-              >
-                <div className="flex flex-col gap-1">
-                  <p className="text-[15px] font-semibold text-text">{photoCopy.uploadErrorTitle}</p>
-                  {submission.errorKey && (
-                    <p className="text-sm text-text-muted">{tDynamic(submission.errorKey)}</p>
-                  )}
-                  <p className="text-sm text-text-muted">{photoCopy.uploadErrorBody}</p>
-                </div>
-                <div className="flex flex-wrap items-center gap-2.5">
-                  <Button
-                    type="button"
-                    variant="primary"
-                    disabled={busy}
-                    onClick={() => void choose(retryChannel)}
-                    className="min-h-11"
-                  >
-                    {photoCopy.retryUploadCta}
-                  </Button>
-                  <Button
-                    type="button"
-                    variant="secondary"
-                    disabled={busy}
-                    onClick={() => void chooseWithoutPhotos(retryChannel)}
-                    className="min-h-11"
-                  >
-                    {photoCopy.submitWithoutPhotosCta}
-                  </Button>
-                </div>
+        {submission.status === SUBMISSION_STATUSES.ERROR &&
+          submission.failedAction === SUBMISSION_FAILED_ACTIONS.UPLOAD_PHOTOS && (
+            <div
+              role="alert"
+              className="flex flex-col gap-3 rounded-xl border border-blocked/35 border-l-4 border-l-blocked bg-surface/75 p-4"
+            >
+              <div className="flex flex-col gap-1">
+                <p className="text-[14.5px] font-semibold text-text">{modalCopy.uploadErrorTitle}</p>
+                {submission.errorKey && (
+                  <p className="text-sm text-text-muted">{tDynamic(submission.errorKey)}</p>
+                )}
+                <p className="text-sm text-text-muted">{modalCopy.uploadErrorBody}</p>
               </div>
-            )}
-
-          {submission.status === SUBMISSION_STATUSES.ERROR &&
-            submission.failedAction !== SUBMISSION_FAILED_ACTIONS.UPLOAD_PHOTOS && (
-              <div
-                role="alert"
-                className="flex flex-col gap-1 rounded-2xl border border-blocked/35 border-l-4 border-l-blocked bg-surface-raised p-4 shadow-raised"
-              >
-                <p className="text-[15px] font-semibold text-text">
-                  {t(
-                    submission.failedAction === SUBMISSION_FAILED_ACTIONS.SAVE
-                      ? 'guest.intake.save_error'
-                      : 'guest.intake.submit_error',
-                  )}
-                </p>
-                {submission.errorKey && <p className="text-sm text-text-muted">{tDynamic(submission.errorKey)}</p>}
+              <div className="flex flex-wrap items-center gap-2.5">
+                <Button
+                  type="button"
+                  variant="primary"
+                  disabled={busy}
+                  onClick={() => void choose(retryChannel)}
+                  className="min-h-11"
+                >
+                  {modalCopy.retryUploadCta}
+                </Button>
+                <Button
+                  type="button"
+                  variant="secondary"
+                  disabled={busy}
+                  onClick={() => void chooseWithoutPhotos(retryChannel)}
+                  className="min-h-11"
+                >
+                  {modalCopy.submitWithoutPhotosCta}
+                </Button>
               </div>
-            )}
+            </div>
+          )}
 
-          {state.step !== 'category' && (
+        {submission.status === SUBMISSION_STATUSES.ERROR &&
+          submission.failedAction !== SUBMISSION_FAILED_ACTIONS.UPLOAD_PHOTOS && (
+            <div
+              role="alert"
+              className="flex flex-col gap-1 rounded-xl border border-blocked/35 border-l-4 border-l-blocked bg-surface/75 p-4"
+            >
+              <p className="text-[14.5px] font-semibold text-text">
+                {t(
+                  submission.failedAction === SUBMISSION_FAILED_ACTIONS.SAVE
+                    ? 'guest.intake.save_error'
+                    : 'guest.intake.submit_error',
+                )}
+              </p>
+              {submission.errorKey && <p className="text-sm text-text-muted">{tDynamic(submission.errorKey)}</p>}
+            </div>
+          )}
+
+        {state.step !== 'category' && (
+          <div className="flex items-center justify-between border-t border-border pt-3">
             <Button
               variant="ghost"
-              className="self-start text-accent-text hover:bg-accent/10 hover:text-accent-text"
+              className="min-h-11 text-text-muted hover:bg-surface-sunken hover:text-text"
               disabled={busy}
               onClick={() => {
                 if (submission.failedAction === SUBMISSION_FAILED_ACTIONS.UPLOAD_PHOTOS) {
@@ -603,47 +909,23 @@ export function IntakeFlow({
               <ArrowLeftIcon className="size-4" />
               {t('guest.intake.back')}
             </Button>
-          )}
-
-          {showUrgent && <UrgentPanel onUrgent={() => dispatch({ type: 'urgent' })} />}
-        </div>
-
-        <aside className="hidden min-[1100px]:block">
-          <div className="sticky top-22 flex flex-col gap-3">
-            <DraftPass catalog={catalog} state={state} reservation={reservation} guestName={guestName} />
-            <div
-              data-draft-pass-photos
-              className="flex items-center justify-between gap-3 rounded-2xl border border-border bg-surface-raised px-4 py-3 shadow-raised"
-            >
-              <div className="flex min-w-0 items-center gap-2.5">
-                <span
-                  aria-hidden="true"
-                  className={cn(
-                    'inline-flex size-8 shrink-0 items-center justify-center rounded-xl border',
-                    pendingPhotos.length > 0
-                      ? 'border-accent/35 bg-accent/12 text-accent-text'
-                      : 'border-border bg-surface-sunken text-text-muted',
-                  )}
-                >
-                  <Camera className="size-4" />
-                </span>
-                <div className="flex min-w-0 flex-col">
-                  <span className="text-xs font-semibold tracking-[0.02em] text-text">
-                    {photoCopy.passPhotosLabel}
-                  </span>
-                  <span className="truncate text-xs text-text-muted">{photoCountText}</span>
-                </div>
-              </div>
-              <Badge
-                variant={pendingPhotos.length > 0 ? 'accent' : 'default'}
-                className="shrink-0 font-code text-xs font-semibold tabular-nums"
-              >
-                {pendingPhotos.length}/{MAX_PHOTOS_PER_TARGET}
-              </Badge>
-            </div>
           </div>
-        </aside>
+        )}
+
+        {showUrgent && <UrgentPanel onUrgent={() => dispatch({ type: 'urgent' })} />}
       </div>
+
+      {/* Right Column: Compact Case Pass Summary Card (Desktop >= lg) */}
+      <aside className="hidden lg:sticky lg:top-0 lg:col-span-5 lg:block">
+        <ModalCasePass
+          catalog={catalog}
+          state={state}
+          reservation={reservation}
+          guestName={guestName}
+          pendingPhotosCount={pendingPhotos.length}
+          includePhotosTestAttr
+        />
+      </aside>
     </div>
   );
 }

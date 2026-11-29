@@ -1,7 +1,7 @@
 import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { ReviewDecision } from '@arbio/contracts';
+import { Message, ReviewDecision } from '@arbio/contracts';
 import { ApiClientError } from '../../lib/api-client';
 import { AuditCaseScreen } from './AuditCaseScreen';
 import { CONFLICT_KIND, classifyConflict } from './hooks/use-case-actions';
@@ -424,10 +424,13 @@ describe('AuditCaseScreen (WP-P5)', () => {
       'https://storage.arbio.local/signed/leak-2.png',
     );
 
-    // Unmistakable AI provenance callout + structured vision findings
+    // Unmistakable AI provenance callout (violet/neutral — NEVER emerald) + structured vision findings
     const provenance = panel.querySelector('[data-vision-provenance="unverified"]');
     expect(provenance).not.toBeNull();
     expect(provenance).toHaveTextContent('AI observation from guest photo — unverified fact');
+    expect(provenance?.className).not.toContain('success');
+    expect(within(panel).getByText('Gemini Vision Observation')).toBeInTheDocument();
+    expect(within(panel).getByText('water_leak · high')).toBeInTheDocument();
     expect(within(panel).getByText('Water pooling under bathroom sink matches reported pipe leak.')).toBeInTheDocument();
     expect(within(panel).getByText('Visible water pooling beneath the basin trap')).toBeInTheDocument();
     expect(within(panel).getByText('Active drip from cold-water supply valve')).toBeInTheDocument();
@@ -578,5 +581,89 @@ describe('AuditCaseScreen (WP-P5)', () => {
     expect(screen.getByLabelText('Mensaje al huésped')).toHaveValue(
       'He asumido tu caso personalmente y estoy revisando todos los detalles ahora mismo.',
     );
+  });
+
+  it('renders unmistakable 4-way conversation bubbles, Cobalt Take control, and locked composer cue', async () => {
+    const card = buildCard({ reference: 'ARB-7551', controlMode: 'agents', priority: 'urgent' });
+    const baseMsg = {
+      organizationId: ORG,
+      conversationId: card.case.conversationId,
+      caseId: card.case.id,
+      channel: 'chat' as const,
+      clientMessageId: null,
+      deliveryStatus: 'sent' as const,
+      createdAt: T0,
+    };
+    const messages = [
+      Message.parse({
+        ...baseMsg,
+        id: uuid(),
+        seq: 1,
+        authorType: 'guest',
+        authorUserId: uuid(),
+        agentId: null,
+        visibility: 'public',
+        body: 'We noticed dark mould near the bathroom vent.',
+      }),
+      Message.parse({
+        ...baseMsg,
+        id: uuid(),
+        seq: 2,
+        authorType: 'agent',
+        authorUserId: null,
+        agentId: 'concierge',
+        visibility: 'public',
+        body: 'Thank you for letting us know right away. I have escalated your case.',
+      }),
+      Message.parse({
+        ...baseMsg,
+        id: uuid(),
+        seq: 3,
+        authorType: 'agent',
+        authorUserId: null,
+        agentId: 'triage',
+        visibility: 'internal',
+        body: 'Policy T2 triggered: mould requires immediate human escalation.',
+      }),
+      Message.parse({
+        ...baseMsg,
+        id: uuid(),
+        seq: 4,
+        authorType: 'auditor',
+        authorUserId: AUDITOR.userId,
+        agentId: null,
+        visibility: 'public',
+        body: 'Hi Sarah, this is Marta reviewing alternative suites for you now.',
+      }),
+    ];
+
+    await renderCase(
+      { getAuditCase: vi.fn().mockResolvedValue(buildCaseResponse({ card, messages })) },
+      card.case.id,
+    );
+
+    const takeControlBtn = await screen.findByRole('button', { name: 'Take control' });
+    expect(takeControlBtn.className).toContain('bg-accent');
+
+    const transcript = screen.getByRole('region', { name: 'Conversation' });
+    const guestItem = transcript.querySelector('[data-message-kind="guest"]')!;
+    const agentItem = transcript.querySelector('[data-message-kind="agent"]')!;
+    const internalItem = transcript.querySelector('[data-message-kind="internal"]')!;
+    const auditorItem = transcript.querySelector('[data-message-kind="auditor"]')!;
+
+    expect(guestItem).toHaveTextContent('We noticed dark mould near the bathroom vent.');
+    expect(agentItem).toHaveTextContent('CON');
+    expect(agentItem.innerHTML).toContain('bg-accent');
+    expect(internalItem.className).toContain('border-dashed');
+    expect(internalItem.className).toContain('border-changed');
+    expect(internalItem).toHaveTextContent('Internal note');
+    expect(auditorItem.innerHTML).toContain('bg-human');
+    expect(auditorItem.innerHTML).toContain('text-on-human');
+
+    // Locked composer cue appears while agents control the thread, without exposing an active textarea
+    expect(transcript.querySelector('[data-composer-locked="true"]')).toHaveTextContent(
+      'Take control to reply to the guest',
+    );
+    expect(screen.queryByLabelText('Message to the guest')).not.toBeInTheDocument();
   });
 });

@@ -9,6 +9,7 @@ import {
   type FormEvent,
   type KeyboardEvent,
   type ReactNode,
+  type RefObject,
 } from 'react';
 import { AlertCircle, Camera, Clock, ImagePlus, UserRound, X } from 'lucide-react';
 import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
@@ -96,6 +97,11 @@ export function mergeMessages(server: readonly PublicMessage[], echoed: readonly
   return [...byId.values()].sort((a, b) => a.seq - b.seq);
 }
 
+export interface ConversationPanelActions {
+  readonly openPhotoPicker: () => void;
+  readonly focusComposer: () => void;
+}
+
 export interface ConversationPanelProps {
   readonly api: ApiClient;
   readonly caseId: string;
@@ -114,6 +120,8 @@ export interface ConversationPanelProps {
   readonly emptyNotice?: string | null;
   /** Optional docked Browser Call Bar rendered cleanly at the top of the conversation card. */
   readonly callBar?: ReactNode;
+  /** Imperative hooks for external triggers (e.g. Case Pass "Upload more" link). */
+  readonly actionsRef?: RefObject<ConversationPanelActions | null>;
   readonly onSent: () => void;
   readonly onPhotosUploaded?: () => void;
 }
@@ -130,6 +138,7 @@ export function ConversationPanel({
   activeProcessing = false,
   emptyNotice = null,
   callBar = null,
+  actionsRef,
   onSent,
   onPhotosUploaded,
 }: ConversationPanelProps) {
@@ -240,6 +249,23 @@ export function ConversationPanel({
     if (!canAttachMore) return;
     fileInputRef.current?.click();
   };
+
+  useEffect(() => {
+    if (!actionsRef) return;
+    actionsRef.current = {
+      openPhotoPicker: () => {
+        if (canAttachMore) {
+          fileInputRef.current?.click();
+        }
+      },
+      focusComposer: () => {
+        textareaRef.current?.focus({ preventScroll: true });
+      },
+    };
+    return () => {
+      actionsRef.current = null;
+    };
+  }, [actionsRef, canAttachMore]);
 
   const handleFileInputChange = (event: ChangeEvent<HTMLInputElement>) => {
     const selected = event.target.files;
@@ -497,8 +523,10 @@ export function ConversationPanel({
           <div className="relative shrink-0" aria-hidden="true">
             <span
               className={cn(
-                'inline-flex size-10 items-center justify-center rounded-full text-xs font-semibold tracking-[-0.01em] shadow-xs',
-                humanInControl ? 'bg-human text-on-human' : 'bg-agent-concierge text-on-agent',
+                'inline-flex size-10 items-center justify-center rounded-xl font-code text-xs font-bold tracking-tight shadow-xs',
+                humanInControl
+                  ? 'border border-changed/35 bg-changed-tint text-changed-text'
+                  : 'bg-accent text-on-accent',
               )}
             >
               {humanInControl ? <HeadphonesIcon className="size-4.5" /> : t('audit.agent_code.concierge')}
@@ -517,52 +545,30 @@ export function ConversationPanel({
         </div>
 
         {!humanInControl && (
-          <Badge variant="accent" aria-hidden="true" className="shrink-0 gap-1 px-2.5 py-0.5 text-[11px] font-semibold">
+          <Badge variant="accent" aria-hidden="true" className="shrink-0 gap-1 px-2.5 py-0.5 font-code text-[11px] font-semibold">
             <SparklesIcon className="size-3" />
             <span>{t('guest.chat.ai_badge')}</span>
           </Badge>
         )}
       </header>
 
-      {/* Calm EU AI disclosure bar */}
+      {/* Calm Stitch 4_2 AI transparency bar */}
       {!humanInControl && (
-        <p
+        <div
           data-ai-notice
-          className="flex items-start gap-2 border-b border-border/70 bg-surface-sunken/50 px-4 py-2 text-xs leading-relaxed text-text-muted sm:px-5"
+          className="flex items-start gap-2.5 border-b border-border/70 bg-surface-sunken/55 px-4 py-2.5 sm:items-center sm:px-5"
         >
-          <InfoIcon className="mt-0.5 size-3.5 shrink-0 text-text-subtle" />
-          <span>{t('guest.chat.ai_notice')}</span>
-        </p>
+          <span
+            aria-hidden="true"
+            className="mt-0.5 inline-flex size-6.5 shrink-0 items-center justify-center rounded-lg border border-accent/25 bg-accent/10 text-accent-text sm:mt-0"
+          >
+            <InfoIcon className="size-3.5" />
+          </span>
+          <p className="text-xs leading-relaxed text-text-muted">{t('guest.chat.ai_notice')}</p>
+        </div>
       )}
 
       {callBar}
-
-      <AnimatePresence initial={false}>
-        {humanInControl && (
-          <motion.div
-            key="human-control-banner"
-            role="status"
-            initial={reduceMotion ? false : { opacity: 0, y: -6 }}
-            animate={{ opacity: 1, y: 0 }}
-            exit={reduceMotion ? { opacity: 0, transition: TRANSITION_INSTANT } : { opacity: 0, y: -6, transition: TRANSITION_EXIT }}
-            transition={reduceMotion ? TRANSITION_INSTANT : { duration: DURATION_ENTER_S, ease: EASE_OUT }}
-            className="flex items-start gap-3 border-b border-border/70 bg-human px-4 py-3 text-on-human sm:px-5"
-          >
-            <span
-              aria-hidden="true"
-              className="mt-0.5 inline-flex size-7 shrink-0 items-center justify-center rounded-lg bg-on-human/12"
-            >
-              <HeadphonesIcon className="size-4" />
-            </span>
-            <div className="min-w-0">
-              <p className="text-[14.5px] leading-snug font-semibold tracking-[-0.015em]">
-                {t('guest.casepage.human_banner')}
-              </p>
-              <p className="mt-0.5 text-xs text-on-human/80 sm:text-[13px]">{t('guest.casepage.human_banner_body')}</p>
-            </div>
-          </motion.div>
-        )}
-      </AnimatePresence>
 
       {/* Conversation Message Log */}
       <ol
@@ -570,7 +576,7 @@ export function ConversationPanel({
         role="log"
         aria-live="polite"
         aria-label={t('guest.chat.log_label')}
-        className="flex flex-1 flex-col gap-4 overflow-y-auto px-4 py-5 motion-reduce:scroll-auto sm:px-5"
+        className="flex flex-1 flex-col gap-5 overflow-y-auto px-4 py-5 motion-reduce:scroll-auto sm:px-5"
       >
         {merged.length === 0 && local.length === 0 && (
           <li className="m-auto max-w-[44ch] rounded-2xl border border-border/80 bg-surface-sunken/60 px-5 py-4 text-center text-sm leading-relaxed text-text-muted">
@@ -603,42 +609,53 @@ export function ConversationPanel({
 
           if (mine) {
             return (
-              <motion.li key={message.id} {...enter(message.id)} className="flex flex-col items-end gap-1">
-                <div className="max-w-[86%] rounded-2xl rounded-br-sm bg-accent px-4 py-2.5 text-on-accent shadow-xs md:max-w-[76%]">
-                  <p className="text-[15px] leading-[1.48] break-words whitespace-pre-wrap">{message.body}</p>
-                </div>
-                <p className="flex flex-wrap items-center justify-end gap-1.5 pr-1 text-[11px] text-text-muted">
-                  <span>{t(authorKey)}</span>
+              <motion.li key={message.id} {...enter(message.id)} className="flex flex-col items-end gap-1.5">
+                <p className="flex flex-wrap items-center justify-end gap-1.5 pr-1 text-[11.5px] text-text-muted">
+                  <span className="font-medium">{t(authorKey)}</span>
                   <span aria-hidden="true" className="text-text-subtle">
                     ·
                   </span>
-                  <span className="font-code tabular-nums">{time}</span>
+                  <span className="font-code text-[11px] text-text-subtle tabular-nums">{time}</span>
                   {message.channel === 'voice' && <span>· {t('guest.chat.via_voice')}</span>}
                 </p>
+                <div className="max-w-[88%] rounded-2xl rounded-tr-sm bg-accent px-4 py-3 text-on-accent shadow-xs md:max-w-[78%]">
+                  <p className="text-[14.5px] leading-[1.52] break-words whitespace-pre-wrap">{message.body}</p>
+                </div>
               </motion.li>
             );
           }
 
           return (
             <motion.li key={message.id} {...enter(message.id)} className="flex flex-col items-start gap-1.5">
-              <div className="flex flex-wrap items-center gap-1.5 pl-1">
+              <div className="flex flex-wrap items-center gap-1.5 pl-0.5">
                 <span
                   aria-hidden="true"
                   className={cn(
-                    'inline-flex items-center justify-center rounded-full px-2 py-0.5 text-[10px] leading-none font-semibold',
+                    'inline-flex size-6 shrink-0 items-center justify-center rounded-md font-code text-[9.5px] leading-none font-bold tracking-tight',
                     isStaff
-                      ? 'bg-human text-on-human'
-                      : 'border border-accent/25 bg-accent/10 text-accent-text',
+                      ? 'border border-changed/35 bg-changed-tint text-changed-text'
+                      : 'bg-accent text-on-accent',
+                  )}
+                >
+                  {isStaff ? <HeadphonesIcon className="size-3.5" /> : t('audit.agent_code.concierge')}
+                </span>
+                <span className="text-xs font-semibold text-text">{t(authorKey)}</span>
+                <span
+                  aria-hidden="true"
+                  className={cn(
+                    'inline-flex items-center rounded-md border px-1.5 py-0.5 font-code text-[10px] leading-none font-semibold uppercase',
+                    isStaff
+                      ? 'border-changed/30 bg-changed-tint text-changed-text'
+                      : 'border-accent/25 bg-accent/10 text-accent-text',
                   )}
                 >
                   {isStaff ? t('roles.auditor').slice(0, 3) : t('guest.chat.ai_badge')}
                 </span>
-                <span className="text-xs font-medium text-text-muted">{t(authorKey)}</span>
                 <span className="font-code text-[11px] text-text-subtle tabular-nums">{time}</span>
                 {message.channel === 'voice' && <span className="text-[11px] text-text-muted">· {t('guest.chat.via_voice')}</span>}
               </div>
-              <div className="max-w-[88%] rounded-2xl rounded-bl-sm border border-border/75 bg-surface-sunken/85 px-4 py-3 text-text shadow-2xs md:max-w-[78%]">
-                <p className="text-[15px] leading-[1.48] break-words whitespace-pre-wrap">{message.body}</p>
+              <div className="max-w-[90%] rounded-2xl rounded-tl-sm border border-border/80 bg-surface-sunken/85 px-4 py-3 text-text shadow-2xs md:max-w-[80%]">
+                <p className="text-[14.5px] leading-[1.52] break-words whitespace-pre-wrap">{message.body}</p>
               </div>
             </motion.li>
           );
@@ -653,11 +670,11 @@ export function ConversationPanel({
           >
             <div
               className={cn(
-                'max-w-[86%] rounded-2xl rounded-br-sm bg-accent px-4 py-2.5 text-on-accent shadow-xs md:max-w-[76%]',
+                'max-w-[88%] rounded-2xl rounded-tr-sm bg-accent px-4 py-3 text-on-accent shadow-xs md:max-w-[78%]',
                 message.status === 'sending' && 'opacity-70',
               )}
             >
-              <p className="text-[15px] leading-[1.48] break-words whitespace-pre-wrap">{message.body}</p>
+              <p className="text-[14.5px] leading-[1.52] break-words whitespace-pre-wrap">{message.body}</p>
             </div>
             {message.status === 'sending' ? (
               <p className="pr-1 text-[11px] text-text-muted">{t('guest.chat.sending')}</p>
@@ -687,16 +704,22 @@ export function ConversationPanel({
               transition={reduceMotion ? TRANSITION_INSTANT : { duration: DURATION_ENTER_S, ease: EASE_OUT }}
               className="flex flex-col items-start gap-1.5"
             >
-              <div className="flex items-center gap-1.5 pl-1">
+              <div className="flex items-center gap-1.5 pl-0.5">
                 <span
                   aria-hidden="true"
-                  className="inline-flex items-center justify-center rounded-full border border-accent/25 bg-accent/10 px-2 py-0.5 text-[10px] leading-none font-semibold text-accent-text"
+                  className="inline-flex size-6 shrink-0 items-center justify-center rounded-md bg-accent font-code text-[9.5px] leading-none font-bold tracking-tight text-on-accent"
+                >
+                  {t('audit.agent_code.concierge')}
+                </span>
+                <span className="text-xs font-semibold text-text">{t('guest.chat.author.assistant')}</span>
+                <span
+                  aria-hidden="true"
+                  className="inline-flex items-center rounded-md border border-accent/25 bg-accent/10 px-1.5 py-0.5 font-code text-[10px] leading-none font-semibold text-accent-text uppercase"
                 >
                   {t('guest.chat.ai_badge')}
                 </span>
-                <span className="text-xs font-medium text-text-muted">{t('guest.chat.author.assistant')}</span>
               </div>
-              <div className="inline-flex items-center gap-2.5 rounded-2xl rounded-bl-sm border border-border/75 bg-surface-sunken/85 px-4 py-3 text-text shadow-2xs">
+              <div className="inline-flex items-center gap-2.5 rounded-2xl rounded-tl-sm border border-border/80 bg-surface-sunken/85 px-4 py-3 text-text shadow-2xs">
                 <span aria-hidden="true" className="inline-flex items-center gap-1">
                   <span className="apple-typing-dot size-[7px] rounded-full bg-text-muted" />
                   <span className="apple-typing-dot size-[7px] rounded-full bg-text-muted" />
@@ -740,6 +763,42 @@ export function ConversationPanel({
         )}
       </AnimatePresence>
 
+      {/* Warm, calm amber human handoff banner rendered cleanly above quick-reply chips with zero overlap */}
+      <AnimatePresence initial={false}>
+        {humanInControl && (
+          <motion.div
+            key="human-control-banner"
+            role="status"
+            data-human-handoff-banner
+            initial={reduceMotion ? false : { opacity: 0, y: 6 }}
+            animate={{ opacity: 1, y: 0 }}
+            exit={reduceMotion ? { opacity: 0, transition: TRANSITION_INSTANT } : { opacity: 0, y: 6, transition: TRANSITION_EXIT }}
+            transition={reduceMotion ? TRANSITION_INSTANT : { duration: DURATION_ENTER_S, ease: EASE_OUT }}
+            className="shrink-0 border-t border-changed/25 bg-surface-raised px-3 pt-3 pb-1 sm:px-4"
+          >
+            <div className="flex items-start gap-3 rounded-xl border border-changed/35 bg-changed-tint/85 px-3.5 py-2.5 text-text shadow-2xs">
+              <span
+                aria-hidden="true"
+                className="mt-0.5 inline-flex size-8 shrink-0 items-center justify-center rounded-lg border border-changed/35 bg-changed/15 text-changed-text"
+              >
+                <HeadphonesIcon className="size-4" />
+              </span>
+              <div className="min-w-0 flex-1">
+                <p className="font-code text-[10.5px] font-bold tracking-[0.05em] text-changed-text uppercase">
+                  {t('guest.human.done')}
+                </p>
+                <p className="mt-0.5 text-[13.5px] leading-snug font-semibold tracking-[-0.01em] text-text">
+                  {t('guest.casepage.human_banner')}
+                </p>
+                <p className="mt-0.5 text-xs leading-relaxed text-text-muted">
+                  {t('guest.casepage.human_banner_body')}
+                </p>
+              </div>
+            </div>
+          </motion.div>
+        )}
+      </AnimatePresence>
+
       {/* Composer area with Quick-Reply Chips, drag-and-drop & clipboard paste photo attachments */}
       <form
         onSubmit={submit}
@@ -751,7 +810,8 @@ export function ConversationPanel({
         data-composer-dropzone
         data-drag-active={isDragging ? 'true' : 'false'}
         className={cn(
-          'flex flex-col gap-2.5 border-t bg-surface-raised p-3 transition-[border-color,background-color,box-shadow] duration-150 ease-standard motion-reduce:transition-none sm:px-4 sm:py-3.5',
+          'flex flex-col gap-2.5 bg-surface-raised p-3 transition-[border-color,background-color,box-shadow] duration-150 ease-standard motion-reduce:transition-none sm:px-4 sm:py-3.5',
+          humanInControl ? 'border-t-0 pt-2' : 'border-t',
           isDragging ? 'border-accent bg-accent/8 ring-2 ring-inset ring-accent/25' : 'border-border/80',
         )}
       >
@@ -929,39 +989,39 @@ export function ConversationPanel({
           </div>
         )}
 
-        {/* 3 subtle Quick-Reply Chips when the case is open */}
+        {/* 3 quick-reply chips: single horizontal-scrollable rail on mobile, clean wrap on desktop */}
         {isCaseOpen && (
           <div
             role="group"
             aria-label={tCaseExtra(locale, 'quick_replies.label')}
             data-quick-replies
-            className="flex flex-wrap items-center gap-1.5"
+            className="-mx-1 flex items-center gap-2 overflow-x-auto px-1 pb-0.5 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden min-[1100px]:mx-0 min-[1100px]:flex-wrap min-[1100px]:overflow-visible min-[1100px]:px-0"
           >
             <button
               type="button"
               disabled={isUploadingPhotos}
               onClick={() => populateQuickReply(tCaseExtra(locale, 'quick_replies.timing'))}
-              className="inline-flex min-h-11 cursor-pointer items-center gap-1.5 rounded-full border border-border/85 bg-surface-sunken/55 px-3 text-xs font-medium text-text-muted transition-colors duration-150 ease-standard hover:border-border-strong hover:bg-surface-sunken hover:text-text motion-reduce:transition-none disabled:cursor-not-allowed disabled:opacity-45"
+              className="inline-flex min-h-11 shrink-0 cursor-pointer items-center gap-1.5 rounded-full border border-border/85 bg-surface-sunken/70 px-3.5 text-xs font-medium whitespace-nowrap text-text shadow-2xs transition-colors duration-150 ease-standard hover:border-accent/45 hover:bg-surface-sunken active:scale-[0.98] motion-reduce:transition-none motion-reduce:active:scale-100 disabled:cursor-not-allowed disabled:opacity-45"
             >
-              <Clock className="size-3.5 shrink-0 text-text-subtle" aria-hidden="true" />
+              <Clock className="size-3.5 shrink-0 text-accent-text" aria-hidden="true" />
               <span>{tCaseExtra(locale, 'quick_replies.timing')}</span>
             </button>
             <button
               type="button"
               disabled={!canAttachMore}
               onClick={handleOpenFilePicker}
-              className="inline-flex min-h-11 cursor-pointer items-center gap-1.5 rounded-full border border-border/85 bg-surface-sunken/55 px-3 text-xs font-medium text-text-muted transition-colors duration-150 ease-standard hover:border-border-strong hover:bg-surface-sunken hover:text-text motion-reduce:transition-none disabled:cursor-not-allowed disabled:opacity-45"
+              className="inline-flex min-h-11 shrink-0 cursor-pointer items-center gap-1.5 rounded-full border border-border/85 bg-surface-sunken/70 px-3.5 text-xs font-medium whitespace-nowrap text-text shadow-2xs transition-colors duration-150 ease-standard hover:border-accent/45 hover:bg-surface-sunken active:scale-[0.98] motion-reduce:transition-none motion-reduce:active:scale-100 disabled:cursor-not-allowed disabled:opacity-45"
             >
-              <Camera className="size-3.5 shrink-0 text-text-subtle" aria-hidden="true" />
+              <Camera className="size-3.5 shrink-0 text-accent-text" aria-hidden="true" />
               <span>{tCaseExtra(locale, 'quick_replies.attach_photo')}</span>
             </button>
             <button
               type="button"
               disabled={isUploadingPhotos}
               onClick={() => populateQuickReply(tCaseExtra(locale, 'quick_replies.speak_human'))}
-              className="inline-flex min-h-11 cursor-pointer items-center gap-1.5 rounded-full border border-border/85 bg-surface-sunken/55 px-3 text-xs font-medium text-text-muted transition-colors duration-150 ease-standard hover:border-border-strong hover:bg-surface-sunken hover:text-text motion-reduce:transition-none disabled:cursor-not-allowed disabled:opacity-45"
+              className="inline-flex min-h-11 shrink-0 cursor-pointer items-center gap-1.5 rounded-full border border-border/85 bg-surface-sunken/70 px-3.5 text-xs font-medium whitespace-nowrap text-text shadow-2xs transition-colors duration-150 ease-standard hover:border-changed/45 hover:bg-surface-sunken active:scale-[0.98] motion-reduce:transition-none motion-reduce:active:scale-100 disabled:cursor-not-allowed disabled:opacity-45"
             >
-              <UserRound className="size-3.5 shrink-0 text-text-subtle" aria-hidden="true" />
+              <UserRound className="size-3.5 shrink-0 text-changed-text" aria-hidden="true" />
               <span>{tCaseExtra(locale, 'quick_replies.speak_human')}</span>
             </button>
           </div>
@@ -970,7 +1030,7 @@ export function ConversationPanel({
         <label htmlFor="guest-composer" className="sr-only">
           {t('guest.chat.composer_label')}
         </label>
-        <div className="flex items-end gap-1.5 rounded-[26px] border border-border-strong/80 bg-surface-sunken/55 p-1.5 shadow-2xs transition-[border-color,background-color,box-shadow] duration-150 ease-standard focus-within:border-focus focus-within:bg-surface-raised focus-within:ring-2 focus-within:ring-focus/15 motion-reduce:transition-none">
+        <div className="flex items-end gap-1.5 rounded-[26px] border border-border-strong/80 bg-surface-sunken/60 p-1.5 shadow-2xs transition-[border-color,background-color,box-shadow] duration-150 ease-standard focus-within:border-focus focus-within:bg-surface-raised focus-within:ring-2 focus-within:ring-focus/15 motion-reduce:transition-none">
           <button
             type="button"
             disabled={!canAttachMore}
@@ -979,11 +1039,11 @@ export function ConversationPanel({
             title={attachLabel}
             className={cn(
               'inline-flex size-11 shrink-0 cursor-pointer items-center justify-center rounded-full text-text-muted',
-              'transition-colors duration-150 ease-standard hover:bg-surface-sunken hover:text-text motion-reduce:transition-none',
+              'transition-colors duration-150 ease-standard hover:bg-surface-sunken hover:text-accent-text motion-reduce:transition-none',
               'disabled:cursor-not-allowed disabled:opacity-35',
             )}
           >
-            <ImagePlus className="size-4.5" aria-hidden="true" />
+            <Camera className="size-4.5" aria-hidden="true" />
           </button>
 
           <textarea

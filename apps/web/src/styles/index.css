@@ -2,89 +2,90 @@
 @import "tailwindcss";
 
 /*
- * Expose Apple Product Design System tokens (tokens.css) into Tailwind CSS 4 utility classes.
+ * Expose Obsidian Atelier / Atelier Alabaster design tokens (tokens.css) into Tailwind CSS 4 utility classes.
  * Light values below match tokens.css; unlayered :root, :root[data-theme="dark"], and
  * prefers-color-scheme rules in tokens.css override @layer theme at runtime without cycles.
  */
 @theme {
   /* Surfaces */
-  --color-surface: oklch(0.978 0.004 82);
-  --color-surface-raised: oklch(1 0 0);
-  --color-surface-sunken: oklch(0.952 0.006 80);
-  --color-sidebar: oklch(0.962 0.005 80);
-  --color-sidebar-border: oklch(0.895 0.007 80);
+  --color-surface: #faf9f6;
+  --color-surface-raised: #ffffff;
+  --color-surface-sunken: #f2f0eb;
+  --color-sidebar: #f5f4f0;
+  --color-sidebar-border: #e6e4df;
 
   /* Text */
-  --color-text: oklch(0.185 0.006 70);
-  --color-text-muted: oklch(0.475 0.008 70);
-  --color-text-subtle: oklch(0.53 0.008 70);
+  --color-text: #141413;
+  --color-text-muted: #575550;
+  --color-text-subtle: #66645f;
 
   /* Lines & focus */
-  --color-border: oklch(0.90 0.007 80);
-  --color-border-strong: oklch(0.81 0.009 78);
-  --color-focus: oklch(0.52 0.21 262);
+  --color-border: #e6e4df;
+  --color-border-strong: #cfccc4;
+  --color-focus: #2563eb;
 
   /* Accent */
-  --color-accent: oklch(0.52 0.21 262);
-  --color-accent-hover: oklch(0.47 0.21 262);
-  --color-accent-text: oklch(0.47 0.20 262);
-  --color-on-accent: oklch(1 0 0);
+  --color-accent: #2563eb;
+  --color-accent-hover: #1d4ed8;
+  --color-accent-text: #1d4ed8;
+  --color-on-accent: #ffffff;
 
   /* Board */
-  --color-board: oklch(0.96 0.005 80);
-  --color-board-raised: oklch(1 0 0);
-  --color-board-high: oklch(0.942 0.006 80);
-  --color-board-border: oklch(0.895 0.007 80);
-  --color-board-text: oklch(0.185 0.006 70);
-  --color-board-text-muted: oklch(0.48 0.008 70);
-  --color-signal: oklch(0.50 0.20 262);
-  --color-on-signal: oklch(1 0 0);
+  --color-board: #f5f4f0;
+  --color-board-raised: #ffffff;
+  --color-board-high: #ebe8e1;
+  --color-board-border: #e6e4df;
+  --color-board-text: #141413;
+  --color-board-text-muted: #575550;
+  --color-signal: #2563eb;
+  --color-on-signal: #ffffff;
 
   /* State: changed / alert */
-  --color-changed: oklch(0.64 0.175 48);
-  --color-changed-text: oklch(0.46 0.145 45);
-  --color-changed-tint: oklch(0.66 0.175 50 / 0.12);
-  --color-changed-on-board: oklch(0.48 0.155 46);
-  --color-changed-tint-board: oklch(0.66 0.175 50 / 0.10);
+  --color-changed: #f59e0b;
+  --color-changed-text: #b45309;
+  --color-changed-tint: rgba(245, 158, 11, 0.12);
+  --color-changed-on-board: #b45309;
+  --color-changed-tint-board: rgba(245, 158, 11, 0.11);
   --color-alert: var(--color-changed);
   --color-alert-text: var(--color-changed-text);
 
   /* State: success / waiting / blocked / human */
-  --color-success: oklch(0.47 0.145 158);
-  --color-success-tint: oklch(0.54 0.15 158 / 0.11);
-  --color-waiting: oklch(0.46 0.01 70);
-  --color-waiting-tint: oklch(0.948 0.006 80);
-  --color-blocked: oklch(0.22 0.01 260);
-  --color-on-blocked: oklch(1 0 0);
-  --color-human: oklch(0.185 0.008 260);
-  --color-on-human: oklch(0.985 0.002 80);
+  --color-success: #047857;
+  --color-success-tint: rgba(4, 120, 87, 0.10);
+  --color-waiting: #575550;
+  --color-waiting-tint: #f2f0eb;
+  --color-blocked: #1e212b;
+  --color-on-blocked: #ffffff;
+  --color-human: #141413;
+  --color-on-human: #faf9f6;
 
   /* Agent identities */
-  --color-agent-triage: oklch(0.50 0.20 302);
-  --color-agent-concierge: oklch(0.51 0.20 262);
-  --color-agent-operations: oklch(0.47 0.145 158);
-  --color-agent-stays: oklch(0.47 0.12 198);
-  --color-agent-compensation: oklch(0.51 0.20 8);
-  --color-agent-verifier: oklch(0.48 0.14 230);
-  --color-agent-sentinel: oklch(0.47 0.18 280);
-  --color-agent-triage-text: oklch(0.46 0.20 302);
-  --color-agent-concierge-text: oklch(0.46 0.20 262);
-  --color-agent-operations-text: oklch(0.43 0.145 158);
-  --color-agent-stays-text: oklch(0.43 0.12 198);
-  --color-agent-compensation-text: oklch(0.47 0.20 8);
-  --color-agent-verifier-text: oklch(0.44 0.14 230);
-  --color-agent-sentinel-text: oklch(0.44 0.18 280);
-  --color-on-agent: oklch(1 0 0);
+  --color-agent-triage: #7c3aed;
+  --color-agent-concierge: #2563eb;
+  --color-agent-operations: #059669;
+  --color-agent-stays: #0d9488;
+  --color-agent-compensation: #e11d48;
+  --color-agent-verifier: #0284c7;
+  --color-agent-sentinel: #4f46e5;
+  --color-agent-triage-text: #6d28d9;
+  --color-agent-concierge-text: #1d4ed8;
+  --color-agent-operations-text: #047857;
+  --color-agent-stays-text: #0f766e;
+  --color-agent-compensation-text: #be123c;
+  --color-agent-verifier-text: #0369a1;
+  --color-agent-sentinel-text: #4338ca;
+  --color-on-agent: #ffffff;
 
   /* Segmented controls */
-  --color-segmented-track: oklch(0.935 0.005 80);
-  --color-segmented-active: oklch(1 0 0);
+  --color-segmented-track: #ebe8e1;
+  --color-segmented-active: #ffffff;
 
   /* Fonts */
   --font-display: "Instrument Serif", Georgia, "Times New Roman", serif;
   --font-ui: "Plus Jakarta Sans", -apple-system, BlinkMacSystemFont, "Inter", system-ui, sans-serif;
   --font-board: "Plus Jakarta Sans", -apple-system, BlinkMacSystemFont, "Inter", system-ui, sans-serif;
   --font-code: "JetBrains Mono", "SF Mono", ui-monospace, Menlo, monospace;
+  --font-serif: var(--font-display);
   --font-sans: var(--font-ui);
   --font-mono: var(--font-code);
 
@@ -92,12 +93,12 @@
   --radius-xs: 6px;
   --radius-sm: 8px;
   --radius-md: 12px;
-  --radius-lg: 18px;
+  --radius-lg: 16px;
   --radius-pill: 999px;
 
   /* Shadows */
-  --shadow-raised: 0 1px 2px oklch(0 0 0 / 0.04), 0 8px 24px -10px oklch(0 0 0 / 0.08);
-  --shadow-lift: 0 4px 12px oklch(0 0 0 / 0.08), 0 20px 40px -12px oklch(0 0 0 / 0.18);
+  --shadow-raised: 0 1px 2px rgba(20, 20, 19, 0.04), 0 4px 14px -6px rgba(20, 20, 19, 0.07);
+  --shadow-lift: 0 2px 6px rgba(20, 20, 19, 0.06), 0 14px 32px -12px rgba(20, 20, 19, 0.14);
 
   /* Motion easings */
   --ease-out: cubic-bezier(0.16, 1, 0.3, 1);
@@ -158,6 +159,11 @@
 @layer utilities {
   .font-display {
     font-family: var(--font-display);
+    font-weight: 400;
+  }
+
+  .font-ui {
+    font-family: var(--font-ui);
   }
 
   .font-board {
@@ -165,50 +171,71 @@
   }
 
   .font-code {
+    font-family: var(--font-code);
     font-variant-numeric: tabular-nums;
+    font-feature-settings: "tnum" 1;
   }
 }
 
 @layer components {
-  /* Translucent frosted glass surface */
+  /* Crisp Obsidian Atelier sticky surface bar */
   .apple-glass {
-    background-color: color-mix(in oklch, var(--color-surface-raised) 82%, transparent);
-    backdrop-filter: saturate(180%) blur(20px);
-    -webkit-backdrop-filter: saturate(180%) blur(20px);
+    background-color: color-mix(in srgb, var(--color-surface) 92%, transparent);
+    backdrop-filter: blur(14px);
+    -webkit-backdrop-filter: blur(14px);
   }
 
-  /* Deep obsidian architectural brand showcase panel (used on split commercial login) */
-  .brand-showcase-panel {
-    background-color: oklch(0.115 0.014 265);
+  /* Subtle 32px architectural hairline grid for hero & showcase regions (theme-aware) */
+  .atelier-grid {
     background-image:
-      radial-gradient(ellipse 80% 65% at 12% 12%, oklch(0.45 0.19 262 / 0.24), transparent 62%),
-      radial-gradient(ellipse 60% 50% at 88% 88%, oklch(0.48 0.14 195 / 0.12), transparent 60%),
-      linear-gradient(to right, oklch(1 0 0 / 0.035) 1px, transparent 1px),
-      linear-gradient(to bottom, oklch(1 0 0 / 0.035) 1px, transparent 1px);
-    background-size: 100% 100%, 100% 100%, 44px 44px, 44px 44px;
-    color: oklch(0.965 0.004 80);
+      linear-gradient(to right, color-mix(in srgb, var(--color-border) 55%, transparent) 1px, transparent 1px),
+      linear-gradient(to bottom, color-mix(in srgb, var(--color-border) 55%, transparent) 1px, transparent 1px);
+    background-size: 32px 32px;
+  }
+
+  /* Deep Obsidian Atelier architectural brand showcase panel (split login left rail) */
+  .brand-showcase-panel {
+    background-color: #0b101b;
+    background-image:
+      linear-gradient(to right, rgba(55, 65, 90, 0.24) 1px, transparent 1px),
+      linear-gradient(to bottom, rgba(55, 65, 90, 0.24) 1px, transparent 1px);
+    background-size: 32px 32px;
+    border-right: 1px solid #232a3b;
+    color: #dde2f3;
   }
 
   .brand-showcase-card {
-    background-color: oklch(0.165 0.012 265 / 0.78);
-    border: 1px solid oklch(1 0 0 / 0.10);
-    backdrop-filter: blur(16px);
-    -webkit-backdrop-filter: blur(16px);
+    background-color: #161b28;
+    border: 1px solid #252c3f;
+    color: #dde2f3;
   }
 
   .brand-showcase-pill {
-    background-color: oklch(0.21 0.012 265 / 0.78);
-    border: 1px solid oklch(1 0 0 / 0.08);
+    background-color: #0e131f;
+    border: 1px solid #252c3f;
+    color: #dde2f3;
   }
 
-  /* Clean Apple hairline divider (replaces legacy perforated ticket notches) */
+  .brand-showcase-muted {
+    color: #a6aec5;
+  }
+
+  .brand-showcase-subtle {
+    color: #828ba4;
+  }
+
+  .brand-showcase-divider {
+    border-color: #252c3f;
+  }
+
+  /* Clean hairline divider */
   .pass-perforation {
     display: block;
     width: 100%;
-    border-top: 1px solid color-mix(in oklch, var(--color-border) 78%, transparent);
+    border-top: 1px solid var(--color-border);
   }
 
-  /* Apple iMessage 3-dot active typing / concierge thinking indicator (GPU opacity + transform only) */
+  /* 3-dot active typing / concierge thinking indicator (GPU opacity + transform only) */
   .apple-typing-dot {
     animation: apple-typing-bounce 1.25s var(--ease-standard) infinite;
   }

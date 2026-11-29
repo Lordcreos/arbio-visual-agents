@@ -3,13 +3,13 @@ import type { Role } from '@arbio/contracts';
 import {
   RedirectIfAuthenticated,
   RequireRole,
-  RoleHomeRedirect,
 } from '../auth/RouteGuards';
 import { AppShell } from '../components/AppShell';
 import { AuditBoardPage } from '../pages/AuditBoardPage';
 import { AuditCasePage } from '../pages/AuditCasePage';
 import { GuestCasePage } from '../pages/GuestCasePage';
 import { GuestHomePage } from '../pages/GuestHomePage';
+import { LandingPage } from '../pages/LandingPage';
 import { LoginPage } from '../pages/LoginPage';
 import { NotFoundPage } from '../pages/NotFoundPage';
 
@@ -19,7 +19,7 @@ const AUDIT_ROLES: readonly Role[] = ['auditor', 'admin'];
 export function AppRouter() {
   return (
     <Routes>
-      <Route path="/" element={<RoleHomeRedirect />} />
+      <Route path="/" element={<LandingPage />} />
 
       <Route element={<RedirectIfAuthenticated />}>
         <Route path="/login" element={<LoginPage />} />

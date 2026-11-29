@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { LayoutGroup, motion, useReducedMotion } from 'motion/react';
 import { Inbox } from 'lucide-react';
-import { KANBAN_COLUMNS, type CaseCard, type KanbanColumn } from '@arbio/contracts';
+import { KANBAN_COLUMNS, type ActionEvent, type CaseCard, type KanbanColumn } from '@arbio/contracts';
 import type { AgentKey } from '../lib/agents';
 import { useI18n } from '../../../i18n';
 import { cn } from '../../../lib/cn';
@@ -9,9 +9,10 @@ import { resolveIntlLocale } from '../../../lib/format';
 import { groupByColumn, type AgentCardLike } from '../lib/board-model';
 import { keys } from '../lib/labels';
 import { EXIT, INSTANT, SPRING_SETTLE } from '../lib/motion';
+import { ACTING_AGENT_STATUSES } from '../lib/presence-anchor';
 import { changeInfo, type TrackHistory } from '../lib/seen-store';
 import { BoardCard } from './BoardCard';
-import { PresenceOverlay } from './PresenceOverlay';
+import { PresenceOverlay, type PresenceTrail } from './PresenceOverlay';
 
 export interface BoardViewProps {
   readonly cases: readonly CaseCard[];
@@ -21,12 +22,23 @@ export interface BoardViewProps {
   readonly roster: readonly AgentKey[];
   readonly tracks: TrackHistory;
   readonly now: number;
+  /** Optional persisted org action events (used to attribute real cross-column card moves). */
+  readonly events?: readonly ActionEvent[];
   /** Optional agent currently hovered/focused in AgentStrip to spotlight on the board. */
   readonly spotlightAgentId?: AgentKey | null;
   /** Local filter/search signature: changing it skips ghost exit cards for filtered-out items. */
   readonly filterSignature?: string;
   readonly onSeen: (card: CaseCard) => void;
 }
+
+interface MovedCardNotice {
+  readonly agentId: AgentKey | null;
+  readonly action: string | null;
+  readonly expiresAt: number;
+}
+
+const MOVE_NOTICE_TTL_MS = 4500;
+const RECENT_TRAIL_TTL_MS = 120_000;
 
 interface ExitingCard {
   readonly id: string;
@@ -58,6 +70,7 @@ export function StagesView({
   roster,
   tracks,
   now,
+  events = [],
   spotlightAgentId = null,
   filterSignature = '',
   onSeen,
@@ -67,7 +80,10 @@ export function StagesView({
   const groups = groupByColumn(cases);
   const [lanesEl, setLanesEl] = useState<HTMLDivElement | null>(null);
   const [exiting, setExiting] = useState<readonly ExitingCard[]>([]);
+  const [movedNotices, setMovedNotices] = useState<Readonly<Record<string, MovedCardNotice>>>({});
   const laneRefs = useRef<Partial<Record<KanbanColumn, HTMLElement | null>>>({});
+  const prevAgentPresenceRef = useRef<Map<AgentKey, { caseId: string; action: string | null }>>(new Map());
+  const [recentOffTrails, setRecentOffTrails] = useState<readonly (PresenceTrail & { expiresAt: number })[]>([]);
 
   // Track previous snapshot to distinguish initial paint vs entering vs moved vs truly removed cards.
   const prevCardsRef = useRef<Map<string, CaseCard> | null>(null);
@@ -75,6 +91,26 @@ export function StagesView({
   const filterChanged = prevFilterRef.current !== filterSignature;
   const isFirstPaint = prevCardsRef.current === null;
   const prevCards = prevCardsRef.current ?? new Map<string, CaseCard>();
+
+  const agentById = new Map(agents.map((agent) => [agent.agentId, agent]));
+
+  // Resolve the real agent responsible for a persisted card move (live presence > latest event > open task).
+  const resolveMoverAgent = (card: CaseCard): { agentId: AgentKey | null; action: string | null } => {
+    const presentIds = presence.get(card.case.id) ?? [];
+    if (presentIds.length > 0) {
+      const id = presentIds[0]!;
+      return { agentId: id, action: agentById.get(id)?.currentAction ?? null };
+    }
+    const latestAgentEvent = [...events]
+      .filter((ev) => ev.caseId === card.case.id && ev.actor.type === 'agent')
+      .sort((a, b) => b.seq - a.seq)[0];
+    if (latestAgentEvent && latestAgentEvent.actor.type === 'agent') {
+      const id = latestAgentEvent.actor.agentId;
+      return { agentId: id, action: agentById.get(id)?.currentAction ?? null };
+    }
+    const taskAgent = card.openTasks.find((task) => task.assignedAgent !== null)?.assignedAgent ?? null;
+    return { agentId: taskAgent, action: taskAgent ? (agentById.get(taskAgent)?.currentAction ?? null) : null };
+  };
 
   const enteringIds = new Set<string>();
   const movedIds = new Set<string>();
@@ -95,35 +131,168 @@ export function StagesView({
 
     if (wasFilterChange) {
       setExiting([]);
+      setMovedNotices({});
       return;
     }
 
-    if (!prev || reduceMotion) return;
-    const removed: ExitingCard[] = [];
-    for (const [id, oldCard] of prev) {
-      if (!nextMap.has(id)) {
-        removed.push({
-          id,
-          reference: oldCard.case.reference,
-          category: oldCard.case.category,
-          column: oldCard.column,
+    if (!prev) return;
+
+    // Record transient 'Moved by <Agent>' notices for real persisted column changes.
+    const newlyMoved: Record<string, MovedCardNotice> = {};
+    const movedTimers: number[] = [];
+    for (const c of cases) {
+      const oldCard = prev.get(c.case.id);
+      if (oldCard && oldCard.column !== c.column) {
+        const mover = resolveMoverAgent(c);
+        newlyMoved[c.case.id] = {
+          agentId: mover.agentId,
+          action: mover.action,
+          expiresAt: Date.now() + MOVE_NOTICE_TTL_MS,
+        };
+      }
+    }
+    if (Object.keys(newlyMoved).length > 0) {
+      setMovedNotices((curr) => ({ ...curr, ...newlyMoved }));
+      const movedCaseIds = Object.keys(newlyMoved);
+      const timer = window.setTimeout(() => {
+        const cutoff = Date.now();
+        setMovedNotices((curr) => {
+          const next = { ...curr };
+          let changed = false;
+          for (const id of movedCaseIds) {
+            if (next[id] && next[id].expiresAt <= cutoff) {
+              delete next[id];
+              changed = true;
+            }
+          }
+          return changed ? next : curr;
+        });
+      }, MOVE_NOTICE_TTL_MS + 50);
+      movedTimers.push(timer);
+    }
+
+    if (!reduceMotion) {
+      const removed: ExitingCard[] = [];
+      for (const [id, oldCard] of prev) {
+        if (!nextMap.has(id)) {
+          removed.push({
+            id,
+            reference: oldCard.case.reference,
+            category: oldCard.case.category,
+            column: oldCard.column,
+          });
+        }
+      }
+      if (removed.length > 0) {
+        setExiting((curr) => [...curr.filter((e) => !removed.some((r) => r.id === e.id)), ...removed]);
+      }
+    }
+
+    return () => {
+      for (const timer of movedTimers) window.clearTimeout(timer);
+    };
+  }, [cases, filterSignature, reduceMotion]);
+
+  // Keep a short subtle trail when an acting agent transitions to idle/done on a visible card.
+  useEffect(() => {
+    const prev = prevAgentPresenceRef.current;
+    const nextActive = new Map<AgentKey, { caseId: string; action: string | null }>();
+    const newlyFinished: Array<PresenceTrail & { expiresAt: number }> = [];
+
+    for (const agent of agents) {
+      if (ACTING_AGENT_STATUSES.has(agent.status) && agent.currentCaseId) {
+        nextActive.set(agent.agentId, {
+          caseId: agent.currentCaseId,
+          action: agent.currentAction,
+        });
+      } else {
+        const was = prev.get(agent.agentId);
+        const caseId = agent.currentCaseId ?? was?.caseId ?? null;
+        if (was && caseId) {
+          newlyFinished.push({
+            agentId: agent.agentId,
+            caseId,
+            action: agent.currentAction ?? was.action,
+            mode: 'recent',
+            expiresAt: Date.now() + MOVE_NOTICE_TTL_MS,
+          });
+        }
+      }
+    }
+    prevAgentPresenceRef.current = nextActive;
+
+    if (newlyFinished.length === 0) return;
+    setRecentOffTrails((curr) => [
+      ...curr.filter((item) => !newlyFinished.some((n) => n.agentId === item.agentId)),
+      ...newlyFinished,
+    ]);
+    const timer = window.setTimeout(() => {
+      const cutoff = Date.now();
+      setRecentOffTrails((curr) => curr.filter((item) => item.expiresAt > cutoff));
+    }, MOVE_NOTICE_TTL_MS + 50);
+    return () => window.clearTimeout(timer);
+  }, [agents]);
+
+  // Build real presence trails: (1) agents that just moved a card, (2) agents that just finished,
+  // (3) 'done' agents still reporting a real currentCaseId on the board.
+  const trails: PresenceTrail[] = [];
+  const trailAgentSet = new Set<AgentKey>();
+  for (const [caseId, notice] of Object.entries(movedNotices)) {
+    if (notice.agentId && !trailAgentSet.has(notice.agentId)) {
+      trailAgentSet.add(notice.agentId);
+      trails.push({
+        agentId: notice.agentId,
+        caseId,
+        action: notice.action,
+        mode: 'moving',
+      });
+    }
+  }
+  for (const trail of recentOffTrails) {
+    if (!trailAgentSet.has(trail.agentId)) {
+      trailAgentSet.add(trail.agentId);
+      trails.push({
+        agentId: trail.agentId,
+        caseId: trail.caseId,
+        action: trail.action,
+        mode: 'recent',
+      });
+    }
+  }
+  const visibleCaseIds = new Set(cases.map((c) => c.case.id));
+  for (const agent of agents) {
+    if (
+      agent.status === 'done' &&
+      agent.currentCaseId &&
+      visibleCaseIds.has(agent.currentCaseId) &&
+      !trailAgentSet.has(agent.agentId)
+    ) {
+      const updatedMs = agent.updatedAt ? Date.parse(agent.updatedAt) : Number.NaN;
+      const recentlyUpdated = !Number.isFinite(updatedMs) || Math.abs(now - updatedMs) <= RECENT_TRAIL_TTL_MS;
+      if (recentlyUpdated) {
+        trailAgentSet.add(agent.agentId);
+        trails.push({
+          agentId: agent.agentId,
+          caseId: agent.currentCaseId,
+          action: agent.currentAction,
+          mode: 'recent',
         });
       }
     }
-    if (removed.length > 0) {
-      setExiting((curr) => [...curr.filter((e) => !removed.some((r) => r.id === e.id)), ...removed]);
-    }
-  }, [cases, filterSignature, reduceMotion]);
+  }
 
   const layoutVersion = [
     ...cases.map((c) => `${c.case.id}:${c.column}:${c.case.version}`),
-    ...agents.map((a) => `${a.agentId}:${a.status}:${a.currentCaseId ?? ''}:${a.targetRef ?? ''}`),
+    ...agents.map(
+      (a) => `${a.agentId}:${a.status}:${a.currentCaseId ?? ''}:${a.targetRef ?? ''}:${a.currentAction ?? ''}`,
+    ),
+    ...trails.map((tr) => `trail:${tr.agentId}:${tr.caseId}:${tr.mode}`),
   ].join('|');
 
   const count = (n: number) => new Intl.NumberFormat(resolveIntlLocale(locale)).format(n);
 
   return (
-    <div className="flex flex-col">
+    <div className="flex min-w-0 flex-col">
       {/* Mobile stage jump pills (360/390px horizontal snap navigation) */}
       <nav
         aria-label={t('audit.board.stage_tabs_label')}
@@ -159,125 +328,156 @@ export function StagesView({
 
       <LayoutGroup id="audit-board-stages">
         <div
-          ref={setLanesEl}
-          data-stages-grid
-          className={cn(
-            'audit-board-scroll relative grid snap-x snap-mandatory auto-cols-[84vw] grid-flow-col overflow-x-auto',
-            'md:snap-none md:grid-flow-row md:auto-cols-auto md:grid-cols-[repeat(5,minmax(156px,1fr))_minmax(108px,.72fr)]',
-          )}
+          data-stages-scroll
+          className="audit-board-scroll min-w-0 snap-x snap-mandatory overflow-x-auto pb-3 md:snap-none"
         >
-          {KANBAN_COLUMNS.map((column, index) => {
-            const headingId = `stage-${column}`;
-            const lane = groups[column];
-            const laneExiting = exiting.filter((e) => e.column === column);
-            const laneCount = count(lane.length);
-            const isResolved = column === 'resolved';
-            return (
-              <section
-                key={column}
-                ref={(node) => {
-                  laneRefs.current[column] = node;
-                }}
-                aria-labelledby={headingId}
-                data-column={column}
-                className={cn(
-                  'flex min-w-0 snap-start flex-col',
-                  index > 0 && 'border-l border-board-border/75',
-                  isResolved && 'bg-board-high/35',
-                )}
-              >
-                <h3 className="sticky top-0 z-[2] flex items-center justify-between gap-1.5 border-b border-board-border/80 bg-board/95 px-2.5 py-2.5 text-[12.5px] leading-none font-semibold tracking-[-0.01em] whitespace-nowrap text-board-text backdrop-blur-sm">
-                  <span className="flex min-w-0 items-center gap-1.5">
-                    <span
-                      aria-hidden="true"
-                      className={cn('size-2 shrink-0 rounded-full ring-2 ring-board', COLUMN_MARKER[column])}
-                    />
-                    <span
-                      id={headingId}
-                      className={cn('truncate', isResolved ? 'text-board-text-muted' : 'text-board-text')}
-                    >
-                      {t(keys.column(column))}
-                    </span>
-                  </span>
-                  <motion.span
-                    key={`${column}:${lane.length}`}
-                    initial={reduceMotion || isFirstPaint ? false : { scale: 0.9, opacity: 0.5 }}
-                    animate={{ scale: 1, opacity: 1 }}
-                    transition={reduceMotion ? INSTANT : SPRING_SETTLE}
-                    className={cn(
-                      'audit-cap-trim inline-flex min-w-[22px] shrink-0 items-center justify-center rounded-full px-1.5 py-1 font-code text-[11px] leading-none font-semibold tabular-nums',
-                      lane.length > 0 && !isResolved
-                        ? 'bg-board-raised text-board-text shadow-2xs ring-1 ring-board-border/80'
-                        : 'bg-board-high text-board-text-muted',
-                    )}
-                    aria-label={t('audit.board.stage_count', { count: lane.length })}
-                  >
-                    {laneCount}
-                  </motion.span>
-                </h3>
+          <div
+            ref={setLanesEl}
+            data-stages-grid
+            className="relative flex min-w-max items-start gap-3 p-3"
+          >
+            {KANBAN_COLUMNS.map((column) => {
+              const headingId = `stage-${column}`;
+              const lane = groups[column];
+              const laneExiting = exiting.filter((e) => e.column === column);
+              const laneCount = count(lane.length);
+              const isResolved = column === 'resolved';
+              const hasActiveLaneAgent = lane.some((card) => (presence.get(card.case.id)?.length ?? 0) > 0);
+              const hasPendingDecision = lane.some((card) => card.pendingReviewIds.length > 0);
 
-                <ol
+              return (
+                <section
+                  key={column}
+                  ref={(node) => {
+                    laneRefs.current[column] = node;
+                  }}
+                  aria-labelledby={headingId}
+                  data-column={column}
                   className={cn(
-                    'flex min-h-36 flex-col px-2 pb-5',
-                    isResolved ? 'gap-2.5 pt-3.5' : 'gap-7 pt-8',
+                    'flex w-[84vw] max-w-[300px] shrink-0 snap-start flex-col rounded-xl border sm:w-[280px]',
+                    hasPendingDecision && !isResolved
+                      ? 'border-changed/35 bg-board-high/45'
+                      : isResolved
+                        ? 'border-board-border/65 bg-board-high/25'
+                        : 'border-board-border/80 bg-board-high/45',
                   )}
                 >
-                  {lane.map((card) => (
-                    <BoardCard
-                      key={card.case.id}
-                      card={card}
-                      present={presence.get(card.case.id) ?? []}
-                      roster={roster}
-                      change={changeInfo(card, tracks)}
-                      now={now}
-                      entering={enteringIds.has(card.case.id)}
-                      moved={movedIds.has(card.case.id)}
-                      spotlightAgentId={spotlightAgentId}
-                      onSeen={onSeen}
-                    />
-                  ))}
-                  {laneExiting.map((item) => (
-                    <motion.li
-                      key={`exiting:${item.id}`}
-                      aria-hidden="true"
-                      data-exiting-card={item.id}
-                      initial={{ opacity: 1, scale: 1 }}
-                      animate={{ opacity: 0, scale: 0.96 }}
-                      transition={EXIT}
-                      onAnimationComplete={() =>
-                        setExiting((curr) => curr.filter((e) => e.id !== item.id))
-                      }
-                      className="pointer-events-none list-none rounded-xl border border-board-border bg-board-raised px-3 pt-3 pb-2.5 text-board-text"
-                    >
-                      <span className="font-code text-[11px] text-board-text-muted">{item.reference}</span>
-                      <p className="mt-0.5 text-[14px] leading-snug font-semibold">
-                        {t(keys.category(item.category))}
-                      </p>
-                    </motion.li>
-                  ))}
-                  {lane.length === 0 && laneExiting.length === 0 && (
-                    <li
+                  <h3 className="sticky top-0 z-[2] flex items-center justify-between gap-2 rounded-t-xl border-b border-board-border/75 bg-board/95 px-3 py-2.5 text-[12px] leading-none font-bold tracking-[0.03em] whitespace-nowrap uppercase backdrop-blur-sm">
+                    <span className="flex min-w-0 items-center gap-2">
+                      <span
+                        aria-hidden="true"
+                        className={cn(
+                          'size-2 shrink-0 rounded-full ring-2 ring-board motion-reduce:animate-none',
+                          COLUMN_MARKER[column],
+                          hasActiveLaneAgent && !isResolved && 'audit-live-dot',
+                        )}
+                      />
+                      <span
+                        id={headingId}
+                        className={cn(
+                          'truncate',
+                          hasPendingDecision && !isResolved
+                            ? 'text-changed-on-board'
+                            : isResolved
+                              ? 'text-board-text-muted'
+                              : 'text-board-text',
+                        )}
+                      >
+                        {t(keys.column(column))}
+                      </span>
+                    </span>
+                    <motion.span
+                      key={`${column}:${lane.length}`}
+                      initial={reduceMotion || isFirstPaint ? false : { scale: 0.9, opacity: 0.5 }}
+                      animate={{ scale: 1, opacity: 1 }}
+                      transition={reduceMotion ? INSTANT : SPRING_SETTLE}
                       className={cn(
-                        'flex flex-col items-center justify-center gap-1.5 rounded-xl border border-dashed border-board-border/80 bg-board-raised/35 px-2.5 py-5 text-center text-[12px] text-board-text-muted',
-                        !isResolved && '-mt-4',
+                        'audit-cap-trim inline-flex min-w-[24px] shrink-0 items-center justify-center rounded-full px-2 py-1 font-code text-[11px] leading-none font-semibold tabular-nums',
+                        hasPendingDecision && !isResolved
+                          ? 'border border-changed/35 bg-changed-tint-board text-changed-on-board'
+                          : lane.length > 0 && !isResolved
+                            ? 'bg-board-raised text-board-text shadow-2xs ring-1 ring-board-border/80'
+                            : 'bg-board-high text-board-text-muted',
                       )}
+                      aria-label={t('audit.board.stage_count', { count: lane.length })}
                     >
-                      <Inbox className="size-3.5 opacity-55" aria-hidden="true" />
-                      <span>{t('audit.board.stage_empty')}</span>
-                    </li>
-                  )}
-                </ol>
-              </section>
-            );
-          })}
+                      {laneCount}
+                    </motion.span>
+                  </h3>
 
-          <PresenceOverlay
-            container={lanesEl}
-            agents={agents}
-            roster={roster}
-            layoutVersion={layoutVersion}
-            spotlightAgentId={spotlightAgentId}
-          />
+                  <ol
+                    className={cn(
+                      'flex min-h-40 flex-col px-2.5 pb-4',
+                      isResolved ? 'gap-2.5 pt-3.5 opacity-90' : 'gap-7 pt-8',
+                    )}
+                  >
+                    {lane.map((card) => {
+                      const cardPresent = presence.get(card.case.id) ?? [];
+                      const cardPresentAgents = cardPresent
+                        .map((agentId) => agentById.get(agentId))
+                        .filter((agent): agent is AgentCardLike => agent !== undefined);
+
+                      return (
+                        <BoardCard
+                          key={card.case.id}
+                          card={card}
+                          present={cardPresent}
+                          presentAgents={cardPresentAgents}
+                          roster={roster}
+                          change={changeInfo(card, tracks)}
+                          now={now}
+                          entering={enteringIds.has(card.case.id)}
+                          moved={movedIds.has(card.case.id)}
+                          movedNotice={movedNotices[card.case.id] ?? null}
+                          spotlightAgentId={spotlightAgentId}
+                          onSeen={onSeen}
+                        />
+                      );
+                    })}
+                    {laneExiting.map((item) => (
+                      <motion.li
+                        key={`exiting:${item.id}`}
+                        aria-hidden="true"
+                        data-exiting-card={item.id}
+                        initial={{ opacity: 1, scale: 1 }}
+                        animate={{ opacity: 0, scale: 0.96 }}
+                        transition={EXIT}
+                        onAnimationComplete={() =>
+                          setExiting((curr) => curr.filter((e) => e.id !== item.id))
+                        }
+                        className="pointer-events-none list-none rounded-xl border border-board-border bg-board-raised px-3 pt-3 pb-2.5 text-board-text"
+                      >
+                        <span className="font-code text-[11px] text-board-text-muted">{item.reference}</span>
+                        <p className="mt-0.5 text-[14px] leading-snug font-semibold">
+                          {t(keys.category(item.category))}
+                        </p>
+                      </motion.li>
+                    ))}
+                    {lane.length === 0 && laneExiting.length === 0 && (
+                      <li
+                        className={cn(
+                          'flex flex-col items-center justify-center gap-1.5 rounded-xl border border-dashed border-board-border/80 bg-board-raised/35 px-3 py-6 text-center text-[12px] text-board-text-muted',
+                          !isResolved && '-mt-4',
+                        )}
+                      >
+                        <Inbox className="size-3.5 opacity-55" aria-hidden="true" />
+                        <span>{t('audit.board.stage_empty')}</span>
+                      </li>
+                    )}
+                  </ol>
+                </section>
+              );
+            })}
+
+            <PresenceOverlay
+              container={lanesEl}
+              agents={agents}
+              roster={roster}
+              trails={trails}
+              layoutVersion={layoutVersion}
+              spotlightAgentId={spotlightAgentId}
+            />
+          </div>
         </div>
       </LayoutGroup>
     </div>

@@ -167,24 +167,44 @@ export function AuditCaseScreen({ caseId }: { readonly caseId: string }) {
   const NoticeIcon = actions.notice ? NOTICE_ICON[actions.notice.tone] : null;
 
   const metaFields = [
-    { key: 'audit.case.guest_label', value: card.guestName, mono: false, Icon: User },
-    { key: 'audit.case.unit_label', value: card.unitName, mono: false, Icon: Building2 },
-    { key: 'audit.case.priority_label', value: t(keys.priority(c.priority)), mono: false, Icon: Flag },
-    { key: 'audit.case.status_label', value: t(keys.op(c.operationalStatus)), mono: false, Icon: Wrench },
-    { key: 'audit.case.commercial_label', value: t(keys.com(c.commercialStatus)), mono: false, Icon: Receipt },
+    { key: 'audit.case.guest_label', value: card.guestName, mono: false, tone: 'default' as const, Icon: User },
+    { key: 'audit.case.unit_label', value: card.unitName, mono: false, tone: 'default' as const, Icon: Building2 },
+    {
+      key: 'audit.case.priority_label',
+      value: t(keys.priority(c.priority)),
+      mono: false,
+      tone: c.priority === 'urgent' || c.priority === 'high' ? ('changed' as const) : ('default' as const),
+      Icon: Flag,
+    },
+    { key: 'audit.case.status_label', value: t(keys.op(c.operationalStatus)), mono: false, tone: 'default' as const, Icon: Wrench },
+    {
+      key: 'audit.case.commercial_label',
+      value: t(keys.com(c.commercialStatus)),
+      mono: false,
+      tone: c.commercialStatus === 'not_assessed' ? ('muted' as const) : ('default' as const),
+      Icon: Receipt,
+    },
     {
       key: 'audit.case.version_label',
       value: t('audit.case.version', { version: c.version }),
       mono: true,
+      tone: 'default' as const,
       Icon: GitCommitHorizontal,
     },
     {
       key: 'audit.case.created_label',
       value: formatDateTime(c.createdAt, locale),
       mono: true,
+      tone: 'default' as const,
       Icon: Clock,
     },
-    { key: 'audit.case.case_type_label', value: c.caseType ?? '—', mono: true, Icon: Tag },
+    {
+      key: 'audit.case.case_type_label',
+      value: c.caseType ?? '—',
+      mono: true,
+      tone: c.caseType ? ('accent' as const) : ('muted' as const),
+      Icon: Tag,
+    },
   ] as const;
 
   return (
@@ -206,7 +226,7 @@ export function AuditCaseScreen({ caseId }: { readonly caseId: string }) {
                 variant={
                   c.operationalStatus === 'resolved'
                     ? 'success'
-                    : c.operationalStatus === 'awaiting_review'
+                    : c.operationalStatus === 'awaiting_review' || c.operationalStatus === 'waiting_human'
                       ? 'changed'
                       : c.operationalStatus.startsWith('waiting')
                         ? 'waiting'
@@ -214,20 +234,33 @@ export function AuditCaseScreen({ caseId }: { readonly caseId: string }) {
                 }
                 className="py-1 text-xs"
               >
-                {t(keys.op(c.operationalStatus))}
+                <span
+                  aria-hidden="true"
+                  className={cn(
+                    'size-1.5 shrink-0 rounded-full',
+                    c.operationalStatus === 'resolved'
+                      ? 'bg-success'
+                      : c.operationalStatus === 'awaiting_review' || c.operationalStatus === 'waiting_human'
+                        ? 'bg-changed'
+                        : 'bg-accent',
+                  )}
+                />
+                <span>{t(keys.op(c.operationalStatus))}</span>
               </Badge>
               {slaPillLabel && (
                 <span
                   className={cn(
-                    'inline-flex items-center gap-1.5 rounded-full px-3 py-1 font-code text-xs leading-none font-semibold tabular-nums',
-                    overdue ? 'bg-blocked text-on-blocked' : 'bg-signal text-on-signal',
+                    'inline-flex items-center gap-1.5 rounded-full border px-3 py-1 font-code text-xs leading-none font-semibold tabular-nums',
+                    overdue
+                      ? 'border-transparent bg-blocked text-on-blocked'
+                      : 'border-changed/35 bg-changed-tint text-changed-text',
                   )}
                 >
                   <span
                     aria-hidden="true"
                     className={cn(
-                      'size-1.5 shrink-0 rounded-full',
-                      overdue ? 'bg-on-blocked' : 'audit-live-dot bg-on-signal',
+                      'size-1.5 shrink-0 rounded-full motion-reduce:animate-none',
+                      overdue ? 'bg-on-blocked' : 'audit-live-dot bg-changed',
                     )}
                   />
                   <Clock className="size-3 shrink-0" aria-hidden="true" />
@@ -262,9 +295,14 @@ export function AuditCaseScreen({ caseId }: { readonly caseId: string }) {
                 >
                   <CategoryIcon className="size-5" />
                 </span>
-                <h1 className="min-w-0 text-[24px] leading-[1.18] font-semibold tracking-[-0.025em] text-text">
-                  {t(keys.category(c.category))}
-                </h1>
+                <div className="flex min-w-0 flex-col gap-0.5">
+                  <span className="text-[11px] font-semibold tracking-[0.05em] text-text-muted uppercase">
+                    {tx('case.overview_eyebrow')}
+                  </span>
+                  <h1 className="min-w-0 text-[24px] leading-[1.18] font-semibold tracking-[-0.025em] text-text">
+                    {t(keys.category(c.category))}
+                  </h1>
+                </div>
               </div>
 
               <div className="flex shrink-0 flex-wrap items-center gap-2">
@@ -291,20 +329,27 @@ export function AuditCaseScreen({ caseId }: { readonly caseId: string }) {
               </div>
             </div>
 
-            {/* Structured 4-Column Bento Metadata Grid */}
+            {/* Structured 4×2 Bento Metadata Grid */}
             <dl className="grid grid-cols-2 gap-x-5 gap-y-4 rounded-xl border border-border/75 bg-surface-sunken/55 p-4 text-sm sm:grid-cols-4">
-              {metaFields.map(({ key, value, mono, Icon }) => (
+              {metaFields.map(({ key, value, mono, tone, Icon }) => (
                 <div key={key} className="min-w-0">
-                  <dt className="inline-flex max-w-full items-center gap-1.5 text-[11.5px] font-medium text-text-muted">
-                    <Icon className="size-3.5 shrink-0 text-text-subtle" aria-hidden="true" />
+                  <dt className="inline-flex max-w-full items-center gap-1.5 text-[10.5px] font-semibold tracking-[0.04em] text-text-muted uppercase">
+                    <Icon className="size-3 shrink-0 text-text-subtle" aria-hidden="true" />
                     <span className="truncate">{t(key)}</span>
                   </dt>
                   <dd
                     className={cn(
-                      'mt-1 truncate text-text',
+                      'mt-1 truncate',
                       mono
                         ? 'font-code text-[13px] font-medium tabular-nums'
                         : 'text-[14.5px] font-semibold tracking-[-0.01em]',
+                      tone === 'changed'
+                        ? 'text-changed-text'
+                        : tone === 'accent'
+                          ? 'text-accent-text'
+                          : tone === 'muted'
+                            ? 'text-text-muted'
+                            : 'text-text',
                     )}
                     title={typeof value === 'string' ? value : undefined}
                   >
@@ -314,16 +359,17 @@ export function AuditCaseScreen({ caseId }: { readonly caseId: string }) {
               ))}
             </dl>
 
-            {/* Bottom SLA & Triage Telemetry Strip */}
-            <div className="flex flex-col gap-3 rounded-xl border border-border/70 bg-surface-sunken/40 px-4 py-3.5 sm:flex-row sm:items-start sm:gap-6">
+            {/* Recessed Triage Policy Telemetry Box */}
+            <div className="flex flex-col gap-3 rounded-xl border border-border/80 bg-surface-sunken/65 px-4 py-3.5 sm:flex-row sm:items-start sm:gap-6">
               <div className="flex min-w-0 flex-1 flex-col gap-1.5">
-                <p className="inline-flex items-center gap-1.5 text-[11.5px] font-semibold text-text-muted">
+                <p className="inline-flex items-center gap-1.5 text-[11px] font-semibold tracking-[0.04em] text-text-muted uppercase">
+                  <span aria-hidden="true" className="size-1.5 rounded-full bg-success" />
                   <Activity className="size-3.5 shrink-0 text-accent-text" aria-hidden="true" />
                   <span>{t('audit.triage.label')}</span>
                 </p>
                 <TriageInfo card={card} now={now} surface="paper" detailed />
               </div>
-              <div className="min-w-0 border-t border-border/70 pt-3 empty:hidden sm:w-68 sm:shrink-0 sm:border-t-0 sm:border-l sm:pt-0 sm:pl-6">
+              <div className="min-w-0 border-t border-border/70 pt-3 empty:hidden sm:w-72 sm:shrink-0 sm:border-t-0 sm:border-l sm:pt-0 sm:pl-6">
                 <HandlingTimer card={card} now={now} surface="paper" detailed />
               </div>
             </div>
@@ -387,7 +433,7 @@ export function AuditCaseScreen({ caseId }: { readonly caseId: string }) {
             )}
             <PhotoEvidencePanel evidence={evidence} />
             <EscalatePanel pending={actions.pending} onEscalate={actions.escalate} />
-            <Transcript messages={data.messages} />
+            <Transcript messages={data.messages} lockedComposer={!human} />
             {pastReviews.length > 0 && (
               <section aria-labelledby="past-reviews" className="flex flex-col gap-3.5">
                 <h2

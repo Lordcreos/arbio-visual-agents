@@ -52,8 +52,7 @@ export function TakeControlButton({
       onClick={onTake}
       className={cn(
         'min-h-11',
-        prominent &&
-          'border-transparent bg-human px-4 text-on-human shadow-2xs hover:bg-human/90',
+        prominent && 'px-4.5 shadow-raised',
       )}
     >
       <Icon className="size-4 shrink-0" aria-hidden="true" />
@@ -285,7 +284,7 @@ export function EscalatePanel({
           <div className="flex min-w-0 items-center gap-2.5">
             <span
               aria-hidden="true"
-              className="flex size-8 shrink-0 items-center justify-center rounded-lg border border-border/80 bg-surface-sunken/70 text-text-muted"
+              className="flex size-8 shrink-0 items-center justify-center rounded-lg border border-changed/30 bg-changed-tint text-changed-text"
             >
               <ArrowUpRight className="size-4" />
             </span>

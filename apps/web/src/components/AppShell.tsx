@@ -9,7 +9,7 @@ import {
   UserCheck,
   X,
 } from 'lucide-react';
-import { AGENT_IDS, ROLE_HOME, type Role } from '@arbio/contracts';
+import { AGENT_REGISTRY, ROLE_HOME, type AgentId, type Role } from '@arbio/contracts';
 import { useAuth } from '../auth/AuthProvider';
 import { useI18n } from '../i18n';
 import { cn } from '../lib/cn';
@@ -30,15 +30,15 @@ const ROLE_LABEL_KEYS: Readonly<Record<Role, 'roles.guest' | 'roles.auditor' | '
   admin: 'roles.admin',
 };
 
-const AGENT_DOT_COLORS: readonly string[] = [
-  'bg-agent-triage',
-  'bg-agent-concierge',
-  'bg-agent-operations',
-  'bg-agent-stays',
-  'bg-agent-compensation',
-  'bg-agent-verifier',
-  'bg-agent-sentinel',
-];
+const AGENT_DOT_COLORS: Readonly<Record<AgentId, string>> = {
+  triage: 'bg-agent-triage',
+  concierge: 'bg-agent-concierge',
+  operations: 'bg-agent-operations',
+  stays: 'bg-agent-stays',
+  compensation: 'bg-agent-compensation',
+  verifier: 'bg-agent-verifier',
+  sentinel: 'bg-agent-sentinel',
+};
 
 function initialsFromName(displayName: string): string {
   const parts = displayName.trim().split(/\s+/).filter(Boolean);
@@ -53,17 +53,17 @@ function initialsFromName(displayName: string): string {
 export function BrandMark({ size = 'md' }: { readonly size?: 'sm' | 'md' | 'lg' }) {
   const boxClass =
     size === 'lg'
-      ? 'size-12 rounded-[14px]'
+      ? 'size-11 rounded-xl'
       : size === 'sm'
-        ? 'size-7 rounded-[8px]'
+        ? 'size-7 rounded-lg'
         : 'size-8 rounded-[9px]';
-  const svgClass = size === 'lg' ? 'size-7' : size === 'sm' ? 'size-[18px]' : 'size-5';
+  const svgClass = size === 'lg' ? 'size-6' : size === 'sm' ? 'size-[18px]' : 'size-5';
 
   return (
     <span
       aria-hidden="true"
       className={cn(
-        'flex shrink-0 items-center justify-center bg-accent text-on-accent shadow-[0_1px_2px_oklch(0_0_0/0.16),0_1px_0_oklch(1_0_0/0.22)_inset]',
+        'flex shrink-0 items-center justify-center border border-accent-hover/50 bg-accent text-on-accent',
         boxClass,
       )}
     >
@@ -133,38 +133,38 @@ export function AppShell() {
 
   const navLinkClass = (active: boolean) =>
     cn(
-      'flex min-h-10 items-center gap-2.5 rounded-xl px-3 text-[13.5px] font-medium tracking-[-0.01em] transition-colors duration-150 ease-standard motion-reduce:transition-none',
+      'flex min-h-11 items-center gap-2.5 rounded-[10px] border px-3 text-[13px] font-medium tracking-[-0.01em] transition-colors duration-150 ease-standard motion-reduce:transition-none',
       active
-        ? 'bg-accent text-on-accent font-semibold shadow-2xs'
-        : 'text-text-muted hover:bg-surface-sunken/85 hover:text-text',
+        ? 'border-accent-hover/40 bg-accent font-semibold text-on-accent'
+        : 'border-transparent text-text-muted hover:border-border hover:bg-surface-raised hover:text-text',
     );
 
-  // ── Auditor & Admin Operations Workspace: Real Linear/Attio Left Navigation Sidebar ──
+  // ── Auditor & Admin Operations Workspace: Obsidian Atelier 220px Sidebar ──
   if (isAuditRoute) {
     return (
       <TooltipProvider delayDuration={200}>
         <div className="flex min-h-dvh bg-surface text-text">
           <a
             href="#main-content"
-            className="sr-only focus:not-sr-only focus:fixed focus:top-2 focus:left-2 focus:z-50 focus:inline-flex focus:min-h-11 focus:items-center focus:rounded-xl focus:bg-accent focus:px-4 focus:py-2 focus:text-sm focus:font-semibold focus:text-on-accent"
+            className="sr-only focus:not-sr-only focus:fixed focus:top-2 focus:left-2 focus:z-50 focus:inline-flex focus:min-h-11 focus:items-center focus:rounded-[10px] focus:bg-accent focus:px-4 focus:py-2 focus:text-sm focus:font-semibold focus:text-on-accent"
           >
             {t('app.skip_to_content')}
           </a>
 
-          {/* Desktop Enterprise Left Sidebar (Linear / Attio style) */}
-          <aside className="sticky top-0 hidden h-dvh w-[236px] shrink-0 flex-col border-r border-sidebar-border bg-sidebar lg:flex">
+          {/* Desktop Operations Left Sidebar (220px fixed rail, zero horizontal overflow) */}
+          <aside className="sticky top-0 hidden h-dvh w-[220px] shrink-0 flex-col overflow-x-hidden border-r border-sidebar-border bg-sidebar lg:flex">
             {/* Brand & Workspace Lockup */}
-            <div className="flex h-16 items-center gap-2.5 border-b border-sidebar-border/80 px-4">
+            <div className="flex h-16 shrink-0 items-center border-b border-sidebar-border px-3">
               <Link
                 to={homePath}
-                className="flex min-w-0 items-center gap-2.5 rounded-xl py-1 transition-opacity duration-150 hover:opacity-85"
+                className="flex min-h-11 min-w-0 flex-1 items-center gap-2.5 rounded-[10px] px-1 transition-opacity duration-150 hover:opacity-85"
               >
-                <BrandMark size="md" />
+                <BrandMark size="sm" />
                 <div className="flex min-w-0 flex-col">
-                  <span className="truncate text-[14px] leading-tight font-semibold tracking-[-0.02em] text-text">
+                  <span className="truncate text-[13.5px] leading-tight font-semibold tracking-[-0.015em] text-text">
                     {t('app.name')}
                   </span>
-                  <span className="truncate font-code text-[10.5px] leading-tight font-medium text-text-subtle">
+                  <span className="truncate font-code text-[10px] leading-tight font-medium tracking-[0.04em] text-text-subtle uppercase">
                     {t('nav.workspace_label')}
                   </span>
                 </div>
@@ -174,10 +174,10 @@ export function AppShell() {
             {/* Primary Navigation */}
             <nav
               aria-label={t('nav.primary_label')}
-              className="flex flex-1 flex-col gap-5 overflow-y-auto px-3 py-4"
+              className="flex min-w-0 flex-1 flex-col gap-5 overflow-x-hidden overflow-y-auto px-3 py-4"
             >
-              <div className="flex flex-col gap-1">
-                <p className="px-3 pb-1 font-code text-[10.5px] font-semibold tracking-[0.06em] text-text-subtle uppercase">
+              <div className="flex min-w-0 flex-col gap-1">
+                <p className="px-3 pb-1 font-code text-[10px] font-semibold tracking-[0.06em] text-text-subtle uppercase">
                   {t('nav.workspace_label')}
                 </p>
                 <Link to="/audit" className={navLinkClass(location.pathname.startsWith('/audit'))}>
@@ -192,22 +192,29 @@ export function AppShell() {
                 )}
               </div>
 
-              {/* Compact 7-Agent Fleet Status Indicator */}
-              <div className="mt-auto rounded-xl border border-border/80 bg-surface-raised/80 p-3 shadow-2xs">
-                <div className="flex items-center justify-between gap-2">
-                  <span className="text-[11.5px] font-semibold text-text">
+              {/* Compact 7-Agent Fleet Indicator (strictly bounded inside 220px rail) */}
+              <div className="mt-auto min-w-0 overflow-hidden rounded-xl border border-border bg-surface-raised p-2.5">
+                <div className="flex min-w-0 items-center justify-between gap-2">
+                  <span className="truncate text-[11.5px] font-semibold text-text">
                     {t('audit.board.agents_heading')}
                   </span>
-                  <span className="inline-flex items-center gap-1.5 rounded-full bg-success-tint px-2 py-0.5 font-code text-[10.5px] font-semibold text-success tabular-nums">
+                  <span className="inline-flex shrink-0 items-center gap-1.5 rounded-full border border-success/30 bg-success-tint px-2 py-0.5 font-code text-[10.5px] font-semibold text-success tabular-nums">
                     <span className="size-1.5 rounded-full bg-success" aria-hidden="true" />
-                    {AGENT_IDS.length}
+                    {AGENT_REGISTRY.length}
                   </span>
                 </div>
-                <div className="mt-2.5 flex items-center gap-1.5" aria-hidden="true">
-                  {AGENT_DOT_COLORS.map((dotClass, idx) => (
+                <div
+                  className="mt-2.5 flex max-w-full flex-wrap items-center justify-between gap-1.5 rounded-lg border border-border bg-surface-sunken px-2.5 py-2"
+                  aria-hidden="true"
+                >
+                  {AGENT_REGISTRY.map((agent) => (
                     <span
-                      key={idx}
-                      className={cn('size-2 rounded-full ring-1 ring-surface-raised', dotClass)}
+                      key={agent.id}
+                      title={agent.code}
+                      className={cn(
+                        'size-2 shrink-0 rounded-full',
+                        AGENT_DOT_COLORS[agent.id],
+                      )}
                     />
                   ))}
                 </div>
@@ -215,26 +222,26 @@ export function AppShell() {
             </nav>
 
             {/* Sidebar Footer: Preferences & Account Card */}
-            <div className="flex flex-col gap-2.5 border-t border-sidebar-border/80 p-3">
+            <div className="flex min-w-0 shrink-0 flex-col gap-2.5 border-t border-sidebar-border p-3">
               <ShellPreferences compact />
 
               {me && (
-                <div className="flex items-center justify-between gap-2 rounded-xl border border-border/80 bg-surface-raised px-2.5 py-2 shadow-2xs">
+                <div className="flex min-w-0 items-center justify-between gap-1.5 rounded-xl border border-border bg-surface-raised py-1 pr-1 pl-2.5">
                   <div
-                    className="flex min-w-0 items-center gap-2.5"
+                    className="flex min-w-0 items-center gap-2"
                     aria-label={t('app.signed_in_as', { name: me.displayName, role: roleLabel })}
                   >
                     <span
                       aria-hidden="true"
-                      className="flex size-8 shrink-0 items-center justify-center rounded-full bg-surface-sunken text-[11px] font-semibold text-text ring-1 ring-border"
+                      className="flex size-7 shrink-0 items-center justify-center rounded-full border border-border bg-surface-sunken font-code text-[10px] font-semibold text-text"
                     >
                       {initials}
                     </span>
                     <div className="flex min-w-0 flex-col">
-                      <span className="truncate text-[12.5px] leading-tight font-semibold text-text">
+                      <span className="truncate text-[12px] leading-tight font-semibold text-text">
                         {me.displayName}
                       </span>
-                      <span className="truncate text-[11px] leading-tight text-text-muted">
+                      <span className="truncate text-[10.5px] leading-tight text-text-muted">
                         {roleLabel}
                       </span>
                     </div>
@@ -244,7 +251,7 @@ export function AppShell() {
                     onClick={() => void handleSignOut()}
                     aria-label={t('app.sign_out')}
                     title={t('app.sign_out')}
-                    className="inline-flex size-9 shrink-0 cursor-pointer items-center justify-center rounded-lg text-text-muted transition-colors duration-150 hover:bg-surface-sunken hover:text-text"
+                    className="inline-flex size-11 shrink-0 cursor-pointer items-center justify-center rounded-[10px] text-text-muted transition-colors duration-150 hover:bg-board-high hover:text-text"
                   >
                     <LogOut className="size-4" aria-hidden="true" />
                   </button>
@@ -256,9 +263,9 @@ export function AppShell() {
           {/* Main Content Column */}
           <div className="flex min-w-0 flex-1 flex-col">
             {/* Mobile & Tablet Top Bar (hidden on desktop where Sidebar is mounted) */}
-            <header className="apple-glass sticky top-0 z-30 border-b border-border/75 lg:hidden">
-              <div className="relative flex h-14 items-center justify-between gap-3 px-4 sm:px-6">
-                <Link to={homePath} className="flex min-w-0 items-center gap-2.5">
+            <header className="apple-glass sticky top-0 z-30 border-b border-border lg:hidden">
+              <div className="relative flex h-16 items-center justify-between gap-3 px-4 sm:px-6">
+                <Link to={homePath} className="flex min-h-11 min-w-0 items-center gap-2.5">
                   <BrandMark size="sm" />
                   <span className="truncate text-[15px] font-semibold tracking-[-0.02em] text-text">
                     {t('app.name')}
@@ -272,7 +279,7 @@ export function AppShell() {
                   aria-controls="shell-mobile-menu"
                   aria-label={t(menuOpen ? 'app.menu_close' : 'app.menu_open')}
                   onClick={() => setMenuOpen((open) => !open)}
-                  className="inline-flex min-h-11 min-w-11 shrink-0 cursor-pointer items-center justify-center gap-2 rounded-xl border border-border bg-surface-raised px-3 text-sm font-medium text-text shadow-2xs"
+                  className="inline-flex min-h-11 min-w-11 shrink-0 cursor-pointer items-center justify-center gap-2 rounded-[10px] border border-border bg-surface-raised px-3 text-sm font-medium text-text"
                 >
                   {menuOpen ? <X className="size-4" aria-hidden="true" /> : <Menu className="size-4" aria-hidden="true" />}
                   <span>{t('app.menu')}</span>
@@ -283,18 +290,32 @@ export function AppShell() {
                   id="shell-mobile-menu"
                   className={cn(
                     menuOpen ? 'flex' : 'hidden',
-                    'absolute inset-x-4 top-[calc(100%+8px)] z-40 flex-col gap-3 rounded-2xl border border-border bg-surface-raised p-4 shadow-lift',
+                    'absolute inset-x-4 top-[calc(100%+8px)] z-40 flex-col gap-3 rounded-2xl border border-border-strong bg-surface-raised p-4 shadow-lift',
                   )}
                 >
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <ShellPreferences />
+                  <nav aria-label={t('nav.primary_label')} className="flex flex-col gap-1">
+                    <Link to="/audit" className={navLinkClass(location.pathname.startsWith('/audit'))}>
+                      <LayoutGrid className="size-4 shrink-0" aria-hidden="true" />
+                      <span className="truncate">{t('nav.audit_board')}</span>
+                    </Link>
+                    {me?.role === 'admin' && (
+                      <Link to="/guest" className={navLinkClass(isGuestRoute)}>
+                        <Sparkles className="size-4 shrink-0" aria-hidden="true" />
+                        <span className="truncate">{t('nav.guest_home')}</span>
+                      </Link>
+                    )}
+                  </nav>
+
+                  <div className="border-t border-border pt-3">
+                    <ShellPreferences compact />
                   </div>
+
                   {me && (
-                    <div className="flex items-center justify-between gap-3 border-t border-border/75 pt-3">
+                    <div className="flex items-center justify-between gap-3 border-t border-border pt-3">
                       <div className="flex min-w-0 items-center gap-2.5">
                         <span
                           aria-hidden="true"
-                          className="flex size-8 shrink-0 items-center justify-center rounded-full bg-surface-sunken text-xs font-semibold text-text"
+                          className="flex size-8 shrink-0 items-center justify-center rounded-full border border-border bg-surface-sunken font-code text-xs font-semibold text-text"
                         >
                           {initials}
                         </span>
@@ -306,7 +327,7 @@ export function AppShell() {
                       <button
                         type="button"
                         onClick={() => void handleSignOut()}
-                        className="inline-flex min-h-11 shrink-0 cursor-pointer items-center gap-1.5 rounded-xl border border-border bg-surface-sunken/70 px-3.5 text-sm font-medium text-text"
+                        className="inline-flex min-h-11 shrink-0 cursor-pointer items-center gap-1.5 rounded-[10px] border border-border bg-surface-sunken px-3.5 text-sm font-medium text-text hover:border-border-strong"
                       >
                         <LogOut className="size-4" aria-hidden="true" />
                         {t('app.sign_out')}
@@ -330,23 +351,23 @@ export function AppShell() {
     );
   }
 
-  // ── Guest Luxury Concierge Shell: Serene Editorial Floating Header ──
+  // ── Guest Luxury Concierge Shell: Serene Editorial Top Header ──
   return (
     <TooltipProvider delayDuration={200}>
       <div className="flex min-h-dvh flex-col bg-surface text-text">
         <a
           href="#main-content"
-          className="sr-only focus:not-sr-only focus:fixed focus:top-2 focus:left-2 focus:z-50 focus:inline-flex focus:min-h-11 focus:items-center focus:rounded-xl focus:bg-accent focus:px-4 focus:py-2 focus:text-sm focus:font-semibold focus:text-on-accent"
+          className="sr-only focus:not-sr-only focus:fixed focus:top-2 focus:left-2 focus:z-50 focus:inline-flex focus:min-h-11 focus:items-center focus:rounded-[10px] focus:bg-accent focus:px-4 focus:py-2 focus:text-sm focus:font-semibold focus:text-on-accent"
         >
           {t('app.skip_to_content')}
         </a>
 
-        <header className="apple-glass sticky top-0 z-30 border-b border-border/70">
+        <header className="apple-glass sticky top-0 z-30 border-b border-border">
           <div className="relative mx-auto flex h-16 w-full max-w-[1220px] items-center justify-between gap-3 px-4 sm:px-6">
             <div className="flex min-w-0 items-center gap-3">
               <Link
                 to={homePath}
-                className="flex min-w-0 items-center gap-2.5 rounded-xl py-1 transition-opacity duration-150 hover:opacity-85"
+                className="flex min-h-11 min-w-0 items-center gap-2.5 rounded-[10px] py-1 transition-opacity duration-150 hover:opacity-85"
               >
                 <BrandMark size="md" />
                 <span className="truncate text-[15px] font-semibold tracking-[-0.02em] text-text">
@@ -359,16 +380,18 @@ export function AppShell() {
               <nav aria-label={t('nav.primary_label')} className="hidden items-center gap-1 sm:flex">
                 <Link
                   to="/guest"
-                  className="inline-flex items-center gap-1.5 rounded-full border border-border/80 bg-surface-sunken/80 px-3 py-1 text-[12px] font-medium text-text-muted transition-colors hover:text-text"
+                  className="inline-flex min-h-11 items-center rounded-[10px]"
                 >
-                  <span className="size-1.5 rounded-full bg-success" aria-hidden="true" />
-                  {t('nav.concierge_badge')}
+                  <span className="inline-flex items-center gap-1.5 rounded-full border border-success/30 bg-success-tint px-3 py-1 text-[12px] font-medium text-success transition-colors hover:border-success/50">
+                    <span className="size-1.5 rounded-full bg-success" aria-hidden="true" />
+                    {t('nav.concierge_badge')}
+                  </span>
                 </Link>
               </nav>
             </div>
 
-            {/* Desktop Controls: Globe Dropdown + Single Moon/Sun Toggle + Avatar Menu */}
-            <div className="hidden items-center gap-2 sm:flex">
+            {/* Desktop Controls: Globe Dropdown + Theme Toggle + Account Menu (≥44px tap targets) */}
+            <div className="hidden shrink-0 items-center gap-2 sm:flex">
               <ShellPreferences />
 
               {me && (
@@ -377,11 +400,11 @@ export function AppShell() {
                     <button
                       type="button"
                       aria-label={t('app.signed_in_as', { name: me.displayName, role: roleLabel })}
-                      className="inline-flex min-h-9 cursor-pointer items-center gap-2 rounded-xl border border-border/80 bg-surface-raised py-1 pr-2.5 pl-1.5 text-left shadow-2xs transition-colors duration-150 hover:border-border-strong hover:bg-surface-sunken/70"
+                      className="inline-flex min-h-11 cursor-pointer items-center gap-2 rounded-[10px] border border-border bg-surface-raised py-1 pr-3 pl-2 text-left transition-colors duration-150 hover:border-border-strong hover:bg-board-high"
                     >
                       <span
                         aria-hidden="true"
-                        className="flex size-7 shrink-0 items-center justify-center rounded-lg bg-surface-sunken text-[11px] font-semibold text-text"
+                        className="flex size-7 shrink-0 items-center justify-center rounded-full border border-accent-hover/40 bg-accent font-code text-[10.5px] font-semibold text-on-accent"
                       >
                         {initials}
                       </span>
@@ -414,7 +437,7 @@ export function AppShell() {
               aria-controls="guest-mobile-menu"
               aria-label={t(menuOpen ? 'app.menu_close' : 'app.menu_open')}
               onClick={() => setMenuOpen((open) => !open)}
-              className="inline-flex min-h-11 min-w-11 shrink-0 cursor-pointer items-center justify-center gap-2 rounded-xl border border-border bg-surface-raised px-3 text-sm font-medium text-text shadow-2xs sm:hidden"
+              className="inline-flex min-h-11 min-w-11 shrink-0 cursor-pointer items-center justify-center gap-2 rounded-[10px] border border-border bg-surface-raised px-3 text-sm font-medium text-text sm:hidden"
             >
               {menuOpen ? <X className="size-4" aria-hidden="true" /> : <Menu className="size-4" aria-hidden="true" />}
               <span>{t('app.menu')}</span>
@@ -425,16 +448,16 @@ export function AppShell() {
               id="guest-mobile-menu"
               className={cn(
                 menuOpen ? 'flex' : 'hidden',
-                'absolute inset-x-4 top-[calc(100%+8px)] z-40 flex-col gap-3 rounded-2xl border border-border bg-surface-raised p-4 shadow-lift sm:hidden',
+                'absolute inset-x-4 top-[calc(100%+8px)] z-40 flex-col gap-3 rounded-2xl border border-border-strong bg-surface-raised p-4 shadow-lift sm:hidden',
               )}
             >
               <ShellPreferences compact />
               {me && (
-                <div className="flex items-center justify-between gap-3 border-t border-border/75 pt-3">
+                <div className="flex items-center justify-between gap-3 border-t border-border pt-3">
                   <div className="flex min-w-0 items-center gap-2.5">
                     <span
                       aria-hidden="true"
-                      className="flex size-8 shrink-0 items-center justify-center rounded-full bg-surface-sunken text-xs font-semibold text-text"
+                      className="flex size-8 shrink-0 items-center justify-center rounded-full border border-accent-hover/40 bg-accent font-code text-xs font-semibold text-on-accent"
                     >
                       {initials}
                     </span>
@@ -449,7 +472,7 @@ export function AppShell() {
                   <button
                     type="button"
                     onClick={() => void handleSignOut()}
-                    className="inline-flex min-h-11 shrink-0 cursor-pointer items-center gap-1.5 rounded-xl border border-border bg-surface-sunken/70 px-3.5 text-sm font-medium text-text"
+                    className="inline-flex min-h-11 shrink-0 cursor-pointer items-center gap-1.5 rounded-[10px] border border-border bg-surface-sunken px-3.5 text-sm font-medium text-text hover:border-border-strong"
                   >
                     <LogOut className="size-4" aria-hidden="true" />
                     {t('app.sign_out')}

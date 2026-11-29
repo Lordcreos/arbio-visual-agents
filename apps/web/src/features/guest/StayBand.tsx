@@ -49,8 +49,9 @@ export interface StayBandProps {
 }
 
 /**
- * Active Stay Hero Banner displaying verified residence facts, live dates pill,
- * prominent "Get help" Concierge CTA, and calm amber "Urgent or unsafe?" escape button.
+ * Active Stay Hero Banner (Obsidian Atelier polish) displaying verified residence facts,
+ * live stay dates & open cases badges, prominent cobalt "Get help" primary CTA, and calm
+ * amber "Urgent or unsafe?" button. Never invents door codes or access credentials.
  */
 export function StayBand({
   guestName,
@@ -72,26 +73,21 @@ export function StayBand({
   return (
     <section
       aria-label={t('guest.pass.stay')}
-      className="relative overflow-hidden rounded-2xl border border-border bg-surface-raised py-5 pr-5 pl-6 text-text shadow-raised sm:py-6 sm:pr-6 sm:pl-7"
+      className="relative overflow-hidden rounded-2xl border border-border bg-surface-raised py-5 pr-5 pl-6 text-text shadow-raised sm:py-6 sm:pr-7 sm:pl-8"
     >
       {/* Crisp vertical architectural accent bar on the left edge */}
       <span
         aria-hidden="true"
-        className="pointer-events-none absolute inset-y-4 left-0 w-1 rounded-r-full bg-accent"
+        className="pointer-events-none absolute inset-y-4 left-0 w-[3px] rounded-r-full bg-accent"
       />
 
-      <div className="flex flex-col gap-5 lg:flex-row lg:items-center lg:justify-between lg:gap-6">
-        <div className="flex min-w-0 flex-col gap-2">
+      <div className="flex flex-col gap-5 lg:flex-row lg:items-center lg:justify-between lg:gap-8">
+        <div className="flex min-w-0 flex-col gap-2.5">
+          {/* Verified stay metadata & badges */}
           <div className="flex flex-wrap items-center gap-2">
-            {guestName && (
-              <span className="truncate text-[13.5px] font-semibold tracking-[-0.01em] text-text-muted">
-                {guestName}
-              </span>
-            )}
-
             <Badge
               variant={lifecycle.live ? 'success' : 'default'}
-              className="gap-1.5 px-2.5 py-0.5 font-code text-[11.5px] font-medium tabular-nums"
+              className="gap-1.5 px-2.5 py-1 font-code text-[11.5px] font-medium tabular-nums"
             >
               {lifecycle.live && (
                 <span className="relative flex size-1.5 shrink-0" aria-hidden="true">
@@ -100,21 +96,31 @@ export function StayBand({
                 </span>
               )}
               <span>{lifecycle.label}</span>
-              <span aria-hidden="true" className="opacity-60">
+              <span aria-hidden="true" className="opacity-55">
                 ·
               </span>
               <span>{stayDates}</span>
             </Badge>
 
             {openCaseCount > 0 && (
-              <Badge variant="accent" className="px-2.5 py-0.5 font-code text-[11.5px] font-semibold tabular-nums">
+              <Badge
+                variant="accent"
+                className="px-2.5 py-1 font-code text-[11.5px] font-semibold tabular-nums"
+              >
                 {openCasesLabel}
               </Badge>
             )}
+
+            {guestName && (
+              <span className="inline-flex min-w-0 items-center truncate rounded-full border border-border bg-surface-sunken/70 px-2.5 py-0.5 text-[12px] font-medium text-text-muted">
+                {guestName}
+              </span>
+            )}
           </div>
 
-          <div className="flex min-w-0 flex-wrap items-baseline gap-x-3 gap-y-1">
-            <h1 className="font-display text-[30px] leading-[1.08] font-normal tracking-[-0.015em] text-text sm:text-[38px]">
+          {/* Editorial Instrument Serif residence title + verified city */}
+          <div className="flex min-w-0 flex-wrap items-baseline gap-x-3.5 gap-y-1">
+            <h1 className="font-display text-[32px] leading-[1.06] font-normal tracking-[-0.015em] text-text sm:text-[40px]">
               {reservation.unitName}
             </h1>
             {reservation.city && (
@@ -126,11 +132,12 @@ export function StayBand({
           </div>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2.5 sm:gap-3">
+        {/* Primary Cobalt & Calm Amber Actions */}
+        <div className="flex flex-col gap-2.5 sm:flex-row sm:flex-wrap sm:items-center sm:gap-3 lg:shrink-0">
           {onGetHelp && (
             <Button
               variant="primary"
-              className="min-h-12 flex-1 px-5 text-[14.5px] sm:flex-initial"
+              className="min-h-12 w-full px-5 text-[14.5px] sm:w-auto"
               onClick={onGetHelp}
             >
               <LifeBuoy aria-hidden="true" className="size-4.5 shrink-0" />
@@ -141,7 +148,7 @@ export function StayBand({
           {onUrgentHelp ? (
             <Button
               variant="urgent"
-              className="min-h-12 flex-1 px-4 text-[13.5px] sm:flex-initial"
+              className="min-h-12 w-full px-4 text-[13.5px] sm:w-auto"
               onClick={onUrgentHelp}
             >
               <AlertIcon className="size-4 shrink-0" />
@@ -150,7 +157,7 @@ export function StayBand({
           ) : (
             <a
               href={urgentHref}
-              className="inline-flex min-h-12 shrink-0 items-center justify-center gap-2 rounded-xl border border-changed/35 bg-changed-tint px-4 py-2 text-[13.5px] font-semibold tracking-[-0.01em] text-changed-text transition-[border-color,background-color] duration-150 ease-standard hover:border-changed/55 hover:bg-changed/18 motion-reduce:transition-none"
+              className="inline-flex min-h-12 w-full shrink-0 items-center justify-center gap-2 rounded-xl border border-changed/35 bg-changed-tint px-4 py-2 text-[13.5px] font-semibold tracking-[-0.01em] text-changed-text transition-[border-color,background-color] duration-150 ease-standard hover:border-changed/55 hover:bg-changed/18 motion-reduce:transition-none sm:w-auto"
             >
               <AlertIcon className="size-4 shrink-0" />
               <span>{t('guest.intake.urgent_title')}</span>

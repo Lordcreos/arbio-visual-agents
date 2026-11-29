@@ -174,7 +174,7 @@ export function AgentStrip({
                         {isWorking && (
                           <span
                             aria-hidden="true"
-                            className="audit-live-dot absolute -top-0.5 -right-0.5 size-2 rounded-full bg-success ring-[1.5px] ring-surface-raised"
+                            className="audit-live-dot absolute -top-0.5 -right-0.5 size-2 rounded-full bg-success ring-[1.5px] ring-surface-raised motion-reduce:animate-none"
                           />
                         )}
                       </span>
@@ -203,7 +203,7 @@ export function AgentStrip({
                       </motion.span>
 
                       {ref && (
-                        <span className="audit-cap-trim shrink-0 rounded-md border border-border/70 bg-surface-sunken px-1.5 py-0.5 font-code text-[10px] leading-none font-semibold text-text tabular-nums">
+                        <span className="audit-cap-trim shrink-0 rounded-md border border-border/70 bg-surface-sunken px-1.5 py-0.5 font-code text-[10px] leading-none font-semibold text-accent-text tabular-nums">
                           {ref}
                         </span>
                       )}

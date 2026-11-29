@@ -1,8 +1,36 @@
-import type { Dispatch, ReactNode, RefObject } from 'react';
-import type { Channel, GuestCatalog, IntakeQuestion } from '@arbio/contracts';
+import type { ComponentType, Dispatch, ReactNode, RefObject } from 'react';
+import {
+  Bug,
+  CalendarPlus,
+  CalendarX,
+  Car,
+  Clock,
+  CloudRain,
+  CreditCard,
+  DoorOpen,
+  Droplets,
+  FileText,
+  Gauge,
+  Hammer,
+  HelpCircle,
+  KeyRound,
+  Lock,
+  PackagePlus,
+  PawPrint,
+  Receipt,
+  ShieldAlert,
+  Sparkles,
+  Thermometer,
+  Volume2,
+  Wifi,
+  WifiOff,
+  Wrench,
+  Zap,
+  type LucideProps,
+} from 'lucide-react';
+import type { Channel, GuestCatalog, IntakeCategory, IntakeQuestion } from '@arbio/contracts';
 import { Badge } from '../../../components/ui/badge';
 import { Button } from '../../../components/ui/Button';
-import { Card } from '../../../components/ui/card';
 import { TextField } from '../../../components/ui/Field';
 import { OptionPill } from '../../../components/ui/OptionPill';
 import { Separator } from '../../../components/ui/separator';
@@ -12,11 +40,9 @@ import { labelFor } from '../guest-labels';
 import {
   AlertIcon,
   ArrowRightIcon,
-  ArrowUpRightIcon,
   CategoryIcon,
   ChatIcon,
   CheckIcon,
-  ChevronIcon,
   PhoneIcon,
   ShieldAlertIcon,
 } from './CategoryIcon';
@@ -31,6 +57,63 @@ import {
 
 const FREE_TEXT_MAX = 2000;
 const TEXT_ANSWER_MAX = 500;
+
+const SUBCATEGORY_ICONS: Readonly<Record<string, ComponentType<LucideProps>>> = {
+  hot_water: Droplets,
+  heating_ac: Thermometer,
+  power_water: Zap,
+  appliance: Wrench,
+  mould_damp: CloudRain,
+  pests: Bug,
+  safety_device: ShieldAlert,
+  not_cleaned: Sparkles,
+  incomplete_cleaning: Sparkles,
+  missing_linen: Sparkles,
+  compensation_claim: CreditCard,
+  duplicate_charge: CreditCard,
+  payment_declined: CreditCard,
+  deposit: Receipt,
+  invoice_receipt: FileText,
+  cannot_enter: Lock,
+  code_not_working: KeyRound,
+  missing_instructions: FileText,
+  connected_no_internet: WifiOff,
+  no_network: WifiOff,
+  wrong_password: Wifi,
+  slow: Gauge,
+  late_checkout: Clock,
+  early_checkin: Clock,
+  extend_stay: CalendarPlus,
+  change_cancel: CalendarX,
+  pets: PawPrint,
+  parking: Car,
+  neighbours: Volume2,
+  outside_noise: Volume2,
+  building_disturbance: Hammer,
+  item_request: PackagePlus,
+  double_booking: DoorOpen,
+  info_request: HelpCircle,
+  other: HelpCircle,
+};
+
+function SubcategoryIcon({
+  subcategoryId,
+  categoryId,
+  className,
+}: {
+  readonly subcategoryId: string;
+  readonly categoryId: IntakeCategory | null;
+  readonly className?: string;
+}) {
+  const Icon = SUBCATEGORY_ICONS[subcategoryId];
+  if (Icon) {
+    return <Icon aria-hidden="true" strokeWidth={1.75} className={className ?? 'size-4.5'} />;
+  }
+  if (categoryId) {
+    return <CategoryIcon category={categoryId} className={className ?? 'size-4.5'} />;
+  }
+  return <HelpCircle aria-hidden="true" strokeWidth={1.75} className={className ?? 'size-4.5'} />;
+}
 
 /** Human-readable answer for the summary sheet. */
 export function formatAnswer(
@@ -49,28 +132,38 @@ export function formatAnswer(
 }
 
 export interface StepHeadingProps {
+  readonly eyebrow?: string;
   readonly title: string;
   readonly lead?: string;
   readonly headingRef: RefObject<HTMLHeadingElement | null>;
 }
 
-/** Editorial Instrument Serif hospitality heading paired with serene lead copy. */
-export function StepHeading({ title, lead, headingRef }: StepHeadingProps) {
+/** Editorial Instrument Serif heading paired with cobalt step eyebrow and serene lead copy. */
+export function StepHeading({ eyebrow, title, lead, headingRef }: StepHeadingProps) {
   return (
-    <div className="flex flex-col gap-2">
+    <div className="flex flex-col gap-1.5">
+      {eyebrow && (
+        <span className="font-code text-[11px] font-semibold tracking-[0.06em] text-accent-text uppercase">
+          {eyebrow}
+        </span>
+      )}
       <h1
         ref={headingRef}
         tabIndex={-1}
-        className="font-display text-[36px] leading-[1.08] font-normal tracking-[-0.015em] text-balance text-text outline-none sm:text-[42px]"
+        className="font-display text-[28px] leading-[1.1] font-normal tracking-[-0.015em] text-balance text-text outline-none sm:text-[34px]"
       >
         {title}
       </h1>
-      {lead && <p className="max-w-[56ch] text-[15px] leading-relaxed text-pretty text-text-muted sm:text-[16px]">{lead}</p>}
+      {lead && (
+        <p className="max-w-[56ch] text-[14px] leading-relaxed text-pretty text-text-muted sm:text-[14.5px]">
+          {lead}
+        </p>
+      )}
     </div>
   );
 }
 
-/** Luxury Bento category tile for the 4-col desktop / 2-col mobile grid with high-contrast dark & light edges. */
+/** Stitch 3 option card: left icon + clear label + right radio/check circle, cobalt selection tint. */
 function CategoryCard({
   title,
   hint,
@@ -88,56 +181,61 @@ function CategoryCard({
     <button
       type="button"
       onClick={onClick}
+      aria-pressed={selected}
       aria-current={selected ? 'true' : undefined}
       className={cn(
-        'group relative flex min-h-[140px] w-full cursor-pointer flex-col justify-between rounded-2xl p-4 text-left sm:p-5',
+        'group flex min-h-[76px] w-full cursor-pointer items-center justify-between gap-3 rounded-xl border p-3.5 text-left sm:p-4',
         'transition-[border-color,background-color,box-shadow,transform] duration-150 ease-standard',
-        'hover:-translate-y-0.5 active:scale-[0.985] motion-reduce:transition-none motion-reduce:hover:translate-y-0 motion-reduce:active:scale-100',
+        'active:scale-[0.99] motion-reduce:transition-none motion-reduce:active:scale-100',
         selected
-          ? 'border border-accent bg-surface-raised shadow-raised ring-2 ring-accent/25'
-          : 'border border-border bg-surface-raised shadow-raised hover:border-border-strong hover:bg-surface-sunken/35 hover:shadow-lift',
+          ? 'border-accent bg-accent/12 text-text ring-1 ring-accent/35'
+          : 'border-border bg-surface/65 text-text hover:border-border-strong hover:bg-surface-sunken/70',
       )}
     >
-      <div className="flex w-full items-start justify-between gap-2">
+      <span className="flex min-w-0 items-center gap-3">
         <span
+          aria-hidden="true"
           className={cn(
-            'inline-flex size-10 shrink-0 items-center justify-center rounded-xl border transition-colors duration-150 ease-standard motion-reduce:transition-none',
+            'inline-flex size-9 shrink-0 items-center justify-center rounded-lg border transition-colors duration-150 motion-reduce:transition-none',
             selected
-              ? 'border-transparent bg-accent text-on-accent shadow-2xs'
-              : 'border-border bg-surface-sunken text-accent-text group-hover:border-accent/40 group-hover:bg-accent/15',
+              ? 'border-accent/40 bg-accent/15 text-accent-text'
+              : 'border-border bg-surface-sunken text-text-muted group-hover:border-border-strong group-hover:text-accent-text',
           )}
         >
           {icon}
         </span>
-        {selected ? (
-          <span
-            aria-hidden="true"
-            className="inline-flex size-5 shrink-0 items-center justify-center rounded-full bg-accent text-on-accent"
-          >
-            <CheckIcon className="size-3" />
+        <span className="flex min-w-0 flex-col gap-0.5">
+          <span className="text-[14.5px] leading-snug font-semibold tracking-[-0.01em] break-words text-text">
+            {title}
           </span>
-        ) : (
-          <ArrowUpRightIcon className="size-4 shrink-0 text-text-muted opacity-65 transition-[opacity,transform,color] duration-150 ease-standard group-hover:translate-x-0.5 group-hover:-translate-y-0.5 group-hover:text-accent-text group-hover:opacity-100 motion-reduce:transition-none" />
-        )}
-      </div>
-
-      <span className="mt-4 flex min-w-0 flex-col gap-1.5">
-        <span className="text-[15.5px] leading-snug font-semibold tracking-[-0.015em] break-words text-text">
-          {title}
+          {hint && <span className="line-clamp-1 text-[12.5px] leading-snug text-text-muted">{hint}</span>}
         </span>
-        {hint && <span className="line-clamp-2 text-[13px] leading-snug text-text-muted">{hint}</span>}
+      </span>
+
+      <span
+        aria-hidden="true"
+        className={cn(
+          'inline-flex size-5 shrink-0 items-center justify-center rounded-full border transition-colors duration-150 motion-reduce:transition-none',
+          selected
+            ? 'border-accent bg-accent text-on-accent'
+            : 'border-border-strong bg-transparent group-hover:border-accent/60',
+        )}
+      >
+        {selected && <CheckIcon className="size-3" />}
       </span>
     </button>
   );
 }
 
-/** Tactile grouped choice row used for subcategories: >=56px tap target, crisp selection state. */
+/** Stitch 3 subcategory option card: left issue icon + clear label + right radio/check circle. */
 function ChoiceCard({
   title,
+  icon,
   selected,
   onClick,
 }: {
   readonly title: string;
+  readonly icon: ReactNode;
   readonly selected?: boolean;
   readonly onClick: () => void;
 }) {
@@ -145,31 +243,45 @@ function ChoiceCard({
     <button
       type="button"
       onClick={onClick}
+      aria-pressed={Boolean(selected)}
       aria-current={selected ? 'true' : undefined}
       className={cn(
-        'group flex min-h-14 w-full cursor-pointer items-center justify-between gap-3 rounded-xl px-4 py-3 text-left',
+        'group flex min-h-14 w-full cursor-pointer items-center justify-between gap-3 rounded-xl border px-4 py-3.5 text-left',
         'transition-[border-color,background-color,box-shadow,transform] duration-150 ease-standard',
         'active:scale-[0.99] motion-reduce:transition-none motion-reduce:active:scale-100',
         selected
-          ? 'border border-accent bg-accent/10 text-text ring-2 ring-accent/25'
-          : 'border border-border bg-surface-raised text-text hover:border-border-strong hover:bg-surface-sunken/70',
+          ? 'border-accent bg-accent/12 text-text ring-1 ring-accent/35'
+          : 'border-border bg-surface/65 text-text hover:border-border-strong hover:bg-surface-sunken/70',
       )}
     >
       <span className="flex min-w-0 items-center gap-3">
         <span
           aria-hidden="true"
           className={cn(
-            'inline-flex size-5 shrink-0 items-center justify-center rounded-full border-[1.5px] transition-colors duration-150 motion-reduce:transition-none',
-            selected ? 'border-accent bg-accent text-on-accent' : 'border-border-strong bg-surface-raised',
+            'inline-flex size-8 shrink-0 items-center justify-center rounded-lg transition-colors duration-150 motion-reduce:transition-none',
+            selected
+              ? 'bg-accent/15 text-accent-text'
+              : 'bg-surface-sunken/80 text-text-muted group-hover:text-text',
           )}
         >
-          {selected && <CheckIcon className="size-3" />}
+          {icon}
         </span>
-        <span className="text-[15px] leading-snug font-semibold tracking-[-0.01em] break-words text-text">
+        <span className="text-[14.5px] leading-snug font-semibold tracking-[-0.01em] break-words text-text">
           {title}
         </span>
       </span>
-      <ChevronIcon className="size-4 shrink-0 text-text-muted transition-transform duration-150 group-hover:translate-x-0.5 motion-reduce:transition-none" />
+
+      <span
+        aria-hidden="true"
+        className={cn(
+          'inline-flex size-5 shrink-0 items-center justify-center rounded-full border transition-colors duration-150 motion-reduce:transition-none',
+          selected
+            ? 'border-accent bg-accent text-on-accent'
+            : 'border-border-strong bg-transparent group-hover:border-accent/60',
+        )}
+      >
+        {selected && <CheckIcon className="size-3" />}
+      </span>
     </button>
   );
 }
@@ -185,13 +297,13 @@ export function CategoryStep({
 }) {
   const i18n = useI18n();
   return (
-    <ul className="grid grid-cols-2 gap-3.5 @min-[640px]:grid-cols-4">
+    <ul className="grid grid-cols-1 gap-3 sm:grid-cols-2">
       {catalog.categories.map((category) => (
         <li key={category.id} className="min-w-0">
           <CategoryCard
             title={labelFor(i18n, category.labelKey) ?? category.id}
             hint={labelFor(i18n, `guest.intake.category_hint.${category.id}`)}
-            icon={<CategoryIcon category={category.id} className="size-5" />}
+            icon={<CategoryIcon category={category.id} className="size-4.5" />}
             selected={state.category === category.id}
             onClick={() => dispatch({ type: 'select_category', category: category.id })}
           />
@@ -212,22 +324,35 @@ export function SubcategoryStep({
 }) {
   const i18n = useI18n();
   const category = findCategory(catalog, state.category);
+  const subcategories = category?.subcategories ?? [];
+  const hasOddTail = subcategories.length % 2 === 1;
+
   return (
-    <Card className="flex flex-col gap-4 p-4 sm:p-6">
-      <ul className="grid grid-cols-1 gap-2.5 @min-[520px]:grid-cols-2">
-        {(category?.subcategories ?? []).map((sub) => (
-          <li key={sub.id} className="min-w-0">
-            <ChoiceCard
-              title={labelFor(i18n, sub.labelKey) ?? sub.id}
-              selected={state.subcategory === sub.id}
-              onClick={() => dispatch({ type: 'select_subcategory', subcategory: sub.id })}
-            />
-          </li>
-        ))}
+    <div className="flex flex-col gap-3.5">
+      <ul className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+        {subcategories.map((sub, index) => {
+          const spanFull = hasOddTail && index === subcategories.length - 1;
+          return (
+            <li key={sub.id} className={cn('min-w-0', spanFull && 'sm:col-span-2')}>
+              <ChoiceCard
+                title={labelFor(i18n, sub.labelKey) ?? sub.id}
+                icon={
+                  <SubcategoryIcon
+                    subcategoryId={sub.id}
+                    categoryId={state.category}
+                    className="size-4.5"
+                  />
+                }
+                selected={state.subcategory === sub.id}
+                onClick={() => dispatch({ type: 'select_subcategory', subcategory: sub.id })}
+              />
+            </li>
+          );
+        })}
       </ul>
-      <Separator />
+
       <NotSureButton dispatch={dispatch} />
-    </Card>
+    </div>
   );
 }
 
@@ -274,11 +399,11 @@ function QuestionField({
   const groupId = `q-${question.id}`;
   return (
     <fieldset className="flex flex-col gap-3" aria-describedby={question.type === 'multi' ? `${groupId}-hint` : undefined}>
-      <legend className="mb-1.5 text-[16px] leading-snug font-semibold tracking-[-0.015em] text-text sm:text-[17px]">
+      <legend className="mb-1 text-[15.5px] leading-snug font-semibold tracking-[-0.015em] text-text sm:text-[16px]">
         {label}
       </legend>
       {question.type === 'multi' && (
-        <p id={`${groupId}-hint`} className="-mt-1 text-sm text-text-muted">
+        <p id={`${groupId}-hint`} className="-mt-1 text-xs text-text-muted">
           {t('guest.intake.multi_hint')}
         </p>
       )}
@@ -329,18 +454,19 @@ export function QuestionsStep({
   const { t } = useI18n();
   const sub = findSubcategory(catalog, state.category, state.subcategory);
   return (
-    <Card className="flex flex-col gap-6 p-5 sm:p-6">
+    <div className="flex flex-col gap-5 rounded-xl border border-border bg-surface/65 p-4 sm:p-5">
       {(sub?.questions ?? []).map((question) => (
         <QuestionField key={question.id} question={question} value={state.answers[question.id]} dispatch={dispatch} />
       ))}
       <Separator />
-      <div className="flex flex-wrap items-center gap-3">
-        <Button className="w-full sm:w-auto" onClick={() => dispatch({ type: 'questions_done' })}>
-          {t('guest.intake.continue')}
-        </Button>
+      <div className="flex flex-wrap items-center justify-between gap-3">
         <NotSureButton dispatch={dispatch} />
+        <Button className="min-h-11 w-full sm:w-auto" onClick={() => dispatch({ type: 'questions_done' })}>
+          <span>{t('guest.intake.continue')}</span>
+          <ArrowRightIcon className="size-4 shrink-0" />
+        </Button>
       </div>
-    </Card>
+    </div>
   );
 }
 
@@ -357,9 +483,9 @@ function SummaryRow({
 }) {
   const { t } = useI18n();
   return (
-    <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1 py-3.5">
+    <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1 py-3">
       <dt className="w-full text-xs font-medium text-text-muted">{label}</dt>
-      <dd className="min-w-0 flex-1 text-[16px] leading-snug font-semibold tracking-[-0.015em] break-words text-text">
+      <dd className="min-w-0 flex-1 text-[15px] leading-snug font-semibold tracking-[-0.015em] break-words text-text">
         {value ?? <span className="text-text-subtle">—</span>}
       </dd>
       {step && (
@@ -399,8 +525,8 @@ export function CheckStep({
   const answered = (sub?.questions ?? []).filter((question) => state.answers[question.id] !== undefined);
 
   return (
-    <Card className="flex flex-col gap-6 p-5 sm:p-6">
-      <dl className="divide-y divide-border/75 rounded-xl border border-border/80 bg-surface-sunken/50 px-4">
+    <div className="flex flex-col gap-5 rounded-xl border border-border bg-surface/65 p-4 sm:p-5">
+      <dl className="divide-y divide-border/75 rounded-xl border border-border bg-surface-raised px-4">
         <SummaryRow
           label={t('guest.pass.issue')}
           value={category ? labelFor(i18n, category.labelKey) : null}
@@ -424,7 +550,7 @@ export function CheckStep({
             dispatch={dispatch}
           />
         ))}
-        <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1 py-3.5">
+        <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1 py-3">
           <dt className="w-full text-xs font-medium text-text-muted">{t('guest.intake.summary.urgency')}</dt>
           <dd className="min-w-0 flex-1">
             {state.urgent ? (
@@ -433,7 +559,7 @@ export function CheckStep({
                 {t('guest.intake.summary.urgent')}
               </Badge>
             ) : (
-              <span className="text-[16px] leading-snug font-semibold tracking-[-0.015em] text-text">
+              <span className="text-[15px] leading-snug font-semibold tracking-[-0.015em] text-text">
                 {t('guest.intake.summary.normal')}
               </span>
             )}
@@ -454,7 +580,7 @@ export function CheckStep({
       </dl>
 
       {state.partial && (
-        <p className="rounded-xl border border-border/80 bg-surface-sunken/65 px-4 py-3 text-sm text-text-muted">
+        <p className="rounded-xl border border-border bg-surface-raised px-4 py-3 text-sm text-text-muted">
           {t('guest.intake.summary.partial')}
         </p>
       )}
@@ -467,12 +593,13 @@ export function CheckStep({
         onChange={(text) => dispatch({ type: 'set_free_text', text })}
       />
 
-      <div className="flex flex-wrap items-center gap-3 pt-1">
-        <Button className="w-full sm:w-auto" onClick={onConfirm} disabled={saving} aria-busy={saving || undefined}>
-          {saving ? t('guest.intake.saving') : t('guest.intake.confirm')}
+      <div className="flex flex-wrap items-center justify-end gap-3 pt-1">
+        <Button className="min-h-11 w-full sm:w-auto" onClick={onConfirm} disabled={saving} aria-busy={saving || undefined}>
+          <span>{saving ? t('guest.intake.saving') : t('guest.intake.confirm')}</span>
+          <ArrowRightIcon className="size-4 shrink-0" />
         </Button>
       </div>
-    </Card>
+    </div>
   );
 }
 
@@ -504,7 +631,7 @@ export function ChannelStep({
   ];
 
   return (
-    <div className="grid grid-cols-1 gap-4 @min-[560px]:grid-cols-2">
+    <div className="grid grid-cols-1 gap-3.5 sm:grid-cols-2">
       {options.map((option) => {
         const pending = pendingChannel === option.channel;
         return (
@@ -515,22 +642,22 @@ export function ChannelStep({
             aria-busy={pending || undefined}
             onClick={() => onChoose(option.channel)}
             className={cn(
-              'group flex min-h-48 cursor-pointer flex-col justify-between rounded-2xl p-6 text-left shadow-raised',
+              'group flex min-h-44 cursor-pointer flex-col justify-between rounded-2xl p-5 text-left shadow-raised',
               'transition-[background-color,border-color,box-shadow,transform] duration-150 ease-standard',
               'hover:-translate-y-0.5 hover:shadow-lift active:scale-[0.985]',
               'motion-reduce:transition-none motion-reduce:hover:translate-y-0 motion-reduce:active:scale-100 disabled:cursor-not-allowed disabled:opacity-45 disabled:hover:translate-y-0',
               option.primary
                 ? 'border border-transparent bg-accent text-on-accent hover:bg-accent-hover'
-                : 'border border-border bg-surface-raised text-text hover:border-border-strong hover:bg-surface-sunken/35',
+                : 'border border-border bg-surface/65 text-text hover:border-border-strong hover:bg-surface-sunken/70',
               pending && 'disabled:opacity-100',
             )}
           >
             <div>
-              <div className="mb-4 flex items-center justify-between gap-2">
+              <div className="mb-3.5 flex items-center justify-between gap-2">
                 <span
                   aria-hidden="true"
                   className={cn(
-                    'inline-flex size-11 items-center justify-center rounded-xl border',
+                    'inline-flex size-10 items-center justify-center rounded-xl border',
                     option.primary
                       ? 'border-transparent bg-on-accent/18 text-on-accent'
                       : 'border-border bg-surface-sunken text-accent-text',
@@ -543,12 +670,12 @@ export function ChannelStep({
                 )}
               </div>
 
-              <span className="block text-[21px] leading-tight font-semibold tracking-[-0.02em]">
+              <span className="block text-[19px] leading-tight font-semibold tracking-[-0.02em]">
                 {option.title}
               </span>
               <span
                 className={cn(
-                  'mt-2 block text-sm leading-relaxed',
+                  'mt-1.5 block text-[13.5px] leading-relaxed',
                   option.primary ? 'text-on-accent/90' : 'text-text-muted',
                 )}
               >
@@ -559,7 +686,7 @@ export function ChannelStep({
             <div
               aria-hidden="true"
               className={cn(
-                'mt-5 flex items-center justify-end border-t pt-3.5',
+                'mt-4 flex items-center justify-end border-t pt-3',
                 option.primary ? 'border-on-accent/20 text-on-accent' : 'border-border text-accent-text',
               )}
             >
@@ -572,29 +699,29 @@ export function ChannelStep({
   );
 }
 
-/** Warm tinted "Urgent or unsafe?" priority callout card below the category grid. */
+/** Calm amber "Urgent or unsafe?" priority callout card below the intake options. */
 export function UrgentPanel({ onUrgent }: { readonly onUrgent: () => void }) {
   const { t } = useI18n();
   return (
     <aside
       aria-labelledby="urgent-title"
-      className="flex flex-col gap-4 rounded-2xl border border-changed/40 bg-changed-tint p-4 shadow-raised sm:flex-row sm:items-center sm:justify-between sm:p-5"
+      className="flex flex-col gap-3.5 rounded-xl border border-changed/40 bg-changed-tint p-4 sm:flex-row sm:items-center sm:justify-between"
     >
-      <div className="flex min-w-0 items-start gap-3.5">
+      <div className="flex min-w-0 items-start gap-3">
         <span
           aria-hidden="true"
-          className="mt-0.5 inline-flex size-10 shrink-0 items-center justify-center rounded-xl border border-changed/35 bg-surface-raised text-changed-text shadow-2xs"
+          className="mt-0.5 inline-flex size-9 shrink-0 items-center justify-center rounded-lg border border-changed/35 bg-surface-raised text-changed-text"
         >
           <ShieldAlertIcon className="size-4.5" />
         </span>
-        <div className="flex min-w-0 flex-col gap-1">
-          <h2 id="urgent-title" className="text-[16px] leading-snug font-semibold tracking-[-0.015em] text-text">
+        <div className="flex min-w-0 flex-col gap-0.5">
+          <h2 id="urgent-title" className="text-[14.5px] leading-snug font-semibold tracking-[-0.015em] text-text">
             {t('guest.intake.urgent_title')}
           </h2>
-          <p className="max-w-[54ch] text-sm leading-relaxed text-text-muted">{t('guest.intake.urgent_body')}</p>
+          <p className="max-w-[52ch] text-[13px] leading-relaxed text-text-muted">{t('guest.intake.urgent_body')}</p>
         </div>
       </div>
-      <Button variant="urgent" className="w-full shrink-0 sm:w-auto" onClick={onUrgent}>
+      <Button variant="urgent" className="min-h-11 w-full shrink-0 sm:w-auto" onClick={onUrgent}>
         <AlertIcon className="size-4" />
         {t('guest.intake.urgent_cta')}
       </Button>

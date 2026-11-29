@@ -744,4 +744,77 @@ describe('GuestCaseView chat photos, gallery & UX polish (WP-W4)', () => {
     expect(document.querySelector('[data-pending-photo-count]')).toHaveTextContent('5/5');
     expect(screen.getByRole('button', { name: 'Photo limit reached (5/5)' })).toBeDisabled();
   });
+
+  it('toggles the mobile collapsible Case details & evidence drawer and renders separated tracks & 2-col gallery (WP-S3)', async () => {
+    const user = userEvent.setup();
+    const listGuestCaseMedia = vi.fn().mockResolvedValue(buildCaseMediaList(2));
+    renderCase(apiFor(caseResponse({ status: 'escalated_to_team' }), { listGuestCaseMedia }));
+
+    const pass = await screen.findByRole('article', { name: 'Your case pass' });
+    await within(pass).findByRole('list', { name: 'Case photos' });
+
+    // Top sub-bar exposes monospace reference pill and compact status pill.
+    const subbar = document.querySelector('[data-case-subbar]') as HTMLElement;
+    expect(subbar).not.toBeNull();
+    expect(within(subbar).getByText('AV-2611-0281')).toBeInTheDocument();
+    expect(subbar.querySelector('[data-subbar-status]')).toHaveTextContent('Escalated to our team');
+
+    // Collapsible details trigger starts collapsed on mobile with photo count badge and toggles in 1 tap.
+    const toggle = within(pass).getByRole('button', { name: /Case details & evidence/i });
+    expect(toggle).toHaveAttribute('aria-expanded', 'false');
+    expect(toggle).toHaveAttribute('aria-controls', 'case-details-content');
+    expect(toggle).toHaveTextContent('2 photos');
+
+    const drawer = document.getElementById('case-details-content') as HTMLElement;
+    expect(drawer).toHaveAttribute('data-open', 'false');
+    expect(drawer.className).toContain('hidden');
+    expect(drawer.className).toContain('min-[1100px]:block');
+
+    await user.click(toggle);
+    expect(toggle).toHaveAttribute('aria-expanded', 'true');
+    expect(drawer).toHaveAttribute('data-open', 'true');
+    expect(drawer.className).toContain('block');
+
+    await user.click(toggle);
+    expect(toggle).toHaveAttribute('aria-expanded', 'false');
+    expect(drawer).toHaveAttribute('data-open', 'false');
+
+    // Two clearly separated track cards and a strict 2-column PhotoGallery inside the sidebar.
+    expect(pass.querySelector('[data-track-card="repair"]')).toHaveTextContent('Compensation never closes the repair.');
+    expect(pass.querySelector('[data-track-card="compensation"]')).not.toBeNull();
+    const galleryList = within(pass).getByRole('list', { name: 'Case photos' });
+    expect(galleryList.className).toContain('grid-cols-2');
+    expect(galleryList.className).toContain('lg:grid-cols-2');
+    expect(galleryList.className).not.toContain('lg:grid-cols-4');
+  });
+
+  it('wires the Case Pass "Upload more" action to open the chat photo picker and focus the composer, and positions the amber human handoff banner cleanly above quick-reply chips (WP-S3)', async () => {
+    const user = userEvent.setup();
+    const listGuestCaseMedia = vi.fn().mockResolvedValue(buildCaseMediaList(2));
+    renderCase(
+      apiFor(caseResponse({ status: 'human_agent', humanInControl: true }), { listGuestCaseMedia }),
+    );
+
+    const pass = await screen.findByRole('article', { name: 'Your case pass' });
+    await within(pass).findByRole('list', { name: 'Case photos' });
+
+    // Human handoff banner appears in warm amber cleanly before quick-reply chips in DOM order (zero overlap).
+    const handoffBanner = document.querySelector('[data-human-handoff-banner]') as HTMLElement;
+    const quickReplies = document.querySelector('[data-quick-replies]') as HTMLElement;
+    expect(handoffBanner).not.toBeNull();
+    expect(handoffBanner).toHaveTextContent('A person on our team has your case');
+    expect(handoffBanner).toHaveTextContent("You're talking to a person from Arbio");
+    expect(handoffBanner.compareDocumentPosition(quickReplies) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+
+    // Clicking "Upload more" inside Case Pass triggers the hidden chat file input and focuses the composer.
+    const fileInput = screen.getByLabelText('Attach photos to message') as HTMLInputElement;
+    const clickSpy = vi.spyOn(fileInput, 'click');
+    const uploadMoreButton = within(pass).getByRole('button', { name: 'Upload more' });
+    await user.click(uploadMoreButton);
+
+    expect(clickSpy).toHaveBeenCalledTimes(1);
+    const composer = screen.getByRole('textbox', { name: 'Message' });
+    await waitFor(() => expect(composer).toHaveFocus());
+    clickSpy.mockRestore();
+  });
 });

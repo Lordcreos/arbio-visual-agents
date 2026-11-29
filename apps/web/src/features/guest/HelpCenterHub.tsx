@@ -1,4 +1,4 @@
-import { useState, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
 import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
 import {
   BookOpen,
@@ -67,9 +67,9 @@ function normalizeText(value: string): string {
 }
 
 /**
- * Real Self-Service Stay Help Center: instant live search across 6 practical localized guides
- * AND catalog support topics, inline expandable checklists, safety notices, and one-tap handoff
- * into the Guided Assistant or Quick Chat.
+ * Self-Service Stay Help Center (Obsidian Atelier polish): instant live search with ⌘K shortcut,
+ * 6 safe localized guides expanding into numbered cobalt step cards and a clean support footer bar,
+ * plus browseable support topic tiles.
  */
 export function HelpCenterHub({
   catalog,
@@ -85,6 +85,35 @@ export function HelpCenterHub({
 
   const [query, setQuery] = useState('');
   const [expandedGuideId, setExpandedGuideId] = useState<string | null>(null);
+  const searchInputRef = useRef<HTMLInputElement | null>(null);
+
+  // Keyboard shortcut ⌘K / Ctrl+K focuses Help Center search when no modal dialog is active.
+  useEffect(() => {
+    const handleGlobalKeyDown = (event: globalThis.KeyboardEvent) => {
+      if (!(event.metaKey || event.ctrlKey) || event.key.toLowerCase() !== 'k') return;
+      if (document.querySelector('[role="dialog"]')) return;
+      const target = event.target as HTMLElement | null;
+      const tag = target?.tagName;
+      if (
+        target &&
+        target !== searchInputRef.current &&
+        (tag === 'INPUT' || tag === 'TEXTAREA' || target.isContentEditable)
+      ) {
+        return;
+      }
+      event.preventDefault();
+      searchInputRef.current?.focus();
+    };
+    window.addEventListener('keydown', handleGlobalKeyDown);
+    return () => window.removeEventListener('keydown', handleGlobalKeyDown);
+  }, []);
+
+  const handleSearchKeyDown = (event: KeyboardEvent<HTMLInputElement>) => {
+    if (event.key === 'Escape' && query.length > 0) {
+      event.preventDefault();
+      setQuery('');
+    }
+  };
 
   const trimmedQuery = query.trim();
   const normalizedQuery = normalizeText(trimmedQuery);
@@ -131,31 +160,40 @@ export function HelpCenterHub({
           </p>
         </div>
 
-        {/* Real-time search bar (min-h-12, 16px input text to avoid iOS zoom) */}
+        {/* Real-time search bar (min-h-12, 16px text to avoid iOS zoom, ⌘K hint or clear button) */}
         <div className="relative flex items-center">
           <Search
             aria-hidden="true"
             className="pointer-events-none absolute left-4 size-4.5 text-text-muted"
           />
           <input
+            ref={searchInputRef}
             type="text"
             role="searchbox"
             value={query}
             onChange={(event) => setQuery(event.target.value)}
+            onKeyDown={handleSearchKeyDown}
             aria-label={copy.searchLabel}
             placeholder={copy.searchPlaceholder}
             autoComplete="off"
-            className="min-h-12 w-full rounded-xl border border-border-strong bg-surface-sunken/70 py-2.5 pr-12 pl-11 text-base text-text placeholder:text-text-subtle transition-[border-color,background-color] duration-150 ease-standard hover:border-border-strong focus:border-focus focus:bg-surface-raised motion-reduce:transition-none"
+            className="min-h-12 w-full rounded-xl border border-border-strong bg-surface-sunken/70 py-2.5 pr-14 pl-11 text-base text-text placeholder:text-text-subtle transition-[border-color,background-color] duration-150 ease-standard hover:border-border-strong focus:border-accent focus:bg-surface-raised motion-reduce:transition-none"
           />
-          {trimmedQuery.length > 0 && (
+          {trimmedQuery.length > 0 ? (
             <button
               type="button"
               onClick={() => setQuery('')}
               aria-label={copy.clearSearchLabel}
-              className="absolute right-1.5 inline-flex size-10 cursor-pointer items-center justify-center rounded-lg text-text-muted transition-colors duration-150 hover:bg-surface-sunken hover:text-text motion-reduce:transition-none"
+              className="absolute right-1 inline-flex size-11 cursor-pointer items-center justify-center rounded-lg text-text-muted transition-colors duration-150 hover:bg-surface-sunken hover:text-text motion-reduce:transition-none"
             >
               <X aria-hidden="true" className="size-4" />
             </button>
+          ) : (
+            <kbd
+              aria-hidden="true"
+              className="pointer-events-none absolute right-3 hidden items-center rounded-md border border-border-strong/80 bg-surface-raised px-2 py-0.5 font-code text-[11px] font-medium text-text-muted shadow-2xs sm:inline-flex"
+            >
+              {copy.searchShortcutHint}
+            </kbd>
           )}
         </div>
       </section>
@@ -187,7 +225,7 @@ export function HelpCenterHub({
                   className={cn(
                     'flex min-w-0 flex-col overflow-hidden rounded-2xl border bg-surface-raised shadow-raised transition-[border-color,box-shadow] duration-150 ease-standard motion-reduce:transition-none',
                     isExpanded
-                      ? 'border-accent/65 ring-2 ring-accent/20 sm:col-span-2 lg:col-span-3'
+                      ? 'border-accent/65 ring-1 ring-accent/25 sm:col-span-2 lg:col-span-3'
                       : 'border-border hover:border-border-strong hover:shadow-lift',
                   )}
                 >
@@ -246,79 +284,82 @@ export function HelpCenterHub({
                             : { opacity: 0, y: -4, transition: TRANSITION_EXIT }
                         }
                         transition={reduceMotion ? TRANSITION_INSTANT : TRANSITION_ENTER}
-                        className="border-t border-border bg-surface-raised p-4 sm:p-6"
+                        className="flex flex-col gap-4 border-t border-border bg-surface/55 p-4 sm:gap-5 sm:p-6"
                       >
-                        <div className="grid grid-cols-1 gap-5 lg:grid-cols-[minmax(0,1.35fr)_minmax(0,1fr)] lg:gap-6">
-                          {/* Step-by-step quick checklist */}
-                          <div className="flex flex-col gap-3">
-                            <p className="text-xs font-semibold tracking-[0.04em] text-text-muted uppercase">
-                              {copy.stepsHeading}
+                        {/* Numbered step cards with cobalt circles */}
+                        <div className="flex flex-col gap-3">
+                          <p className="font-code text-[11px] font-semibold tracking-[0.06em] text-text-muted uppercase">
+                            {copy.stepsHeading}
+                          </p>
+                          <ol className="grid grid-cols-1 gap-3 md:grid-cols-2">
+                            {guideCopy.steps.map((step, index) => (
+                              <li
+                                key={index}
+                                className="flex items-start gap-3.5 rounded-xl border border-border bg-surface-raised p-3.5 shadow-2xs sm:p-4"
+                              >
+                                <span
+                                  aria-hidden="true"
+                                  className="mt-0.5 inline-flex size-7 shrink-0 items-center justify-center rounded-full bg-accent font-code text-xs font-semibold text-on-accent tabular-nums"
+                                >
+                                  {index + 1}
+                                </span>
+                                <span className="min-w-0 flex-1 text-[14px] leading-relaxed text-text">
+                                  {step}
+                                </span>
+                              </li>
+                            ))}
+                          </ol>
+                        </div>
+
+                        {/* Safety notice (when applicable) */}
+                        {guideCopy.safetyNote && (
+                          <div
+                            role="note"
+                            className="flex items-start gap-3 rounded-xl border border-changed/40 bg-changed-tint px-4 py-3.5"
+                          >
+                            <ShieldAlert
+                              aria-hidden="true"
+                              className="mt-0.5 size-4.5 shrink-0 text-changed-text"
+                            />
+                            <div className="flex min-w-0 flex-col gap-1">
+                              <p className="font-code text-[11px] font-semibold tracking-[0.04em] text-changed-text uppercase">
+                                {copy.safetyHeading}
+                              </p>
+                              <p className="text-[13.5px] leading-relaxed text-text">{guideCopy.safetyNote}</p>
+                            </div>
+                          </div>
+                        )}
+
+                        {/* Clean footer bar with "Still need help?" + "Open a support case ->" */}
+                        <div className="flex flex-col gap-3.5 rounded-xl border border-border bg-surface-raised px-4 py-3.5 sm:px-5 sm:py-4 lg:flex-row lg:items-center lg:justify-between">
+                          <div className="flex min-w-0 flex-col gap-0.5">
+                            <p className="text-[14.5px] font-semibold tracking-[-0.01em] text-text">
+                              {copy.stillNeedHelpPrompt}
                             </p>
-                            <ol className="flex flex-col gap-2.5">
-                              {guideCopy.steps.map((step, index) => (
-                                <li key={index} className="flex items-start gap-3 text-[14.5px] leading-relaxed text-text">
-                                  <span
-                                    aria-hidden="true"
-                                    className="mt-0.5 inline-flex size-6 shrink-0 items-center justify-center rounded-full border border-border-strong bg-surface-sunken font-code text-xs font-semibold text-text tabular-nums"
-                                  >
-                                    {index + 1}
-                                  </span>
-                                  <span className="min-w-0 flex-1">{step}</span>
-                                </li>
-                              ))}
-                            </ol>
+                            <p className="text-[13px] leading-relaxed text-text-muted">
+                              {guideCopy.whenToOpenCase}
+                            </p>
                           </div>
 
-                          {/* Safety notice + When to open a case + Direct CTAs */}
-                          <div className="flex flex-col justify-between gap-4">
-                            <div className="flex flex-col gap-3">
-                              {guideCopy.safetyNote && (
-                                <div
-                                  role="note"
-                                  className="flex items-start gap-3 rounded-xl border border-changed/40 bg-changed-tint p-3.5"
-                                >
-                                  <ShieldAlert
-                                    aria-hidden="true"
-                                    className="mt-0.5 size-4.5 shrink-0 text-changed-text"
-                                  />
-                                  <div className="flex min-w-0 flex-col gap-1">
-                                    <p className="text-xs font-semibold tracking-[0.03em] text-changed-text uppercase">
-                                      {copy.safetyHeading}
-                                    </p>
-                                    <p className="text-[13.5px] leading-relaxed text-text">{guideCopy.safetyNote}</p>
-                                  </div>
-                                </div>
-                              )}
+                          <div className="flex flex-col gap-2 sm:flex-row sm:flex-wrap sm:items-center sm:gap-2.5 lg:shrink-0">
+                            <Button
+                              variant="secondary"
+                              className="min-h-11 w-full sm:w-auto"
+                              onClick={() => onOpenQuickChat(guideCopy.quickChatPrompt, guide.urgent)}
+                            >
+                              <MessageSquare aria-hidden="true" className="size-4 shrink-0 text-accent-text" />
+                              <span>{copy.askInQuickChatCta}</span>
+                            </Button>
 
-                              <div className="rounded-xl border border-border bg-surface-sunken/60 p-3.5">
-                                <p className="text-xs font-semibold tracking-[0.03em] text-text-muted uppercase">
-                                  {copy.whenToContactHeading}
-                                </p>
-                                <p className="mt-1 text-[13.5px] leading-relaxed text-text">
-                                  {guideCopy.whenToOpenCase}
-                                </p>
-                              </div>
-                            </div>
-
-                            <div className="flex flex-wrap items-center gap-2.5 pt-1">
-                              <Button
-                                variant={guide.urgent ? 'urgent' : 'primary'}
-                                className="w-full sm:w-auto"
-                                onClick={() => onOpenGuideSupport(guide)}
-                              >
-                                <span>{copy.stillNeedHelpCta}</span>
-                                <ArrowRightIcon className="size-4 shrink-0" />
-                              </Button>
-
-                              <Button
-                                variant="secondary"
-                                className="w-full sm:w-auto"
-                                onClick={() => onOpenQuickChat(guideCopy.quickChatPrompt, guide.urgent)}
-                              >
-                                <MessageSquare aria-hidden="true" className="size-4 shrink-0 text-accent-text" />
-                                <span>{copy.askInQuickChatCta}</span>
-                              </Button>
-                            </div>
+                            <Button
+                              variant={guide.urgent ? 'urgent' : 'primary'}
+                              aria-label={copy.stillNeedHelpCta}
+                              className="min-h-11 w-full sm:w-auto"
+                              onClick={() => onOpenGuideSupport(guide)}
+                            >
+                              <span>{copy.openSupportCaseCta}</span>
+                              <ArrowRightIcon className="size-4 shrink-0" />
+                            </Button>
                           </div>
                         </div>
                       </motion.div>
@@ -338,7 +379,7 @@ export function HelpCenterHub({
             </div>
             <Button
               variant="primary"
-              className="w-full shrink-0 sm:w-auto"
+              className="min-h-11 w-full shrink-0 sm:w-auto"
               onClick={() => onOpenQuickChat(trimmedQuery)}
             >
               <MessageSquare aria-hidden="true" className="size-4 shrink-0" />
@@ -362,14 +403,14 @@ export function HelpCenterHub({
               <p className="text-sm text-text-muted">{copy.topicsSubtitle}</p>
             </div>
 
-            <Button variant="secondary" className="self-start sm:self-auto" onClick={onOpenAssistant}>
+            <Button variant="secondary" className="min-h-11 self-start sm:self-auto" onClick={onOpenAssistant}>
               <span>{copy.openGuidedAssistantCta}</span>
               <ArrowRightIcon className="size-4 shrink-0" />
             </Button>
           </div>
 
           {filteredTopics.length > 0 && (
-            <ul className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+            <ul className="grid grid-cols-2 gap-3 lg:grid-cols-4">
               {filteredTopics.map((category) => {
                 const title = labelFor(i18n, category.labelKey) ?? category.id;
                 const hint = labelFor(i18n, `guest.intake.category_hint.${category.id}`);

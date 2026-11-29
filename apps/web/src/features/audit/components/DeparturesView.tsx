@@ -37,10 +37,10 @@ export function DeparturesView({
     'px-4 py-3 text-left font-code text-[11px] font-semibold tracking-[0.04em] text-board-text-muted uppercase whitespace-nowrap';
 
   return (
-    <div className="audit-board-scroll overflow-x-auto">
-      <table className="w-full min-w-[56rem] border-collapse text-board-text">
+    <div className="audit-board-scroll min-w-0 overflow-x-auto">
+      <table className="w-full min-w-[54rem] border-collapse text-board-text">
         <caption className="sr-only">{t('audit.departures.caption')}</caption>
-        <thead className="border-b border-board-border bg-board-raised/85">
+        <thead className="border-b border-board-border bg-board-raised/90">
           <tr>
             <th scope="col" className={th}>{t('audit.departures.col_due')}</th>
             <th scope="col" className={th}>{t('audit.departures.col_ref')}</th>
@@ -71,12 +71,14 @@ export function DeparturesView({
                 data-spotlight={isSpotlightRow ? 'true' : undefined}
                 className={cn(
                   'group align-top transition-[background-color,opacity] duration-150 ease-standard motion-reduce:transition-none',
-                  change.changed ? 'bg-changed-tint-board' : 'hover:bg-board-raised',
-                  isSpotlightRow && 'bg-board-high/70',
+                  change.changed
+                    ? 'bg-changed-tint-board'
+                    : 'even:bg-board-high/25 hover:bg-board-raised',
+                  isSpotlightRow && 'bg-board-high/75',
                   isDimmed && 'opacity-45',
                 )}
               >
-                <td className="px-4 py-3.5 font-code text-[14px] font-semibold whitespace-nowrap tabular-nums">
+                <td className="px-4 py-3.5 font-code text-[13.5px] font-semibold whitespace-nowrap tabular-nums">
                   {resolved || !due ? (
                     <span className="inline-flex items-center gap-1.5 text-board-text-muted">
                       {resolved && <CheckCircle2 className="size-3.5 text-success" aria-hidden="true" />}
@@ -106,7 +108,7 @@ export function DeparturesView({
                 <td
                   className={cn(
                     'px-4 py-3.5 font-code text-[12.5px] font-semibold whitespace-nowrap tabular-nums',
-                    change.changed ? 'text-changed-on-board' : 'text-board-text-muted',
+                    change.changed ? 'text-changed-on-board' : 'text-accent-text',
                   )}
                 >
                   {c.reference}

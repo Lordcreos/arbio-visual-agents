@@ -76,6 +76,7 @@ export function AuditBoardScreen() {
     tracks,
     clockOffsetMs,
     acknowledge,
+    refresh,
     retry,
   } = useAuditBoard();
   const [chosenView, setChosenView] = useState<BoardView | null>(null);
@@ -117,6 +118,21 @@ export function AuditBoardScreen() {
   const workingAgentsCount = agents.filter((a) => a.status === 'working').length;
   const pendingReviewsCount = (board?.pendingReviews ?? []).filter((r) => r.status === 'pending').length;
   const openEventsCount = feed.items.length;
+
+  // Global ⌘K / Ctrl+K shortcut focuses the board search input cleanly.
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'k') {
+        const input = searchInputRef.current;
+        if (!input) return;
+        event.preventDefault();
+        input.focus();
+        input.select();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, []);
 
   // Keyboard & screen-reader parity: politely announce card moves, entries, exits & agent focus.
   useEffect(() => {
@@ -160,6 +176,7 @@ export function AuditBoardScreen() {
     roster,
     tracks,
     now,
+    events: feed.items,
     spotlightAgentId,
     filterSignature,
     onSeen: handleSeen,
@@ -421,15 +438,21 @@ export function AuditBoardScreen() {
                     type="search"
                     value={searchQuery}
                     onChange={(event) => setSearchQuery(event.target.value)}
+                    onKeyDown={(event) => {
+                      if (event.key === 'Escape' && searchQuery) {
+                        event.preventDefault();
+                        setSearchQuery('');
+                      }
+                    }}
                     placeholder={tx('toolbar.search_placeholder')}
                     autoComplete="off"
                     className={cn(
                       'min-h-11 w-full rounded-xl border border-border-strong/85 bg-surface-sunken/50 py-2 pl-10 text-base text-text placeholder:text-text-subtle sm:text-[13.5px]',
                       'transition-[border-color,background-color,box-shadow] duration-150 ease-standard hover:border-border-strong focus:border-focus focus:bg-surface-raised motion-reduce:transition-none',
-                      searchQuery ? 'pr-11' : 'pr-3.5',
+                      searchQuery ? 'pr-11' : 'pr-14',
                     )}
                   />
-                  {searchQuery && (
+                  {searchQuery ? (
                     <button
                       type="button"
                       onClick={() => {
@@ -441,6 +464,13 @@ export function AuditBoardScreen() {
                     >
                       <X className="size-4" aria-hidden="true" />
                     </button>
+                  ) : (
+                    <kbd
+                      aria-hidden="true"
+                      className="pointer-events-none absolute right-3 rounded-md border border-border/80 bg-surface-raised px-1.5 py-0.5 font-code text-[11px] font-medium text-text-subtle"
+                    >
+                      {tx('toolbar.shortcut_hint')}
+                    </kbd>
                   )}
                 </div>
 
@@ -505,7 +535,7 @@ export function AuditBoardScreen() {
               </div>
             </section>
 
-            <div className="grid grid-cols-1 items-start gap-4 xl:grid-cols-[minmax(0,1fr)_clamp(276px,21vw,324px)]">
+            <div className="grid min-w-0 grid-cols-1 items-start gap-5 xl:grid-cols-[minmax(0,1fr)_320px]">
               <section
                 aria-labelledby="audit-board-panel"
                 className="min-w-0 overflow-hidden rounded-2xl border border-board-border bg-board text-board-text shadow-raised"
@@ -557,8 +587,8 @@ export function AuditBoardScreen() {
                 )}
               </section>
 
-              <aside className="flex min-w-0 flex-col gap-4">
-                <ReviewQueue reviews={board.pendingReviews} caseRefs={caseRefs} />
+              <aside className="flex min-w-0 flex-col gap-4 xl:sticky xl:top-20">
+                <ReviewQueue reviews={board.pendingReviews} caseRefs={caseRefs} onApproved={refresh} />
                 <ActivityFeed events={feed.items} caseRefs={caseRefs} />
               </aside>
             </div>

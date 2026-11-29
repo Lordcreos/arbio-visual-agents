@@ -566,4 +566,38 @@ describe('GuestPortal — Stay & Help Center (WP-W3)', () => {
     expect(startGuestConversation).toHaveBeenCalledTimes(1);
     expect(uploadGuestMedia).toHaveBeenCalledTimes(1);
   });
+
+  it('focuses Help Center search via ⌘K, shows numbered step cards and safe guidance in expanded guides, and reserves bottom clearance for the floating launcher', async () => {
+    const user = userEvent.setup();
+    renderPortal();
+
+    await screen.findByRole('heading', { level: 1, name: 'Lindenhof Balcony 21' });
+
+    // Generous bottom clearance so the floating launcher never covers bottom cards
+    const container = screen.getByRole('heading', { level: 1, name: 'Lindenhof Balcony 21' }).closest('.pb-28');
+    expect(container).not.toBeNull();
+
+    // ⌘K shortcut focuses the Help Center searchbox and Escape clears it
+    const searchInput = screen.getByRole('searchbox', { name: 'Search help guides and support topics' });
+    expect(screen.getByText('⌘K')).toBeInTheDocument();
+    await user.keyboard('{Meta>}k{/Meta}');
+    expect(searchInput).toHaveFocus();
+
+    await user.type(searchInput, 'heating');
+    expect(screen.queryByText('⌘K')).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Clear search' })).toBeInTheDocument();
+
+    // Expand Hot Water & Heating guide -> numbered step cards, safe guidance, and clean footer bar
+    const guideBtn = screen.getByRole('button', { name: /Hot Water & Heating/ });
+    await user.click(guideBtn);
+    const panel = document.getElementById('help-guide-panel-hot_water_heating');
+    expect(panel).not.toBeNull();
+    const listItems = within(panel as HTMLElement).getAllByRole('listitem');
+    expect(listItems).toHaveLength(4);
+    expect(within(panel as HTMLElement).getByText('Still need help?')).toBeInTheDocument();
+    expect(within(panel as HTMLElement).getByText('Open a support case')).toBeInTheDocument();
+    // Safe guidance: never instructs guests to reset fuse panels/breakers
+    expect(within(panel as HTMLElement).queryByText(/reset once/i)).not.toBeInTheDocument();
+    expect(within(panel as HTMLElement).getByText(/do not touch electrical panels or boiler controls/i)).toBeInTheDocument();
+  });
 });

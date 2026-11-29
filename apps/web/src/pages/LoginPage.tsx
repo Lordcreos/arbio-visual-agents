@@ -5,9 +5,9 @@ import {
   type ClipboardEvent,
   type FormEvent,
 } from 'react';
-import { useNavigate } from 'react-router';
+import { Link, useNavigate } from 'react-router';
 import { ArrowRight, CheckCircle2, Mail, ShieldCheck, Sparkles } from 'lucide-react';
-import { ROLE_HOME } from '@arbio/contracts';
+import { AGENT_REGISTRY, ROLE_HOME } from '@arbio/contracts';
 import { AuthOtpError, useAuth } from '../auth/AuthProvider';
 import { BrandMark } from '../components/AppShell';
 import { ShellPreferences } from '../components/ShellPreferences';
@@ -81,10 +81,10 @@ export function normalizeOtpDigits(raw: string): string {
 }
 
 const SHOWCASE_AGENTS = [
-  { key: 'triage', dotClass: 'bg-agent-triage', statusKey: 'agents.status.working' as const },
-  { key: 'concierge', dotClass: 'bg-agent-concierge', statusKey: 'agents.status.working' as const },
-  { key: 'operations', dotClass: 'bg-agent-operations', statusKey: 'agents.status.waiting' as const },
-  { key: 'verifier', dotClass: 'bg-agent-verifier', statusKey: 'agents.status.done' as const },
+  { key: 'triage', code: 'TRI', dotClass: 'bg-agent-triage', statusKey: 'agents.status.working' as const },
+  { key: 'concierge', code: 'CON', dotClass: 'bg-agent-concierge', statusKey: 'agents.status.working' as const },
+  { key: 'operations', code: 'OPS', dotClass: 'bg-agent-operations', statusKey: 'agents.status.waiting' as const },
+  { key: 'verifier', code: 'VER', dotClass: 'bg-agent-verifier', statusKey: 'agents.status.done' as const },
 ] as const;
 
 export function LoginPage() {
@@ -329,44 +329,50 @@ export function LoginPage() {
   };
 
   const submitErrorMessage = renderSubmitError();
+  const hasCodeError = Boolean(codeErrorKey || submitErrorMessage);
   const activeSlotIndex = Math.min(code.length, OTP_LENGTH - 1);
 
   return (
-    <div className="grid min-h-dvh grid-cols-1 bg-surface text-text lg:grid-cols-[1.08fr_1fr]">
+    <div className="grid min-h-dvh grid-cols-1 bg-surface text-text lg:grid-cols-[1.06fr_1fr]">
       <a
         href="#main-content"
-        className="sr-only focus:not-sr-only focus:fixed focus:top-2 focus:left-2 focus:z-50 focus:inline-flex focus:min-h-11 focus:items-center focus:rounded-xl focus:bg-accent focus:px-4 focus:py-2 focus:text-sm focus:font-semibold focus:text-on-accent"
+        className="sr-only focus:not-sr-only focus:fixed focus:top-2 focus:left-2 focus:z-50 focus:inline-flex focus:min-h-11 focus:items-center focus:rounded-[10px] focus:bg-accent focus:px-4 focus:py-2 focus:text-sm focus:font-semibold focus:text-on-accent"
       >
         {t('app.skip_to_content')}
       </a>
 
-      {/* Left 52%: Deep Obsidian Architectural Brand Showcase (Desktop) */}
+      {/* Left 51%: Obsidian Atelier Architectural Showcase (Desktop) */}
       <aside className="brand-showcase-panel relative hidden flex-col justify-between overflow-hidden p-10 lg:flex xl:p-14">
-        <div className="flex items-center gap-3">
-          <BrandMark size="md" />
-          <span className="text-[15px] font-semibold tracking-[-0.02em]">{t('app.name')}</span>
+        <div className="flex items-center">
+          <Link
+            to="/"
+            className="inline-flex min-h-11 items-center gap-3 rounded-[10px] pr-2 transition-opacity duration-150 hover:opacity-85"
+          >
+            <BrandMark size="md" />
+            <span className="text-[15px] font-semibold tracking-[-0.02em]">{t('app.name')}</span>
+          </Link>
         </div>
 
         <div className="my-auto flex max-w-[34rem] flex-col gap-7 py-10">
           <div className="flex flex-col gap-3.5">
-            <p className="font-display text-[46px] leading-[1.06] font-normal tracking-[-0.02em] xl:text-[54px]">
+            <p className="font-display text-[44px] leading-[1.08] font-normal tracking-[-0.015em] xl:text-[52px]">
               {t('login.hero_title')}
             </p>
-            <p className="max-w-[44ch] text-[15px] leading-relaxed opacity-75">
+            <p className="brand-showcase-muted max-w-[44ch] text-[15px] leading-relaxed">
               {t('login.hero_subtitle')}
             </p>
           </div>
 
-          {/* Frosted Dark Multi-Agent Live Orchestration Card */}
-          <div className="brand-showcase-card rounded-2xl p-5 shadow-lift">
+          {/* Obsidian Atelier Multi-Agent Orchestration Card */}
+          <div className="brand-showcase-card rounded-2xl p-5">
             <div className="flex items-center justify-between gap-2 pb-3.5">
-              <span className="inline-flex items-center gap-2 font-code text-[11px] font-semibold tracking-[0.06em] uppercase opacity-80">
+              <span className="brand-showcase-muted inline-flex items-center gap-2 font-code text-[11px] font-semibold tracking-[0.06em] uppercase">
                 <Sparkles className="size-3.5 text-accent-text" aria-hidden="true" />
                 {t('login.hero_badge')}
               </span>
-              <span className="inline-flex items-center gap-1.5 font-code text-[11px] text-success">
+              <span className="inline-flex items-center gap-1.5 rounded-full border border-success/30 bg-success-tint px-2.5 py-0.5 font-code text-[11px] font-semibold text-success tabular-nums">
                 <span className="size-1.5 rounded-full bg-success" aria-hidden="true" />
-                7
+                {AGENT_REGISTRY.length}
               </span>
             </div>
 
@@ -378,41 +384,49 @@ export function LoginPage() {
                 >
                   <span className="flex min-w-0 items-center gap-2">
                     <span className={cn('size-2 shrink-0 rounded-full', agent.dotClass)} aria-hidden="true" />
+                    <span className="font-code text-[10.5px] font-semibold tracking-[0.04em] opacity-75">
+                      {agent.code}
+                    </span>
                     <span className="truncate text-[13px] font-medium">
                       {t(`agents.${agent.key}.name` as TranslationKey)}
                     </span>
                   </span>
-                  <span className="shrink-0 font-code text-[11px] opacity-70">
+                  <span className="brand-showcase-subtle shrink-0 font-code text-[11px]">
                     {t(agent.statusKey)}
                   </span>
                 </div>
               ))}
             </div>
 
-            <div className="mt-4 flex items-center justify-between gap-2 border-t border-white/10 pt-3 font-code text-[11px] opacity-70">
+            <div className="brand-showcase-divider brand-showcase-muted mt-4 flex items-center justify-between gap-2 border-t pt-3 font-code text-[11px]">
               <span>{t('login.hero_sla')}</span>
-              <ShieldCheck className="size-3.5 shrink-0 opacity-85" aria-hidden="true" />
+              <ShieldCheck className="size-3.5 shrink-0 text-success" aria-hidden="true" />
             </div>
           </div>
         </div>
 
-        <div className="flex items-center justify-between gap-3 text-xs opacity-65">
+        <div className="brand-showcase-subtle flex items-center justify-between gap-3 text-xs">
           <span>
             {t('nav.guest_home')} · {t('nav.audit_board')}
           </span>
-          <span className="font-code">{t('roles.guest')} · {t('roles.auditor')}</span>
+          <span className="font-code">
+            {t('roles.guest')} · {t('roles.auditor')}
+          </span>
         </div>
       </aside>
 
-      {/* Right 48%: Serene Alabaster Sign-In Workspace */}
+      {/* Right 49%: Clean Sign-In Workspace (Obsidian Atelier Dark / Atelier Alabaster Light) */}
       <div className="flex min-h-dvh flex-col bg-surface">
         <header className="flex h-16 items-center justify-between gap-3 px-5 sm:px-8">
-          <div className="flex min-w-0 items-center gap-2.5 lg:invisible">
+          <Link
+            to="/"
+            className="flex min-h-11 min-w-0 items-center gap-2.5 rounded-[10px] transition-opacity duration-150 hover:opacity-85 lg:invisible"
+          >
             <BrandMark size="sm" />
             <span className="truncate text-[15px] font-semibold tracking-[-0.02em] text-text">
               {t('app.name')}
             </span>
-          </div>
+          </Link>
           <ShellPreferences />
         </header>
 
@@ -423,7 +437,7 @@ export function LoginPage() {
         >
           <section
             aria-labelledby="login-heading"
-            className="w-full max-w-[416px] rounded-3xl border border-border/90 bg-surface-raised p-7 shadow-raised sm:p-9"
+            className="w-full max-w-[420px] rounded-2xl border border-border bg-surface-raised p-7 shadow-raised sm:p-9"
           >
             <div className="flex flex-col items-center text-center">
               <BrandMark size="lg" />
@@ -443,7 +457,7 @@ export function LoginPage() {
                 {submitErrorMessage && (
                   <div
                     role="alert"
-                    className="rounded-xl border border-changed/35 bg-changed-tint px-3.5 py-2.5 text-[13px] leading-relaxed text-changed-text"
+                    className="rounded-[10px] border border-changed/40 bg-changed-tint px-3.5 py-2.5 text-[13px] leading-relaxed text-changed-text"
                   >
                     {submitErrorMessage}
                   </div>
@@ -481,9 +495,9 @@ export function LoginPage() {
                       aria-invalid={emailErrorKey ? true : undefined}
                       aria-describedby={emailErrorKey ? 'login-email-error' : undefined}
                       className={cn(
-                        'min-h-12 w-full rounded-xl border bg-surface-sunken/55 py-2.5 pr-3.5 pl-10 text-[15px] text-text transition-[border-color,background-color,box-shadow] duration-150',
-                        'placeholder:text-text-subtle focus:border-focus focus:bg-surface-raised focus:ring-3 focus:ring-focus/15 focus:outline-none',
-                        emailErrorKey ? 'border-changed' : 'border-border-strong/80',
+                        'min-h-12 w-full rounded-[10px] border bg-surface-sunken py-2.5 pr-3.5 pl-10 text-[15px] text-text transition-[border-color,background-color] duration-150',
+                        'placeholder:text-text-subtle focus:border-accent focus:bg-board-high focus:outline-none',
+                        emailErrorKey ? 'border-changed' : 'border-border-strong',
                       )}
                     />
                   </div>
@@ -496,8 +510,9 @@ export function LoginPage() {
 
                 <Button
                   type="submit"
+                  variant="primary"
                   disabled={submitting || emailSendBlocked}
-                  className="mt-1 min-h-12 w-full bg-human text-on-human hover:opacity-92"
+                  className="mt-1 min-h-12 w-full rounded-[10px]"
                 >
                   <span>
                     {submitting
@@ -513,7 +528,7 @@ export function LoginPage() {
                   <button
                     type="button"
                     onClick={handleContinueToExistingCode}
-                    className="inline-flex min-h-11 w-full cursor-pointer items-center justify-center rounded-xl text-sm font-semibold text-accent-text transition-opacity hover:opacity-80"
+                    className="inline-flex min-h-11 w-full cursor-pointer items-center justify-center rounded-[10px] text-sm font-semibold text-accent-text transition-opacity hover:opacity-80"
                   >
                     {t('login.already_have_code')}
                   </button>
@@ -524,7 +539,7 @@ export function LoginPage() {
                 {noticeKey && (
                   <div
                     role="status"
-                    className="flex items-start gap-2.5 rounded-xl border border-success/25 bg-success-tint px-3.5 py-2.5 text-[13px] leading-relaxed text-success"
+                    className="flex items-start gap-2.5 rounded-[10px] border border-success/30 bg-success-tint px-3.5 py-2.5 text-[13px] leading-relaxed text-success"
                   >
                     <CheckCircle2 className="mt-0.5 size-4 shrink-0" aria-hidden="true" />
                     <span>{t(noticeKey, { email: submittedEmail })}</span>
@@ -534,13 +549,13 @@ export function LoginPage() {
                 {submitErrorMessage && (
                   <div
                     role="alert"
-                    className="rounded-xl border border-changed/35 bg-changed-tint px-3.5 py-2.5 text-[13px] leading-relaxed text-changed-text"
+                    className="rounded-[10px] border border-changed/40 bg-changed-tint px-3.5 py-2.5 text-[13px] leading-relaxed text-changed-text"
                   >
                     {submitErrorMessage}
                   </div>
                 )}
 
-                <div className="flex items-center justify-between gap-2 rounded-xl border border-border/80 bg-surface-sunken/60 px-3.5 py-2.5 text-[13px]">
+                <div className="flex items-center justify-between gap-2 rounded-[10px] border border-border bg-surface-sunken px-3.5 py-1 text-[13px]">
                   <span className="flex min-w-0 items-center gap-2 font-medium text-text">
                     <Mail className="size-3.5 shrink-0 text-text-subtle" aria-hidden="true" />
                     <span className="truncate font-code text-xs">{submittedEmail}</span>
@@ -548,7 +563,7 @@ export function LoginPage() {
                   <button
                     type="button"
                     onClick={handleChangeEmail}
-                    className="shrink-0 cursor-pointer text-xs font-semibold text-accent-text hover:underline"
+                    className="inline-flex min-h-11 shrink-0 cursor-pointer items-center px-1.5 text-xs font-semibold text-accent-text hover:underline"
                   >
                     {t('login.change_email')}
                   </button>
@@ -575,7 +590,7 @@ export function LoginPage() {
                         onPaste={handleCodePaste}
                         onFocus={() => setCodeFocused(true)}
                         onBlur={() => setCodeFocused(false)}
-                        aria-invalid={codeErrorKey ? true : undefined}
+                        aria-invalid={hasCodeError ? true : undefined}
                         aria-describedby={codeErrorKey ? 'login-otp-error' : 'login-otp-hint'}
                         className="absolute inset-0 z-10 h-full w-full cursor-text opacity-0"
                       />
@@ -589,12 +604,14 @@ export function LoginPage() {
                             <span
                               key={slotIndex}
                               className={cn(
-                                'flex h-[52px] items-center justify-center rounded-xl border font-code text-xl font-semibold tabular-nums transition-[border-color,background-color,box-shadow] duration-150',
-                                isActive
-                                  ? 'border-focus bg-surface-raised text-text ring-3 ring-focus/20'
-                                  : isFilled
-                                    ? 'border-border-strong bg-surface-raised text-text'
-                                    : 'border-border bg-surface-sunken/70 text-text-subtle',
+                                'flex h-[52px] items-center justify-center rounded-[10px] border font-code text-xl font-semibold tabular-nums transition-[border-color,background-color,color] duration-150',
+                                hasCodeError
+                                  ? 'border-changed bg-changed-tint text-changed-text'
+                                  : isActive
+                                    ? 'border-accent bg-board-high text-text'
+                                    : isFilled
+                                      ? 'border-border-strong bg-surface-raised text-text'
+                                      : 'border-border bg-surface-sunken text-text-subtle',
                               )}
                             >
                               {digit || '·'}
@@ -617,8 +634,9 @@ export function LoginPage() {
 
                   <Button
                     type="submit"
+                    variant="primary"
                     disabled={submitting}
-                    className="mt-1 min-h-12 w-full bg-human text-on-human hover:opacity-92"
+                    className="mt-1 min-h-12 w-full rounded-[10px]"
                   >
                     {submitting ? t('login.verifying_code') : t('login.verify_code')}
                   </Button>
@@ -627,7 +645,7 @@ export function LoginPage() {
                     type="button"
                     onClick={() => void handleResendCode()}
                     disabled={resending || submitting || resendSeconds > 0}
-                    className="inline-flex min-h-11 w-full cursor-pointer items-center justify-center rounded-xl text-sm font-medium text-accent-text transition-opacity hover:opacity-80 disabled:cursor-not-allowed disabled:text-text-muted disabled:opacity-60"
+                    className="inline-flex min-h-11 w-full cursor-pointer items-center justify-center rounded-[10px] text-sm font-medium text-accent-text transition-opacity hover:opacity-80 disabled:cursor-not-allowed disabled:text-text-muted disabled:opacity-60"
                   >
                     {resending
                       ? t('login.sending_code')

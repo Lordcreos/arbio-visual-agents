@@ -42,17 +42,17 @@ export function TalkToPersonAction({ api, publicCase, open, onOpenChange, onCase
       <div
         role="status"
         data-talk-to-person="done"
-        className="flex items-start gap-2.5 rounded-xl border border-border/85 bg-surface-sunken/65 px-4 py-3"
+        className="flex items-start gap-2.5 rounded-xl border border-changed/30 bg-changed-tint/75 px-3.5 py-3"
       >
         <span
           aria-hidden="true"
-          className="mt-0.5 inline-flex size-6 shrink-0 items-center justify-center rounded-lg bg-human text-on-human"
+          className="mt-0.5 inline-flex size-7 shrink-0 items-center justify-center rounded-lg border border-changed/30 bg-changed/15 text-changed-text"
         >
           <UserCheckIcon className="size-3.5" />
         </span>
         <div className="min-w-0">
-          <p className="text-sm font-semibold text-text">{t('guest.human.done')}</p>
-          <p className="mt-0.5 text-xs leading-relaxed text-text-muted sm:text-[13px]">{t('guest.human.done_body')}</p>
+          <p className="text-[13.5px] leading-snug font-semibold text-text">{t('guest.human.done')}</p>
+          <p className="mt-0.5 text-xs leading-relaxed text-text-muted">{t('guest.human.done_body')}</p>
         </div>
       </div>
     );

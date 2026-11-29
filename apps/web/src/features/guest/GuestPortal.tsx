@@ -261,7 +261,7 @@ export function GuestPortal() {
 
   return (
     <MotionConfig reducedMotion="user">
-      <div className="mx-auto flex w-full max-w-[1160px] flex-col gap-6 pb-24 sm:gap-7">
+      <div className="mx-auto flex w-full max-w-[1160px] flex-col gap-6 pb-28 sm:gap-7">
         <StayBand
           guestName={guestDisplayName}
           reservation={reservation}
