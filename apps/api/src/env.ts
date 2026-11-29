@@ -15,11 +15,27 @@ const EnvSchema = z.object({
   GOOGLE_GENERATIVE_AI_API_KEY: z.string().min(1),
   AGENT_MODEL: z.string().min(1),
   TRIAGE_MODEL: z.string().min(1),
+  /** Multimodal vision model for guest photo evidence analysis. */
+  VISION_MODEL: z.string().min(1).default('gemini-3.8-flash'),
+  /** Voice provider adapter selector (fails loudly if credentials for selected provider are missing). */
+  VOICE_PROVIDER: z.enum(['gradium']).default('gradium'),
+  GRADIUM_API_KEY: z.string().min(1).optional(),
+  GRADIUM_API_URL: z.string().url().optional(),
+  /** Optional external API origin for constructing WebSocket URLs behind a reverse proxy. */
+  API_PUBLIC_URL: z.string().url().optional(),
   /** Only honor X-Forwarded-For when explicitly deployed behind a trusted reverse proxy. */
   TRUST_PROXY: z
     .enum(['true', 'false', '1', '0'])
     .default('false')
     .transform((v) => v === 'true' || v === '1'),
+}).superRefine((val, ctx) => {
+  if (val.VOICE_PROVIDER === 'gradium' && !val.GRADIUM_API_KEY) {
+    ctx.addIssue({
+      code: 'custom',
+      path: ['GRADIUM_API_KEY'],
+      message: 'GRADIUM_API_KEY is required when VOICE_PROVIDER=gradium',
+    });
+  }
 });
 export type Env = z.infer<typeof EnvSchema>;
 

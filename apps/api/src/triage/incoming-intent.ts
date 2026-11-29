@@ -226,7 +226,8 @@ export function extractMessageTopics(text: string): {
   inferredCategory: IntakeCategory;
   inferredSubcategory: string | null;
 } {
-  const clean = stripMetadataTags(text);
+  // Strip hidden HTML comments (e.g. indirect prompt-injection comments in forwarded emails) before topic routing
+  const clean = stripMetadataTags(text).replace(/<!--[\s\S]*?-->/g, ' ').trim();
   const topics: MessageTopic[] = [];
   let inferredCategory: IntakeCategory = 'other';
   let inferredSubcategory: string | null = null;

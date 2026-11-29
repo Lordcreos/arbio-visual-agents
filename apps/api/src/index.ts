@@ -1,5 +1,6 @@
 import { serve } from '@hono/node-server';
 import { createGeminiModelAdapter } from './agents/model-adapter.js';
+import { createModelHealthMonitor, probeTriageModelOnStartup } from './agents/model-health.js';
 import { createSentinelScheduler } from './agents/sentinel.js';
 import { registerStaysTools } from './agents/stays-branch.js';
 import { createApp } from './app.js';
@@ -9,12 +10,20 @@ import { withTokenCache } from './auth/token-cache.js';
 import { registerResolutionToolHandlers } from './engine/tool-handlers.js';
 import { createResolutionWorker } from './engine/worker.js';
 import { registerGuestTools } from './guest/submit-intake-tool.js';
+import { createGeminiVisionAnalyzer } from './media/analyze.js';
+import { createSupabaseMediaStorage } from './media/storage.js';
 import { createPostgresTransactionRunner, createToolExecutor } from './tools/executor.js';
 import { createToolRegistry } from './tools/registry.js';
 import { registerSignalTools } from './triage/signal-tools.js';
 import { createDatabase } from './db.js';
 import { loadEnv } from './env.js';
 import { createLogger } from './logger.js';
+import {
+  attachVoiceWebSocketServer,
+  createVoicePipeline,
+  createVoiceProviderFromEnv,
+  createVoiceSessionStore,
+} from './voice/index.js';
 
 const env = loadEnv();
 const logger = createLogger();
@@ -43,11 +52,25 @@ const modelAdapter = createGeminiModelAdapter({
   triageModel: env.TRIAGE_MODEL,
   agentModel: env.AGENT_MODEL,
 });
+const modelHealth = createModelHealthMonitor(env.TRIAGE_MODEL);
+
+const mediaStorage = createSupabaseMediaStorage({
+  supabaseUrl: env.SUPABASE_URL,
+  serviceRoleKey: env.SUPABASE_SERVICE_ROLE_KEY,
+});
+const visionAnalyzer = createGeminiVisionAnalyzer({
+  apiKey: env.GOOGLE_GENERATIVE_AI_API_KEY,
+  model: env.VISION_MODEL,
+  logger,
+});
 
 const resolutionWorker = createResolutionWorker({
   sql: db.sql,
   toolExecutor,
   modelAdapter,
+  modelHealth,
+  mediaStorage,
+  visionAnalyzer,
   logger,
   databaseUrl: env.DATABASE_URL,
 });
@@ -78,29 +101,65 @@ const sentinelScheduler = createSentinelScheduler({
 });
 sentinelScheduler.start();
 
+const voiceProvider = createVoiceProviderFromEnv(env);
+const voiceSessionStore = createVoiceSessionStore();
+const voicePipeline = createVoicePipeline({
+  sql: db.sql,
+  logger,
+  onCaseQueued: triggerCaseProcessing,
+  onOutboxQueued: triggerOutboxPoll,
+});
+
 const app = createApp({
   webOrigin: env.WEB_ORIGIN,
   authClient,
   loadProfile: db.loadProfile,
   logger,
   trustProxy: env.TRUST_PROXY,
+  getModelHealth: () => modelHealth.getSnapshot(),
   guest: {
     sql: db.sql,
     toolExecutor,
     onCaseQueued: triggerCaseProcessing,
     onOutboxQueued: triggerOutboxPoll,
   },
-  audit: { sql: db.sql, toolExecutor, logger },
+  voice: {
+    sql: db.sql,
+    sessionStore: voiceSessionStore,
+    provider: voiceProvider,
+    ...(env.API_PUBLIC_URL ? { apiPublicUrl: env.API_PUBLIC_URL } : {}),
+  },
+  audit: { sql: db.sql, toolExecutor, logger, mediaStorage },
+  media: {
+    sql: db.sql,
+    storage: mediaStorage,
+    onCaseMediaQueued: () => triggerOutboxPoll(),
+  },
   signals: { sql: db.sql, toolExecutor, logger, onCaseQueued: triggerCaseProcessing },
 });
 
 const server = serve({ fetch: app.fetch, port: env.API_PORT }, (info) => {
-  logger.info('server.started', { port: info.port });
+  logger.info('server.started', { port: info.port, voiceProvider: voiceProvider.name });
+  // Make ONE real startup call to TRIAGE_MODEL; logs loudly at error level & degrades /health on rejection
+  void probeTriageModelOnStartup({
+    modelAdapter,
+    monitor: modelHealth,
+    logger,
+  });
+});
+
+const voiceWsServer = attachVoiceWebSocketServer(server, {
+  provider: voiceProvider,
+  sessionStore: voiceSessionStore,
+  pipeline: voicePipeline,
+  webOrigin: env.WEB_ORIGIN,
+  logger,
 });
 
 async function shutdown(signal: string): Promise<void> {
   logger.info('server.shutdown', { signal });
   sentinelScheduler.stop();
+  await voiceWsServer.close();
   await resolutionWorker.stop();
   server.close();
   await db.close();

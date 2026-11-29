@@ -61,6 +61,11 @@ import type { ReviewDecidedNotification } from '../audit/review-hook.js';
 import type { DatabaseSql } from '../db.js';
 import type { Logger } from '../logger.js';
 import {
+  assessPhotoEvidenceStrength,
+  formatHighConfidencePhotoAcknowledgement,
+  formatPhotoEvidenceForServiceRequest,
+} from '../media/decisions.js';
+import {
   evaluateCompensationPolicy,
   type CompensationAssessment,
 } from '../providers/compensation-calc.js';
@@ -84,6 +89,7 @@ import {
 } from '../triage/context-loader.js';
 import {
   buildDeterministicGuestIssueSummary,
+  isCourtesyOnlyGuestMessage,
   renderSafetyInstructions,
   resolveEmergencyNumberLabel,
   resolveHumanTeamLabel,
@@ -438,24 +444,24 @@ function buildLocalizedActionSummaries(params: {
 
   const opsCopy: Record<string, { srv: string; esc: string }> = {
     en: {
-      srv: 'We have submitted a service request to the responsible provider (status: requested, awaiting provider confirmation).',
-      esc: 'Your case has been escalated to our on-call operations team with all verified details.',
+      srv: 'We have requested an appointment with our local service partner and are waiting for them to confirm a time.',
+      esc: 'Our on-call operations team has all the details and is taking over directly.',
     },
     de: {
-      srv: 'Wir haben eine Serviceanfrage an den zuständigen Dienstleister übermittelt (Status: angefragt, Rückmeldung steht noch aus).',
-      esc: 'Ihr Vorgang wurde mit allen geprüften Angaben an unser Bereitschaftsteam übergeben.',
+      srv: 'Wir haben bereits einen Termin bei unserem zuständigen Servicepartner angefragt und warten auf dessen Rückmeldung.',
+      esc: 'Unser Bereitschaftsteam hat alle Angaben übernommen und kümmert sich direkt darum.',
     },
     es: {
-      srv: 'Hemos enviado una solicitud de servicio al proveedor correspondiente (estado: solicitada, pendiente de confirmación del proveedor).',
-      esc: 'Tu caso ha sido asignado a nuestro equipo de operaciones de guardia con todos los detalles verificados.',
+      srv: 'Ya hemos solicitado una visita a nuestro proveedor local y estamos esperando que nos confirme el horario.',
+      esc: 'Nuestro equipo de guardia ya tiene todos los detalles y se encarga directamente.',
     },
     it: {
-      srv: 'Abbiamo inviato una richiesta di intervento al fornitore competente (stato: richiesta inviata, in attesa di conferma).',
-      esc: 'La sua pratica è stata assegnata al nostro team operativo reperibile con tutti i dettagli verificati.',
+      srv: 'Abbiamo già richiesto un intervento al nostro partner locale e attendiamo conferma dell’orario.',
+      esc: 'Il nostro team operativo reperibile ha già tutti i dettagli e se ne occupa direttamente.',
     },
     fr: {
-      srv: "Nous avons transmis une demande d'intervention au prestataire compétent (statut : demandée, en attente de confirmation).",
-      esc: "Votre dossier a été transmis à notre équipe d'opérations d'astreinte avec tous les éléments vérifiés.",
+      srv: "Nous avons déjà demandé une intervention à notre prestataire local et attendons sa confirmation d'horaire.",
+      esc: "Notre équipe d'astreinte dispose de tous les éléments et prend le relais directement.",
     },
   };
 
@@ -534,11 +540,11 @@ function buildLocalizedConsolidatedFallback(params: {
     fr: `Prochaine mise à jour d'ici ${params.nextUpdateLabel}.`,
   };
   const header: Readonly<Record<string, string>> = {
-    en: `Update on case ${params.caseReference}${issueSuffix}:`,
-    de: `Update zu Vorgang ${params.caseReference}${issueSuffix}:`,
-    es: `Actualización sobre el caso ${params.caseReference}${issueSuffix}:`,
-    it: `Aggiornamento sulla pratica ${params.caseReference}${issueSuffix}:`,
-    fr: `Mise à jour du dossier ${params.caseReference}${issueSuffix} :`,
+    en: `Quick update${params.specificIssue ? ` regarding ${params.specificIssue}` : ''}:`,
+    de: `Kurzes Update${params.specificIssue ? ` zu ${params.specificIssue}` : ''}:`,
+    es: `Actualización${params.specificIssue ? ` sobre ${params.specificIssue}` : ''}:`,
+    it: `Aggiornamento${params.specificIssue ? ` su ${params.specificIssue}` : ''}:`,
+    fr: `Mise à jour${params.specificIssue ? ` concernant ${params.specificIssue}` : ''} :`,
   };
   const team = params.ownerTeamLabel || resolveHumanTeamLabel('human_escalation', lang);
   const classSummary: Readonly<Record<string, Readonly<Record<HandlingClass, string>>>> = {
@@ -935,10 +941,16 @@ export function buildCaseResolutionGraph(
             ? ` Flagged stale KB entries for cleanup: ${staleKb.map((k) => k.id).join(', ')}.`
             : '';
 
-        let serviceDescription = `${serviceStep?.instruction.slice(0, 320) ?? state.caseType ?? context.caseData.category} (${context.unit.name}).${staleNote}`;
+        const photoOps = formatPhotoEvidenceForServiceRequest(
+          context.evidence,
+          getContextSecrets(context),
+        );
+        const photoSuffix = photoOps.hasPhotos ? ` ${photoOps.providerNote}` : '';
+        let serviceDescription = `${serviceStep?.instruction.slice(0, 320) ?? state.caseType ?? context.caseData.category} (${context.unit.name}).${staleNote}${photoSuffix}`;
         let decisionCardBullets: string[] = [
           `Unit: ${context.unit.name} (${context.unit.externalRef})${context.city ? `, ${context.city}` : ''}`,
           `Routing: ${routing.matchedRule?.id ?? 'default'} -> ${routing.primaryProviderRef}`,
+          ...photoOps.decisionCardBullets,
           ...trustedKb.slice(0, 3).map((k) => `[TRUSTED ${k.id}] ${k.title}: ${k.body.slice(0, 140)}`),
           ...conflictingKb.slice(0, 2).map((k) => `[CONFLICT ${k.id}] ${k.title}`),
           ...staleKb.slice(0, 2).map((k) => `[STALE ${k.id}] Excluded from guest facts; flagged for cleanup`),
@@ -979,8 +991,11 @@ export function buildCaseResolutionGraph(
           });
           modelCalls += 1;
           rootCauseSummary = redactSensitiveText(res.object.rootCauseSummary);
-          serviceDescription = `${redactSensitiveText(res.object.recommendedServiceDescription)}${staleNote}`;
-          decisionCardBullets = res.object.decisionCardBullets.map((b) => redactSensitiveText(b));
+          serviceDescription = `${redactSensitiveText(res.object.recommendedServiceDescription)}${staleNote}${photoSuffix}`;
+          decisionCardBullets = [
+            ...res.object.decisionCardBullets.map((b) => redactSensitiveText(b)),
+            ...photoOps.decisionCardBullets,
+          ];
           shouldDispatch = Boolean(serviceStep) && dispatchPolicy === 'auto';
         }
 
@@ -1180,6 +1195,10 @@ export function buildCaseResolutionGraph(
         }
 
         throwIfAborted(signal, 'before propose_compensation');
+        const photoStrength = assessPhotoEvidenceStrength(context.evidence);
+        const compRationale = photoStrength.rationaleNote
+          ? `${assessment.rationale} ${photoStrength.rationaleNote}`.slice(0, 500)
+          : assessment.rationale.slice(0, 500);
         const propRes = await toolCaller.call({
           tool: 'propose_compensation',
           idempotencyKey: `lg-comp-prop:${state.caseId}:${proposeStep.id}:${assessment.rule.id}`,
@@ -1189,7 +1208,7 @@ export function buildCaseResolutionGraph(
             ruleId: assessment.rule.id,
             amountMinor: assessment.amountMinor,
             currency: assessment.currency,
-            rationale: assessment.rationale.slice(0, 500),
+            rationale: compRationale,
           },
         });
 
@@ -1302,19 +1321,25 @@ export function buildCaseResolutionGraph(
             model: 'deterministic-stays',
             summary: 'Checking unit availability for relocation/extension options',
           });
-          const availRes = await toolCaller.call({
-            tool: 'check_availability',
-            idempotencyKey: `lg-stays-avail:${state.caseId}`,
-            actor: { type: 'agent', agentId: 'stays', runId: staysRunId },
-            input: {
-              reservationId: context.reservation.id,
-              from: context.reservation.arrivalDate.slice(0, 10),
-              until: context.reservation.departureDate.slice(0, 10),
-              guests: context.reservation.composition.numberOfGuests,
-              scope: 'relocation',
-              limit: 5,
+          const availRes = await deps.toolExecutor.executeTool(
+            {
+              tool: 'check_availability',
+              idempotencyKey: `lg-stays-avail:${state.caseId}`,
+              organizationId: state.organizationId,
+              caseId: null,
+              expectedCaseVersion: null,
+              actor: { type: 'agent', agentId: 'stays', runId: staysRunId },
+              input: {
+                reservationId: context.reservation.id,
+                from: context.reservation.arrivalDate.slice(0, 10),
+                until: context.reservation.departureDate.slice(0, 10),
+                guests: context.reservation.composition.numberOfGuests,
+                scope: 'relocation',
+                limit: 5,
+              },
             },
-          });
+            { kind: 'server' },
+          );
           await finishAgentRun(sql, {
             organizationId: state.organizationId,
             caseId: state.caseId,
@@ -1325,9 +1350,9 @@ export function buildCaseResolutionGraph(
             summary: `Availability lookup (${availRes.status})`,
           });
           if (availRes.status === 'ok') {
-            const out = availRes.output as { options: Array<{ unitName: string; unitExternalRef: string; tier: string }> };
+            const out = availRes.output as { options: Array<{ unitName: string; unitExternalRef: string; rank: string }> };
             for (const opt of out.options) {
-              availabilityOptions.push(`${opt.unitName} (${opt.unitExternalRef}, ${opt.tier})`);
+              availabilityOptions.push(`${opt.unitName} (${opt.unitExternalRef}, ${opt.rank})`);
             }
           }
         }
@@ -1387,6 +1412,10 @@ export function buildCaseResolutionGraph(
     const staysOut = await staysFactNode(state);
 
     const defaultQueue = state.defaultQueueRef || resolveOrgDefaultQueueRef(context);
+    const photoHandoff = formatPhotoEvidenceForServiceRequest(
+      context.evidence,
+      getContextSecrets(context),
+    );
     const opsOutput: OpsNodeOutput = {
       routing: {
         ...routing,
@@ -1405,6 +1434,7 @@ export function buildCaseResolutionGraph(
       decisionCardBullets: [
         `Unit: ${context.unit.name} (${context.unit.externalRef})`,
         `Reason: ${state.triageReason}`,
+        ...photoHandoff.decisionCardBullets,
         ...trustedKb.slice(0, 3).map((k) => `[TRUSTED ${k.id}] ${k.title}`),
         ...conflictingKb.slice(0, 2).map((k) => `[CONFLICT ${k.id}] ${k.title}`),
       ],
@@ -1616,6 +1646,11 @@ export function buildCaseResolutionGraph(
               percentOfAccommodation: assessment.percentOfAccommodation,
             };
 
+      const photoEvidenceIds = assessPhotoEvidenceStrength(context.evidence).evidenceIds;
+      const reviewEvidenceIds = [
+        ...(state.verificationEvidenceId ? [state.verificationEvidenceId] : []),
+        ...photoEvidenceIds,
+      ];
       const revRes = await toolCaller.call({
         tool: 'request_review',
         idempotencyKey: `lg-review:${state.caseId}:${state.compensationId}`,
@@ -1629,7 +1664,7 @@ export function buildCaseResolutionGraph(
             0,
             500,
           ),
-          evidenceIds: state.verificationEvidenceId ? [state.verificationEvidenceId] : [],
+          evidenceIds: reviewEvidenceIds,
         },
       });
       await finishAgentRun(sql, {
@@ -1728,6 +1763,16 @@ export function buildCaseResolutionGraph(
         couponCurrency: null,
         hasApprovalProposal: Boolean(approvalRequestId),
       });
+      const approvalPhotoAck = formatHighConfidencePhotoAcknowledgement(
+        context.evidence,
+        state.language,
+        getContextSecrets(context),
+      );
+      if (approvalPhotoAck && !(isSafetyHazardCase || state.isSafetyEmergency)) {
+        localized.opsSummary = localized.opsSummary
+          ? `${approvalPhotoAck.text} ${localized.opsSummary}`
+          : approvalPhotoAck.text;
+      }
 
       const msgGen = await buildConsolidatedMessage({
         context,
@@ -2005,7 +2050,11 @@ export function buildCaseResolutionGraph(
         }
       }
     }
-    const missingVerifiedInfoForInquiry = isUnansweredInquiry && !verifiedInfoAnswer;
+    const isCourtesyOnly =
+      state.triageDecision === 'autonomous' &&
+      isCourtesyOnlyGuestMessage(collectGuestText(context));
+    const missingVerifiedInfoForInquiry =
+      isUnansweredInquiry && !verifiedInfoAnswer && !isCourtesyOnly;
 
     const needsPerson =
       effectiveSafety ||
@@ -2135,6 +2184,7 @@ export function buildCaseResolutionGraph(
     // verified KB answer for an inquiry, or honest unconfirmed-info handoff).
     const hasMaterialNewInfo =
       !effectiveSafety &&
+      !isCourtesyOnly &&
       (state.serviceRequestIds.length > 0 ||
         Boolean(couponCode) ||
         Boolean(state.approvalRequestId) ||
@@ -2163,6 +2213,17 @@ export function buildCaseResolutionGraph(
         fr: 'Nous avons vérifié les informations confirmées du logement et ne disposons pas encore de détails confirmés à ce sujet ; un collègue de notre équipe vérifie directement pour vous répondre.',
       };
       localized.opsSummary = missingInfoCopy[lang2] ?? missingInfoCopy['en']!;
+    }
+
+    const photoAck = formatHighConfidencePhotoAcknowledgement(
+      context.evidence,
+      state.language,
+      getContextSecrets(context),
+    );
+    if (photoAck && !effectiveSafety) {
+      localized.opsSummary = localized.opsSummary
+        ? `${photoAck.text} ${localized.opsSummary}`
+        : photoAck.text;
     }
 
     let consolidatedMessageId = state.consolidatedMessageId;
@@ -2453,8 +2514,8 @@ export async function buildConsolidatedMessage(params: {
                 ]),
             'HARD RULES:',
             `- Write ENTIRELY in language "${params.language}" — zero words in any other language.`,
-            `- Always include the exact case reference "${context.caseData.reference}" and explicitly name the concrete issue (${specificIssue}) so multi-case conversations stay unmistakable.`,
-            `- Clearly state what concrete step is happening RIGHT NOW and who is handling it (${ownerTeamLabel}).`,
+            `- Use warm, natural plain language (ISO 24495-1): NEVER include internal ticket/case IDs (like ${context.caseData.reference}), internal status labels (like "status: requested"), or robotic system jargon.`,
+            `- Explicitly reference the concrete issue (${specificIssue}) and clearly state what concrete step is happening RIGHT NOW and who is handling it (${ownerTeamLabel}).`,
             '- You are an AI assistant: NEVER claim or imply to be human.',
             '- Only talk about the topic the guest reported; NEVER mention unrelated equipment (locks, boilers, routers) that is not in confirmedOperationalState.',
             '- NEVER promise a technician arrival time or that a provider confirmed (always say "requested").',
@@ -2494,6 +2555,7 @@ export async function buildConsolidatedMessage(params: {
       hasConfirmedRefund: false,
       hasIssuedCoupon: context.compensations.some((c) => c.status === 'issued' || c.status === 'delivered'),
       approvedAmountMinor: context.compensations.find((c) => c.status === 'approved')?.valueMinor ?? null,
+      photoEvidence: context.evidence,
     });
     if (!guard.allowed) return { body: finalize(fallback), modelCalls: 1 };
     return { body, modelCalls: 1 };

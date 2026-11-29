@@ -32,6 +32,11 @@ import { z } from 'zod';
 import type { DatabaseSql } from '../db.js';
 import type { Logger } from '../logger.js';
 import {
+  verifyGuestReplyAgainstPhotoObservations,
+  type EvidenceLike,
+  type PhotoClaimVerificationResult,
+} from '../media/decisions.js';
+import {
   evaluateCompensationPolicy,
   type CompensationAssessment,
 } from '../providers/compensation-calc.js';
@@ -56,6 +61,7 @@ import {
 } from '../triage/context-loader.js';
 import {
   containsInternalKbCaveat,
+  containsUnresolvedPlaceholder,
   renderSafetyInstructions,
   resolveEmergencyNumberLabel,
 } from '../triage/first-reply.js';
@@ -117,9 +123,27 @@ export interface VersionAwareToolCaller {
   }): Promise<ToolResult>;
 }
 
+const READ_ONLY_TOOLS = new Set<ToolName>([
+  'get_case_context',
+  'search_knowledge',
+  'lookup_payment_records',
+  'check_availability',
+  'get_turnover_window',
+  'lookup_related_cases',
+]);
+
+const NON_CASE_SCOPED_READ_TOOLS = new Set<ToolName>([
+  'search_knowledge',
+  'check_availability',
+  'get_turnover_window',
+  'lookup_related_cases',
+]);
+
 /**
  * Wraps `ToolExecutor.executeTool` with automatic optimistic-version conflict retry so parallel
  * branches never fail spuriously when a sibling bumps `cases.version`.
+ * Read-only tools never send `expectedCaseVersion` (eliminating spurious `tool.aborted` conflicts
+ * when sibling branches mutate the case concurrently).
  */
 export function createVersionAwareToolCaller(params: {
   sql: DatabaseSql;
@@ -134,6 +158,21 @@ export function createVersionAwareToolCaller(params: {
 
   return {
     async call({ tool, idempotencyKey, actor, input }): Promise<ToolResult> {
+      const isReadOnly = READ_ONLY_TOOLS.has(tool);
+      const envelopeCaseId = NON_CASE_SCOPED_READ_TOOLS.has(tool) ? null : params.caseId;
+
+      if (isReadOnly) {
+        return params.toolExecutor.executeTool({
+          tool,
+          idempotencyKey,
+          organizationId: params.organizationId,
+          caseId: envelopeCaseId,
+          expectedCaseVersion: null,
+          actor,
+          input,
+        });
+      }
+
       for (let attempt = 0; attempt <= maxRetries; attempt += 1) {
         const res = await params.toolExecutor.executeTool({
           tool,
@@ -774,6 +813,8 @@ export interface OutgoingHonestyInput {
   hasIssuedCoupon: boolean;
   approvedAmountMinor?: number | null;
   hasApprovedStayChange?: boolean;
+  /** Optional case evidence used to ensure guest replies do not claim more than photo observations. */
+  photoEvidence?: readonly EvidenceLike[];
 }
 
 export interface OutgoingHonestyResult {
@@ -951,6 +992,8 @@ export interface OutgoingMessageGuardInput {
   hasIssuedCoupon: boolean;
   approvedAmountMinor?: number | null;
   hasApprovedStayChange?: boolean;
+  /** Optional case evidence used to ensure guest replies do not claim more than photo observations. */
+  photoEvidence?: readonly EvidenceLike[];
 }
 
 export interface OutgoingMessageGuardResult {
@@ -1030,6 +1073,19 @@ export function guardOutgoingGuestMessage(
     reasons.push('Message contains internal KB caveat or operator-only instruction');
   }
 
+  // Photo evidence honesty: reply must never claim to see more than high-confidence observations
+  if (input.photoEvidence) {
+    const photoCheck = verifyGuestReplyAgainstPhotoObservations(input.text, input.photoEvidence);
+    if (!photoCheck.passed) {
+      reasons.push(...photoCheck.violations);
+    }
+  }
+
+  // Block any unsubstituted template placeholder (`{{guest_issue_summary}}`, `{ownerTeam}`, etc.)
+  if (containsUnresolvedPlaceholder(input.text)) {
+    reasons.push('Message contains unresolved template placeholder (curly braces)');
+  }
+
   return {
     allowed: reasons.length === 0,
     reasons,
@@ -1082,6 +1138,7 @@ export function runDeterministicVerifierChecks(params: {
   bannedPhrasesHit?: readonly string[];
   claimedHuman?: boolean;
   privacyViolations?: readonly string[];
+  photoClaimVerification?: PhotoClaimVerificationResult | null;
 }): { passed: boolean; checklist: VerifierChecklistItem[]; canAutoIssueCoupon: boolean } {
   const checklist: VerifierChecklistItem[] = [];
 
@@ -1158,6 +1215,16 @@ export function runDeterministicVerifierChecks(params: {
         params.privacyViolations.length === 0
           ? 'No cross-guest or secret privacy leaks'
           : params.privacyViolations.join('; ').slice(0, 300),
+    });
+  }
+
+  if (params.photoClaimVerification) {
+    checklist.push({
+      item: 'photo_claims_grounded_in_observations',
+      passed: params.photoClaimVerification.passed,
+      note: params.photoClaimVerification.passed
+        ? 'Guest reply does not claim more than recorded photo observations'
+        : params.photoClaimVerification.violations.join('; ').slice(0, 300),
     });
   }
 
@@ -1278,6 +1345,10 @@ export async function executeVerifierGate(params: {
       })
     : undefined;
 
+  const photoClaimVerification = params.outgoingGuestText
+    ? verifyGuestReplyAgainstPhotoObservations(params.outgoingGuestText, context.evidence)
+    : null;
+
   const check = runDeterministicVerifierChecks({
     triageExists: context.existingTriage !== null,
     triageLatencyMs: context.existingTriage?.latencyMs ?? 0,
@@ -1296,6 +1367,7 @@ export async function executeVerifierGate(params: {
     bannedPhrasesHit,
     claimedHuman,
     privacyViolations: privacyCheck?.violations,
+    photoClaimVerification,
   });
 
   const targetType = compResult?.compensationId ? 'compensation' : 'service';
@@ -1551,6 +1623,7 @@ export async function generateConsolidatedGuestUpdate(params: {
       hasConfirmedRefund: false,
       hasIssuedCoupon,
       approvedAmountMinor: approvedComp?.valueMinor ?? null,
+      photoEvidence: context.evidence,
     });
 
     if (!guard.allowed) {

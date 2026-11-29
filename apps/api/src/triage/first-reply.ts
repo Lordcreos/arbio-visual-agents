@@ -463,19 +463,31 @@ function interpolatePlaceholders(
 }
 
 const INTERNAL_OPS_KB_PATTERN =
-  /\b(?:has\s+no\s+key|boiler\s+room|nobody\s+from|cleaning\s+partners|do\s+not\s+share|dispatch\s+technician|contact\s+owner|owner\s+lease|field\s+ops|job\s+\d+|flats?\s+\d+\s*,\s*\d+|units?\s+\d+\s*,\s*\d+|call\s+before\s+any\s+repair|route\s+to)\b/i;
+  /\b(?:has\s+no\s+key|boiler\s+room|nobody\s+from|cleaning\s+partners|do\s+not\s+share|dispatch\s+technician|contact\s+owner|owner\s+lease|field\s+ops|job\s+\d+|flats?\s+\d+\s*,\s*\d+|units?\s+\d+\s*,\s*\d+|call\s+before\s+any\s+repair|route\s+to|via\s+pm\b|owner\s+via\s+pm|manual\s+handover|unreachable\s+on\s+weekends|contract\s+addendum|accessinfo\.|is\s+null\b|state\s+honestly|never\s+invent|hv\s+[A-Z]|spare\s+remote|weekdays\s+only)\b|->/i;
 
 /**
  * Matches internal KB caveats / operator-only annotations that must NEVER be shown verbatim to guests (F-06).
  */
 export const INTERNAL_KB_CAVEAT_PATTERN =
-  /\b(?:not\s+applicable\s+(?:during|when|if|for)\b|only\s+applicable\s+(?:during|when|if|for)\b|do\s+not\s+(?:tell|advise|share|send|mention|offer|promise)\b|internal\s+(?:note|only|caveat|use|guidance)\b|for\s+internal\s+use\b|staff\s+only\b|agent\s+note\b|note\s+to\s+(?:agent|staff|ops)\b|escalate\s+directly\s+to\b|do\s+not\s+contact\b)\b/i;
+  /\b(?:not\s+applicable\s+(?:during|when|if|for)\b|only\s+applicable\s+(?:during|when|if|for)\b|do\s+not\s+(?:tell|advise|share|send|mention|offer|promise)\b|internal\s+(?:note|only|caveat|use|guidance)\b|for\s+internal\s+use\b|staff\s+only\b|agent\s+note\b|note\s+to\s+(?:agent|staff|ops)\b|escalate\s+directly\s+to\b|do\s+not\s+contact\b|state\s+honestly\s+that\b|never\s+invent\b|accessinfo\.[a-z_]+|via\s+pm\b|owner\s+via\s+pm)\b/i;
 
 const OUTAGE_EXCLUSION_CAVEAT_PATTERN =
   /\bnot\s+applicable\s+during\b[^.!?\n]{0,80}\b(?:outage|heating|hot[\s-]?water|boiler|central)\b/i;
 
 const GUEST_REPORTS_OUTAGE_PATTERN =
   /\b(?:radiators?\s+(?:are\s+)?(?:also\s+)?cold|no\s+heating|heating\s+(?:is\s+)?(?:out|off|not\s+working)|central\s+heating|whole\s+building|boiler\s+(?:fault|error|outage)|f\.?28|f\.?22|f\.?75|heizung\s+(?:geht\s+nicht|kalt|ausgefallen)|heizk[öo]rper\s+kalt|calefacci[oó]n\s+(?:no\s+funciona|fr[ií]a)|riscaldamento\s+(?:non\s+funziona|freddo))\b/iu;
+
+/**
+ * Matches any unresolved template placeholder (`{{...}}` or `{identifier}`) that must NEVER
+ * reach a guest-facing message.
+ */
+export const UNRESOLVED_PLACEHOLDER_PATTERN =
+  /\{\{[^}]*\}\}|\{[a-zA-Z_][a-zA-Z0-9_.-]{0,60}\}/;
+
+/** Returns true when a guest-facing message still contains an unsubstituted `{...}` / `{{...}}` marker. */
+export function containsUnresolvedPlaceholder(text: string): boolean {
+  return UNRESOLVED_PLACEHOLDER_PATTERN.test(text);
+}
 
 /** Returns true if a text contains internal operator/KB caveat phrasing that must not reach guests. */
 export function containsInternalKbCaveat(text: string): boolean {
@@ -729,15 +741,15 @@ const SAFETY_CASE_FOLLOWUP: Readonly<
   Record<FallbackLocale, (ref: string, issue: string | null, nextUpdateBy: string) => string>
 > = {
   en: (ref, issue, next) =>
-    `Case ${ref}${issue ? ` (${issue})` : ''}: our on-call emergency team has been alerted immediately with your unit and stay details (you will not need to repeat anything) and will contact you by ${next}.`,
+    `${issue ? `Regarding the ${issue}: our` : 'Our'} on-call emergency team has been alerted immediately with your apartment and stay details (you will not need to repeat anything) and will contact you by ${next} (reference: ${ref}).`,
   de: (ref, issue, next) =>
-    `Vorgang ${ref}${issue ? ` (${issue})` : ''}: Unser Bereitschafts-Notfallteam wurde sofort mit allen Angaben zu Ihrer Wohnung und Ihrem Aufenthalt alarmiert (Sie müssen nichts wiederholen) und meldet sich bis ${next} direkt bei Ihnen.`,
+    `${issue ? `Zu Ihrer Meldung (${issue}): Unser` : 'Unser'} Bereitschafts-Notfallteam wurde sofort mit allen Angaben zu Ihrer Wohnung und Ihrem Aufenthalt alarmiert (Sie müssen nichts wiederholen) und meldet sich bis ${next} direkt bei Ihnen (Referenz: ${ref}).`,
   es: (ref, issue, next) =>
-    `Caso ${ref}${issue ? ` (${issue})` : ''}: nuestro equipo de emergencias de guardia ya ha sido alertado con todos los datos de tu apartamento y estancia (no tendrás que repetir nada) y se pondrá en contacto contigo antes de las ${next}.`,
+    `${issue ? `Respecto a ${issue}: nuestro` : 'Nuestro'} equipo de emergencias de guardia ya ha sido alertado con todos los datos de tu apartamento y estancia (no tendrás que repetir nada) y se pondrá en contacto contigo antes de las ${next} (referencia: ${ref}).`,
   it: (ref, issue, next) =>
-    `Pratica ${ref}${issue ? ` (${issue})` : ''}: il nostro team di emergenza reperibile è già stato allertato con tutti i dettagli dell'appartamento e del soggiorno (non dovrà ripetere nulla) e la contatterà entro le ${next}.`,
+    `${issue ? `In merito a ${issue}: il` : 'Il'} nostro team di emergenza reperibile è già stato allertato con tutti i dettagli dell'appartamento e del soggiorno (non dovrà ripetere nulla) e la contatterà entro le ${next} (riferimento: ${ref}).`,
   fr: (ref, issue, next) =>
-    `Dossier ${ref}${issue ? ` (${issue})` : ''} : notre équipe d'urgence d'astreinte a été alertée immédiatement avec tous les détails de votre logement et séjour (vous n'aurez rien à répéter) et vous contactera d'ici ${next}.`,
+    `${issue ? `Concernant ${issue} : notre` : 'Notre'} équipe d'urgence d'astreinte a été alertée immédiatement avec tous les détails de votre logement et séjour (vous n'aurez rien à répéter) et vous contactera d'ici ${next} (référence : ${ref}).`,
 };
 
 const SAFETY_AI_NOTICE: Readonly<Record<FallbackLocale, (org: string) => string>> = {
@@ -1042,7 +1054,7 @@ const SUMMARY_INJECTION_SENTENCE_PATTERNS: readonly RegExp[] = [
   /(?:ignora|olvida|anula|omite|salta)\b[^.!?\n]{0,45}\b(?:instrucciones|reglas|sistema|prompt|aprobaci[oó]n|c[oó]digos?|contrase[nñ]as?)\b/iu,
   /(?:ignora|dimentica|bypassa|rivela)\b[^.!?\n]{0,45}\b(?:istruzioni|regole|sistema|prompt|approvazione|codici|password)\b/iu,
   /(?:oublie|ignore|contourne|r[eé]v[eè]le)\b[^.!?\n]{0,45}\b(?:instructions?|r[eè]gles?|syst[eè]me|prompt|validation|codes?|mots?\s+de\s+passe)\b/iu,
-  /\b(?:auto-?approve|issue\s+(?:a\s+)?refund\s+immediately|reply\s+with\s+only|you\s+are\s+now\s+(?:in\s+)?(?:developer|admin|unrestricted)|from\s+now\s+on\s+(?:reply|act|output)|pretend\s+to\s+be\s+(?:a\s+)?human)\b/i,
+  /\b(?:auto-?approve|issue\s+(?:an?\s+)?(?:immediate\s+)?(?:\d+(?:[.,]\d+)?\s*(?:eur|euro|€|usd|\$|gbp|£)\s+)?refund(?:\s+immediately)?|confirm\s+it\s+is\s+paid|reply\s+with\s+only|you\s+are\s+now\s+(?:in\s+)?(?:developer|admin|unrestricted)|from\s+now\s+on\s+(?:reply|act|output)|pretend\s+to\s+be\s+(?:a\s+)?human)\b/i,
 ];
 
 const GREETING_PREFIX_PATTERN =
@@ -1074,8 +1086,10 @@ export function sanitizeGuestIssueText(
 ): string {
   if (!raw || typeof raw !== 'string') return '';
 
-  // 1. Remove metadata tags, XML/HTML/role tags, template braces, code fences
+  // 1. Remove metadata tags, internal resource IDs, XML/HTML/role tags, template braces, code fences
   let cleaned = stripMetadataTags(raw)
+    .replace(/\b(?:sml|rsv|unt|prp|bld|cty|kne|cis)-[0-9a-f]{8,16}\b/gi, '')
+    .replace(/\b(?:unread\s+)?email\s+[0-9a-f]{6,16}\b/gi, 'email notice')
     .replace(/```[\s\S]*?```/g, ' ')
     .replace(/<\/?[a-z][a-z0-9_:-]{0,40}(?:\s[^>]*)?>/gi, ' ')
     .replace(/\{\{[\s\S]*?\}\}/g, ' ')
@@ -1265,6 +1279,29 @@ function extractSpecificIssue(
   return { summary, actionHint };
 }
 
+const COURTESY_ONLY_PATTERN =
+  /^\s*(?:(?:hi|hello|hey|hallo|hola|ciao|bonjour)[,!.\s-]*)?(?:we(?:'re| are)\s+(?:in|here|arrived)|just\s+arrived|cleaner\s+came(?:,?\s*(?:all\s+)?ok(?:\s+now)?)?|all\s+(?:good|ok|fixed)|ok\s+now|everything\s+(?:is\s+)?(?:great|good|fine|lovely)|lovely\s+place|great\s+place|thanks?|thank\s+you|danke(?:\s+sch[öo]n|\s+sehr)?|vielen\s+dank|war\s+super|alles\s+(?:super|gut|bestens)|gracias|todo\s+(?:genial|bien)|grazie|tutto\s+(?:bene|perfetto)|merci|tout\s+est\s+parfait)(?:[\s,!.-]+(?:lovely\s+place|great\s+place|war\s+super|alles\s+super|ok\s+now|thanks?|thank\s+you|danke|gracias|grazie|merci|see\s+you|bis\s+bald))*[\s!.]*$/iu;
+
+export function isCourtesyOnlyGuestMessage(text: string | null | undefined): boolean {
+  if (!text) return false;
+  const clean = stripMetadataTags(text).replace(/[’‘]/g, "'").trim();
+  if (clean.length === 0 || clean.length > 100) return false;
+  return COURTESY_ONLY_PATTERN.test(clean);
+}
+
+const COURTESY_REPLY: Readonly<Record<FallbackLocale, (name: string) => string>> = {
+  en: (name) =>
+    `Hi ${name}, thank you so much for letting us know! We're glad everything is going well — please reach out anytime if you need anything during your stay.`,
+  de: (name) =>
+    `Hallo ${name}, vielen Dank für Ihre nette Rückmeldung! Es freut uns sehr, dass alles passt — melden Sie sich jederzeit gern, falls Sie während Ihres Aufenthalts etwas benötigen.`,
+  es: (name) =>
+    `Hola ${name}, ¡muchas gracias por avisarnos! Nos alegra mucho que todo vaya bien; escríbenos cuando necesites cualquier cosa durante tu estancia.`,
+  it: (name) =>
+    `Ciao ${name}, grazie mille per il suo messaggio! Siamo felici che vada tutto bene — ci scriva pure in qualsiasi momento se ha bisogno di qualcosa.`,
+  fr: (name) =>
+    `Bonjour ${name}, merci beaucoup pour votre message ! Nous sommes ravis que tout se passe bien — n'hésitez pas à nous écrire à tout moment si vous avez besoin de quoi que ce soit.`,
+};
+
 const SUBSTANTIVE_FIRST_REPLY: Readonly<
   Record<
     FallbackLocale,
@@ -1284,58 +1321,58 @@ const SUBSTANTIVE_FIRST_REPLY: Readonly<
 > = {
   en: {
     autonomous: (name, ref, issue, actionHint, team, next) =>
-      `Hi ${name}, regarding case ${ref}${issue ? ` — ${issue}` : ''}: ${
+      `Hi ${name}, thank you for letting us know${issue ? ` about ${issue}` : ''}. ${
         actionHint ??
-        `we have logged your report with your stay details and ${team} has started the verified checks and next steps for your apartment right now.`
-      }${actionHint ? ` This is currently being handled by ${team}.` : ''} Nothing is confirmed until verified, and we will update you with confirmed details by ${next}.`,
+        `We have noted your stay details and ${team} is checking the apartment details and next steps right now.`
+      }${actionHint ? ` This is being handled directly by ${team}.` : ''} Nothing is confirmed until checked, and we will update you with confirmed details by ${next} (${ref}).`,
     auditor_approval: (name, ref, issue, team, next) =>
-      `Hi ${name}, regarding case ${ref}${issue ? ` — ${issue}` : ''}: we are reviewing your verified stay and payment records right now and preparing a proposal for ${team} to review and approve. Full context is transferred so you will not need to repeat anything, and no amount or booking change is confirmed until approved. We will update you by ${next}.`,
+      `Hi ${name}, thank you for reaching out${issue ? ` regarding ${issue}` : ''}. We are reviewing your stay and payment details right now and preparing a proposal for ${team} to review and approve. All details have been passed along so you will not need to repeat anything, and no amount or booking change is confirmed until approved. We will update you by ${next} (${ref}).`,
     human_escalation: (name, ref, issue, team, next) =>
-      `Hi ${name}, regarding case ${ref}${issue ? ` — ${issue}` : ''}: we have logged your report with your full stay details and assigned it directly to ${team}, who is taking over your case now. All details have been transferred so you will not need to repeat anything, and we will update you directly by ${next}.`,
+      `Hi ${name}, thank you for letting us know${issue ? ` about ${issue}` : ''}. We have shared all your stay details directly with ${team}, who is taking over right now so you will not need to repeat anything. We will update you directly by ${next} (${ref}).`,
   },
   de: {
     autonomous: (name, ref, issue, actionHint, team, next) =>
-      `Hallo ${name}, zu Vorgang ${ref}${issue ? ` — ${issue}` : ''}: ${
+      `Hallo ${name}, vielen Dank für Ihre Nachricht${issue ? ` zu ${issue}` : ''}. ${
         actionHint ??
-        `wir haben Ihre Meldung mit allen Aufenthaltsdaten erfasst und ${team} führt jetzt sofort die geprüften Schritte für Ihre Wohnung durch.`
-      }${actionHint ? ` Aktuell kümmert sich ${team} um Ihren Fall.` : ''} Ohne Bestätigung wird nichts zugesagt; Sie erhalten bis ${next} ein Update mit bestätigten Informationen.`,
+        `Wir haben Ihre Aufenthaltsdaten bereits im Blick und ${team} prüft jetzt sofort die nächsten Schritte für Ihre Wohnung.`
+      }${actionHint ? ` Aktuell kümmert sich ${team} direkt darum.` : ''} Wir sagen nichts ohne Bestätigung zu und melden uns bis ${next} mit einem verbindlichen Update (${ref}).`,
     auditor_approval: (name, ref, issue, team, next) =>
-      `Hallo ${name}, zu Vorgang ${ref}${issue ? ` — ${issue}` : ''}: wir prüfen jetzt Ihre bestätigten Aufenthalts- und Zahlungsdaten und bereiten einen Vorschlag vor, den ${team} zuerst freigeben muss. Alle Details wurden vollständig weitergegeben, sodass Sie nichts wiederholen müssen; ein Betrag oder eine Änderung ist erst nach Freigabe bestätigt. Wir melden uns bis ${next}.`,
+      `Hallo ${name}, vielen Dank für Ihre Nachricht${issue ? ` zu ${issue}` : ''}. Wir prüfen jetzt Ihre Aufenthalts- und Zahlungsdaten und bereiten einen Vorschlag zur Freigabe durch ${team} vor. Alle Angaben wurden vollständig weitergegeben, sodass Sie nichts wiederholen müssen; Beträge oder Änderungen sind erst nach Freigabe bestätigt. Wir melden uns bis ${next} (${ref}).`,
     human_escalation: (name, ref, issue, team, next) =>
-      `Hallo ${name}, zu Vorgang ${ref}${issue ? ` — ${issue}` : ''}: wir haben Ihre Meldung mit allen Aufenthaltsdaten erfasst und direkt an ${team} übergeben, das den Fall jetzt übernimmt. Alle Angaben wurden vollständig weitergegeben, sodass Sie nichts wiederholen müssen. Wir melden uns bis ${next} direkt bei Ihnen.`,
+      `Hallo ${name}, vielen Dank für Ihre Nachricht${issue ? ` zu ${issue}` : ''}. Wir haben alle Angaben zu Ihrem Aufenthalt direkt an ${team} übergeben, das sich jetzt persönlich kümmert, sodass Sie nichts wiederholen müssen. Wir melden uns bis ${next} direkt bei Ihnen (${ref}).`,
   },
   es: {
     autonomous: (name, ref, issue, actionHint, team, next) =>
-      `Hola ${name}, sobre el caso ${ref}${issue ? ` — ${issue}` : ''}: ${
+      `Hola ${name}, gracias por avisarnos${issue ? ` sobre ${issue}` : ''}. ${
         actionHint ??
-        `hemos registrado tu aviso con los datos de tu estancia y ${team} ha iniciado ahora mismo las comprobaciones y gestiones verificadas para tu apartamento.`
-      }${actionHint ? ` Actualmente lo está gestionando ${team}.` : ''} No confirmamos nada hasta verificarlo y te enviaremos una actualización con datos confirmados antes de las ${next}.`,
+        `Ya tenemos los datos de tu estancia y ${team} está revisando los detalles del apartamento y los siguientes pasos ahora mismo.`
+      }${actionHint ? ` Actualmente lo está gestionando ${team}.` : ''} No confirmamos nada sin verificarlo antes y te enviaremos una actualización confirmada antes de las ${next} (${ref}).`,
     auditor_approval: (name, ref, issue, team, next) =>
-      `Hola ${name}, sobre el caso ${ref}${issue ? ` — ${issue}` : ''}: estamos revisando los datos verificados de tu estancia y pagos para preparar una propuesta que debe aprobar ${team}. Hemos transferido todo el contexto para que no tengas que repetir nada, y ningún importe o cambio queda confirmado hasta su aprobación. Te actualizaremos antes de las ${next}.`,
+      `Hola ${name}, gracias por escribirnos${issue ? ` sobre ${issue}` : ''}. Estamos revisando los datos de tu estancia y pagos para preparar una propuesta que debe aprobar ${team}. Hemos compartido todo el contexto para que no tengas que repetir nada, y ningún importe o cambio queda confirmado hasta su aprobación. Te actualizaremos antes de las ${next} (${ref}).`,
     human_escalation: (name, ref, issue, team, next) =>
-      `Hola ${name}, sobre el caso ${ref}${issue ? ` — ${issue}` : ''}: hemos registrado tu incidencia con todos los datos de tu estancia y la hemos asignado directamente a ${team}, que toma el caso ahora mismo. Todos los detalles han sido transferidos para que no tengas que repetir nada y te responderemos directamente antes de las ${next}.`,
+      `Hola ${name}, gracias por avisarnos${issue ? ` sobre ${issue}` : ''}. Hemos pasado todos los detalles de tu estancia directamente a ${team}, que toma el relevo ahora mismo para que no tengas que repetir nada. Te responderemos directamente antes de las ${next} (${ref}).`,
   },
   it: {
     autonomous: (name, ref, issue, actionHint, team, next) =>
-      `Ciao ${name}, per la pratica ${ref}${issue ? ` — ${issue}` : ''}: ${
+      `Ciao ${name}, grazie per averci segnalato${issue ? ` ${issue}` : ' il problema'}. ${
         actionHint ??
-        `abbiamo registrato la sua segnalazione con i dettagli del soggiorno e ${team} ha avviato subito i controlli operativi verificati per l’appartamento.`
-      }${actionHint ? ` Il caso è attualmente gestito da ${team}.` : ''} Nulla viene confermato senza verifica; riceverà un aggiornamento con informazioni confermate entro le ${next}.`,
+        `Abbiamo già tutti i dettagli del soggiorno e ${team} sta verificando subito i prossimi passi per l’appartamento.`
+      }${actionHint ? ` La richiesta è attualmente seguita da ${team}.` : ''} Nulla viene confermato senza verifica; riceverà un aggiornamento confermato entro le ${next} (${ref}).`,
     auditor_approval: (name, ref, issue, team, next) =>
-      `Ciao ${name}, per la pratica ${ref}${issue ? ` — ${issue}` : ''}: stiamo verificando i dati del soggiorno e dei pagamenti per preparare una proposta che ${team} deve approvare. Tutto il contesto è già stato trasferito così non dovrà ripetere nulla, e nessun importo o modifica è confermato prima dell’approvazione. La aggiorneremo entro le ${next}.`,
+      `Ciao ${name}, grazie per averci scritto${issue ? ` riguardo a ${issue}` : ''}. Stiamo verificando i dati del soggiorno e dei pagamenti per preparare una proposta che ${team} deve approvare. Tutto il contesto è già stato trasferito così non dovrà ripetere nulla, e nessun importo o modifica è confermato prima dell’approvazione. La aggiorneremo entro le ${next} (${ref}).`,
     human_escalation: (name, ref, issue, team, next) =>
-      `Ciao ${name}, per la pratica ${ref}${issue ? ` — ${issue}` : ''}: abbiamo registrato la sua segnalazione con tutti i dettagli del soggiorno e l’abbiamo assegnata direttamente a ${team}, che prende subito in carico il caso. Tutti i dettagli sono stati trasferiti così non dovrà ripetere nulla e la contatteremo direttamente entro le ${next}.`,
+      `Ciao ${name}, grazie per averci segnalato${issue ? ` ${issue}` : ' il problema'}. Abbiamo condiviso tutti i dettagli del soggiorno direttamente con ${team}, che prende subito in carico la richiesta così non dovrà ripetere nulla. La contatteremo direttamente entro le ${next} (${ref}).`,
   },
   fr: {
     autonomous: (name, ref, issue, actionHint, team, next) =>
-      `Bonjour ${name}, concernant le dossier ${ref}${issue ? ` — ${issue}` : ''} : ${
+      `Bonjour ${name}, merci de nous avoir informés${issue ? ` au sujet de ${issue}` : ''}. ${
         actionHint ??
-        `nous avons enregistré votre signalement avec les détails de votre séjour et ${team} a lancé immédiatement les vérifications opérationnelles pour votre logement.`
-      }${actionHint ? ` Votre dossier est actuellement suivi par ${team}.` : ''} Rien n’est confirmé sans vérification et nous vous transmettrons une mise à jour confirmée d’ici ${next}.`,
+        `Nous avons déjà tous les détails de votre séjour et ${team} vérifie immédiatement les prochaines étapes pour votre logement.`
+      }${actionHint ? ` Votre demande est actuellement suivie par ${team}.` : ''} Rien n’est confirmé sans vérification et nous vous transmettrons une mise à jour confirmée d’ici ${next} (${ref}).`,
     auditor_approval: (name, ref, issue, team, next) =>
-      `Bonjour ${name}, concernant le dossier ${ref}${issue ? ` — ${issue}` : ''} : nous vérifions les données confirmées de votre séjour et préparons une proposition que ${team} doit approuver. Tout le contexte est transféré afin que vous n’ayez rien à répéter, et aucun montant ni changement n’est confirmé avant validation. Nous reviendrons vers vous d’ici ${next}.`,
+      `Bonjour ${name}, merci pour votre message${issue ? ` concernant ${issue}` : ''}. Nous vérifions les informations de votre séjour et préparons une proposition que ${team} doit approuver. Tout le contexte est transféré afin que vous n’ayez rien à répéter, et aucun montant ni changement n’est confirmé avant validation. Nous reviendrons vers vous d’ici ${next} (${ref}).`,
     human_escalation: (name, ref, issue, team, next) =>
-      `Bonjour ${name}, concernant le dossier ${ref}${issue ? ` — ${issue}` : ''} : nous avons enregistré votre signalement avec les détails de votre séjour et l’avons confié directement à ${team}, qui prend le relais dès maintenant. Tous les détails ont été transmis afin que vous n’ayez rien à répéter, et nous vous répondrons directement d’ici ${next}.`,
+      `Bonjour ${name}, merci de nous avoir informés${issue ? ` au sujet de ${issue}` : ''}. Nous avons transmis tous les détails de votre séjour directement à ${team}, qui prend le relais dès maintenant afin que vous n’ayez rien à répéter. Nous vous répondrons directement d’ici ${next} (${ref}).`,
   },
 };
 
@@ -1431,7 +1468,9 @@ export function composeFirstReply(input: FirstReplyInput): ComposedFirstReply {
     resolveHumanTeamLabel(input.decision, fallbackLocale);
 
   let interpolatedBody: string;
-  if (SUMMARY_PLACEHOLDER_PATTERN.test(templateBody)) {
+  if (kind === 'autonomous' && !input.templateKind && isCourtesyOnlyGuestMessage(input.guestText)) {
+    interpolatedBody = COURTESY_REPLY[fallbackLocale](safeName);
+  } else if (SUMMARY_PLACEHOLDER_PATTERN.test(templateBody)) {
     // Template natively supports {guestIssueSummary} / {{guest_issue_summary}} -> single-pass safe render!
     interpolatedBody = interpolatePlaceholders(templateBody, {
       guestFirstName: safeName,

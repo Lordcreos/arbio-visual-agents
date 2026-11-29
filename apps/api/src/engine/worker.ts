@@ -33,6 +33,7 @@ import {
 import type { BaseCheckpointSaver } from '@langchain/langgraph';
 import type postgres from 'postgres';
 import type { ModelAdapter } from '../agents/model-adapter.js';
+import type { ModelHealthMonitor } from '../agents/model-health.js';
 import { formatLocalTimeForGuest } from '../agents/service-standards.js';
 import {
   registerReviewDecidedListener,
@@ -40,6 +41,12 @@ import {
 } from '../audit/review-hook.js';
 import type { DatabaseSql } from '../db.js';
 import type { Logger } from '../logger.js';
+import type { VisionAnalyzer } from '../media/analyze.js';
+import {
+  analyzePendingCasePhotos,
+  MEDIA_VISION_OUTBOX_DESTINATION,
+} from '../media/service.js';
+import type { MediaStorageAdapter } from '../media/storage.js';
 import type { ToolExecutor } from '../tools/types.js';
 import { loadOrgKnowledge } from '../triage/context-loader.js';
 import { runTriageFastPath } from '../triage/engine.js';
@@ -89,6 +96,9 @@ export interface CreateResolutionWorkerDeps {
   sql: DatabaseSql;
   toolExecutor: ToolExecutor;
   modelAdapter: ModelAdapter;
+  modelHealth?: ModelHealthMonitor;
+  mediaStorage?: MediaStorageAdapter;
+  visionAnalyzer?: VisionAnalyzer;
   logger: Logger;
   /** Direct Postgres URL for LangGraph PostgresSaver (schema `langgraph`). Omit in pure unit tests to use MemorySaver. */
   databaseUrl?: string;
@@ -136,6 +146,25 @@ export function createResolutionWorker(deps: CreateResolutionWorkerDeps): Resolu
     }
     inFlightCases.add(caseId);
     try {
+      // Analyze any pending finalized guest photos BEFORE triage so visual evidence feeds escalateOnly triage
+      if (deps.mediaStorage && deps.visionAnalyzer) {
+        try {
+          await analyzePendingCasePhotos({
+            sql: deps.sql,
+            storage: deps.mediaStorage,
+            visionAnalyzer: deps.visionAnalyzer,
+            logger: deps.logger,
+            organizationId,
+            caseId,
+          });
+        } catch (err) {
+          deps.logger.warn('worker.photo_analysis_deferred', {
+            caseId,
+            error: err instanceof Error ? err.message : String(err),
+          });
+        }
+      }
+
       const checkpointer = options?.checkpointer ?? (await getCheckpointer());
       // Fast lane guarantees triage + first reply runs immediately even under 50 concurrent cases
       await fastLane.run(async () => {
@@ -143,6 +172,7 @@ export function createResolutionWorker(deps: CreateResolutionWorkerDeps): Resolu
           sql: deps.sql,
           toolExecutor: deps.toolExecutor,
           modelAdapter: deps.modelAdapter,
+          modelHealth: deps.modelHealth,
           logger: deps.logger,
           organizationId,
           caseId,
@@ -508,7 +538,7 @@ export function createResolutionWorker(deps: CreateResolutionWorkerDeps): Resolu
       with next_rows as (
         select id
         from public.outbox_messages
-        where destination in ('agent_concierge', 'playbook_engine')
+        where destination in ('agent_concierge', 'playbook_engine', 'media_vision_analysis')
           and case_id is not null
           and (
             (status = 'pending' and (next_attempt_at is null or next_attempt_at <= now()))
@@ -531,7 +561,21 @@ export function createResolutionWorker(deps: CreateResolutionWorkerDeps): Resolu
       claimed.map(async (row) => {
         if (!row.case_id) return;
         try {
-          if (row.destination === 'playbook_engine' && row.payload['kind'] === 'review_decided') {
+          if (row.destination === MEDIA_VISION_OUTBOX_DESTINATION) {
+            if (deps.mediaStorage && deps.visionAnalyzer) {
+              const analysisRes = await analyzePendingCasePhotos({
+                sql: deps.sql,
+                storage: deps.mediaStorage,
+                visionAnalyzer: deps.visionAnalyzer,
+                logger: deps.logger,
+                organizationId: row.organization_id,
+                caseId: row.case_id,
+              });
+              if (analysisRes.escalatedRetriageQueued && !inFlightCases.has(row.case_id)) {
+                await processCase(row.organization_id, row.case_id);
+              }
+            }
+          } else if (row.destination === 'playbook_engine' && row.payload['kind'] === 'review_decided') {
             await resumeAfterReview(row.case_id, {
               organizationId: row.organization_id,
               caseId: row.case_id,
@@ -546,36 +590,66 @@ export function createResolutionWorker(deps: CreateResolutionWorkerDeps): Resolu
               caseVersion: row.payload['caseVersion'] !== undefined ? Number(row.payload['caseVersion']) : null,
             });
           } else if (row.payload['kind'] === 'guest_message' && typeof row.payload['messageId'] === 'string') {
-            const msgRows = await deps.sql<{ body: string; handled_at: Date | null }[]>`
-              select m.body, c.handled_at
+            const msgRows = await deps.sql<
+              {
+                body: string;
+                msg_seq: string;
+                msg_created_at: Date;
+                handled_at: Date | null;
+                has_later_agent_reply: boolean;
+              }[]
+            >`
+              select
+                m.body,
+                m.seq::text as msg_seq,
+                m.created_at as msg_created_at,
+                c.handled_at,
+                exists (
+                  select 1 from public.messages am
+                  where am.case_id = c.id
+                    and am.organization_id = c.organization_id
+                    and am.author_type = 'agent'
+                    and am.visibility = 'public'
+                    and am.seq > m.seq
+                ) as has_later_agent_reply
               from public.messages m
               join public.cases c on c.id = ${row.case_id}::uuid and c.organization_id = m.organization_id
               where m.id = ${row.payload['messageId']}::uuid
                 and m.organization_id = ${row.organization_id}::uuid
               limit 1
             `;
-            const body = msgRows[0]?.body ?? '';
-            const alreadyHandled = Boolean(msgRows[0]?.handled_at);
+            const msgInfo = msgRows[0];
+            const body = msgInfo?.body ?? '';
+            const alreadyHandled = Boolean(msgInfo?.handled_at);
+            const alreadyAnswered = Boolean(msgInfo?.has_later_agent_reply);
+            const arrivedBeforeHandled =
+              Boolean(msgInfo?.handled_at) &&
+              Boolean(msgInfo?.msg_created_at) &&
+              new Date(msgInfo!.msg_created_at).getTime() <= new Date(msgInfo!.handled_at!).getTime();
+
             if (alreadyHandled) {
-              // Follow-up message on an already-handled case: checks safety override first,
-              // then status inquiry, then posts an honest localized follow-up reply into PublicCase.
-              await handleGuestFollowUpMessage({
-                sql: deps.sql,
-                toolExecutor: deps.toolExecutor,
-                organizationId: row.organization_id,
-                caseId: row.case_id,
-                messageId: row.payload['messageId'],
-                messageBody: body,
-              });
+              // Skip if this message was the initial message already answered by `onCaseQueued`!
+              if (!alreadyAnswered && !arrivedBeforeHandled) {
+                await handleGuestFollowUpMessage({
+                  sql: deps.sql,
+                  toolExecutor: deps.toolExecutor,
+                  organizationId: row.organization_id,
+                  caseId: row.case_id,
+                  messageId: row.payload['messageId'],
+                  messageBody: body,
+                });
+              }
             } else if (isPureStatusInquiry(body)) {
-              await handleGuestStatusInquiry({
-                sql: deps.sql,
-                toolExecutor: deps.toolExecutor,
-                organizationId: row.organization_id,
-                caseId: row.case_id,
-                messageId: row.payload['messageId'],
-                messageBody: body,
-              });
+              if (!alreadyAnswered) {
+                await handleGuestStatusInquiry({
+                  sql: deps.sql,
+                  toolExecutor: deps.toolExecutor,
+                  organizationId: row.organization_id,
+                  caseId: row.case_id,
+                  messageId: row.payload['messageId'],
+                  messageBody: body,
+                });
+              }
             } else if (!inFlightCases.has(row.case_id)) {
               await processCase(row.organization_id, row.case_id);
             }

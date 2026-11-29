@@ -103,11 +103,12 @@ export async function runSentinelSweep(params: RunSentinelSweepParams): Promise<
     reservationId: string | null;
     unitExternalRef: string | null;
     buildingExternalRef: string | null;
+    occurredAt: string | null;
   }): Promise<void> {
     const res = await toolExecutor.executeTool(
       {
         tool: 'ingest_signal',
-        idempotencyKey: `sentinel:${args.detector}:${args.dedupeKey}`,
+        idempotencyKey: `sentinel:v2:${args.detector}:${args.dedupeKey}`,
         organizationId: args.organizationId,
         caseId: null,
         expectedCaseVersion: null,
@@ -123,7 +124,7 @@ export async function runSentinelSweep(params: RunSentinelSweepParams): Promise<
           unitExternalRef: args.unitExternalRef,
           buildingExternalRef: args.buildingExternalRef,
           detector: args.detector,
-          occurredAt: now.toISOString(),
+          occurredAt: args.occurredAt,
         },
       },
       { kind: 'server' },
@@ -134,6 +135,9 @@ export async function runSentinelSweep(params: RunSentinelSweepParams): Promise<
         organizationId: args.organizationId,
         detector: args.detector,
         status: res.status,
+        issues: res.status === 'invalid' ? res.issues : undefined,
+        reason: res.status === 'denied' || res.status === 'conflict' ? res.reason : undefined,
+        message: res.status === 'failed' ? res.message : undefined,
       });
       return;
     }
@@ -215,6 +219,7 @@ export async function runSentinelSweep(params: RunSentinelSweepParams): Promise<
           reservationId: row.reservation_id,
           unitExternalRef: row.unit_external_ref,
           buildingExternalRef: row.building_external_ref,
+          occurredAt: null,
         });
       }
     }
@@ -285,6 +290,7 @@ export async function runSentinelSweep(params: RunSentinelSweepParams): Promise<
         reservationId: ov.r1_id,
         unitExternalRef: ov.unit_external_ref,
         buildingExternalRef: ov.building_external_ref,
+        occurredAt: null,
       });
     }
 
@@ -325,6 +331,7 @@ export async function runSentinelSweep(params: RunSentinelSweepParams): Promise<
         reservationId: emailSig.reservation_id,
         unitExternalRef: emailSig.unit_external_ref,
         buildingExternalRef: emailSig.building_external_ref,
+        occurredAt: null,
       });
       // Mark the source raw email signal as processed so it is not re-scanned on next sweep
       await sql`
@@ -409,6 +416,7 @@ export async function runSentinelSweep(params: RunSentinelSweepParams): Promise<
             reservationId: stay.reservation_id,
             unitExternalRef: stay.unit_external_ref,
             buildingExternalRef: stay.building_external_ref,
+            occurredAt: notice.validFrom ?? null,
           });
         }
       }

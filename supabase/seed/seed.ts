@@ -209,13 +209,78 @@ function loadKnowledge(config: SeedConfig): LoadedKnowledge {
 
   const single = <T extends { version: number }>(file: string, kind: KnowledgeDocumentKind, schema: Schema<T>): T => {
     const filePath = path.join(dir, file);
-    const body = parseWith(schema, yaml(filePath), filePath);
+    const raw = yaml(filePath);
+    const body = parseWith(schema, raw, filePath);
     documents.push({ kind, docId: kind, version: body.version, body, sourcePath: relative(filePath) });
     return body;
   };
 
-  single('guest_catalog.yaml', 'guest_catalog', GuestCatalog);
-  single('cases.yaml', 'cases', CaseCatalog);
+  // Validate guest_catalog & cases strictly against @arbio/contracts, while preserving additive
+  // multilingual `summaryPhrases` (used by runtime to fill {{guest_issue_summary}} when guestText is empty).
+  const copySummaryPhrases = (rawItem: unknown): Record<string, string> | undefined => {
+    if (!rawItem || typeof rawItem !== 'object' || Array.isArray(rawItem)) return undefined;
+    const sp = (rawItem as Record<string, unknown>)['summaryPhrases'];
+    if (!sp || typeof sp !== 'object' || Array.isArray(sp)) return undefined;
+    const out: Record<string, string> = {};
+    for (const [lang, text] of Object.entries(sp as Record<string, unknown>)) {
+      if (typeof text === 'string' && text.trim().length > 0) out[lang] = text.trim();
+    }
+    return Object.keys(out).length > 0 ? out : undefined;
+  };
+
+  {
+    const guestCatPath = path.join(dir, 'guest_catalog.yaml');
+    const rawGuestCat = yaml(guestCatPath);
+    const parsedGuestCat = parseWith(GuestCatalog, rawGuestCat, guestCatPath);
+    const rawCats = Array.isArray((rawGuestCat as Record<string, unknown> | null)?.['categories'])
+      ? ((rawGuestCat as Record<string, unknown>)['categories'] as unknown[])
+      : [];
+    const enrichedGuestCat = {
+      ...parsedGuestCat,
+      categories: parsedGuestCat.categories.map((cat, ci) => {
+        const rawCat = rawCats[ci] as Record<string, unknown> | undefined;
+        const rawSubs = Array.isArray(rawCat?.['subcategories']) ? (rawCat['subcategories'] as unknown[]) : [];
+        return {
+          ...cat,
+          subcategories: cat.subcategories.map((sub, si) => {
+            const sp = copySummaryPhrases(rawSubs[si]);
+            return sp ? { ...sub, summaryPhrases: sp } : sub;
+          }),
+        };
+      }),
+    };
+    documents.push({
+      kind: 'guest_catalog',
+      docId: 'guest_catalog',
+      version: parsedGuestCat.version,
+      body: enrichedGuestCat,
+      sourcePath: relative(guestCatPath),
+    });
+  }
+
+  {
+    const casesPath = path.join(dir, 'cases.yaml');
+    const rawCases = yaml(casesPath);
+    const parsedCases = parseWith(CaseCatalog, rawCases, casesPath);
+    const rawList = Array.isArray((rawCases as Record<string, unknown> | null)?.['cases'])
+      ? ((rawCases as Record<string, unknown>)['cases'] as unknown[])
+      : [];
+    const enrichedCases = {
+      ...parsedCases,
+      cases: parsedCases.cases.map((entry, idx) => {
+        const sp = copySummaryPhrases(rawList[idx]);
+        return sp ? { ...entry, summaryPhrases: sp } : entry;
+      }),
+    };
+    documents.push({
+      kind: 'cases',
+      docId: 'cases',
+      version: parsedCases.version,
+      body: enrichedCases,
+      sourcePath: relative(casesPath),
+    });
+  }
+
   single('triage.yaml', 'triage', TriageRules);
 
   const routingPath = path.join(dir, 'routing.yaml');

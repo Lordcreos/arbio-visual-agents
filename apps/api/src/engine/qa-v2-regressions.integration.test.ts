@@ -24,10 +24,12 @@ import {
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { guardOutgoingGuestMessage, runDeterministicVerifierChecks } from '../agents/step-executors.js';
 import type { ModelAdapter } from '../agents/model-adapter.js';
+import { runSentinelSweep } from '../agents/sentinel.js';
 import { createApp } from '../app.js';
 import { registerAuditTools } from '../audit/tools.js';
 import { createDatabase, type Database } from '../db.js';
-import { createLogger } from '../logger.js';
+import { createLogger, type LogEntry } from '../logger.js';
+import { registerSignalTools } from '../triage/signal-tools.js';
 import {
   canonicalJson,
   createPostgresTransactionRunner,
@@ -771,5 +773,56 @@ describe('QA v2 regression suite (F-01 .. F-06)', () => {
     expect(pickedNormal).not.toBeNull();
     expect(pickedNormal!.summary).not.toMatch(/NOT applicable/i);
     expect(pickedNormal!.summary).toMatch(/takes about 1 minute/i);
+  });
+
+  it('Sentinel repeated sweeps across different timestamps produce 0 sentinel.signal_ingest_failed and 0 tool.aborted', async () => {
+    const overlapRsvId = randomUUID();
+    await db.sql`
+      insert into public.reservations (
+        id, organization_id, external_ref, unit_id, customer_user_id, channel_name, listing_name,
+        lifecycle_state, payment_state, arrival_date, departure_date,
+        total_price_minor, total_price_currency, total_paid_minor, total_paid_currency, guest
+      ) values (
+        ${overlapRsvId}::uuid, ${orgId}::uuid, ${`rsv-ov-${tag}`}, ${unitId}::uuid, ${guestId}::uuid,
+        'direct', 'Suite 31 Listing', 'during_stay', 'paid', '2026-11-28', '2026-11-30',
+        20000, 'EUR', 20000, 'EUR',
+        ${db.sql.json({ fullName: 'Overlap Guest', preferredLanguage: 'en', composition: { adults: 1, children: 0, infants: 0, numberOfGuests: 1 } })}
+      )
+    `;
+
+    const logs: LogEntry[] = [];
+    const sweepLogger = createLogger((e) => logs.push(e));
+    const sweepRegistry = createToolRegistry();
+    registerSignalTools(sweepRegistry);
+    const sweepExecutor = createToolExecutor({
+      runner: createPostgresTransactionRunner(db.sql),
+      registry: sweepRegistry,
+      logger: sweepLogger,
+    });
+
+    const t1 = new Date('2026-11-28T22:00:00.000Z');
+    const t2 = new Date('2026-11-28T22:01:00.000Z');
+    const first = await runSentinelSweep({
+      sql: db.sql,
+      toolExecutor: sweepExecutor,
+      logger: sweepLogger,
+      organizationId: orgId,
+      now: t1,
+    });
+    const second = await runSentinelSweep({
+      sql: db.sql,
+      toolExecutor: sweepExecutor,
+      logger: sweepLogger,
+      organizationId: orgId,
+      now: t2,
+    });
+
+    const overlapFirst = first.findings.filter((f) => f.detector === 'reservation_overlap');
+    const overlapSecond = second.findings.filter((f) => f.detector === 'reservation_overlap');
+    expect(overlapFirst.length).toBeGreaterThanOrEqual(1);
+    expect(overlapSecond.length).toBeGreaterThanOrEqual(1);
+    expect(overlapSecond.every((f) => f.replayed)).toBe(true);
+    expect(logs.filter((l) => l.event === 'sentinel.signal_ingest_failed')).toHaveLength(0);
+    expect(logs.filter((l) => l.event === 'tool.aborted')).toHaveLength(0);
   });
 });

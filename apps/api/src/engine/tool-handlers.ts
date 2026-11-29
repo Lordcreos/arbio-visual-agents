@@ -1995,6 +1995,9 @@ export const sendTemplateReplyHandler: ToolHandler<'send_template_reply'> = asyn
   const caseRows = await ctx.tx<
     {
       reference: string;
+      category: string | null;
+      subcategory: string | null;
+      case_type: string | null;
       triage_mode: 'autonomous' | 'auditor_approval' | 'human_escalation' | null;
       created_at: Date;
       sla_started_at: Date | null;
@@ -2003,7 +2006,7 @@ export const sendTemplateReplyHandler: ToolHandler<'send_template_reply'> = asyn
     }[]
   >`
     select
-      c.reference, c.triage_mode, c.created_at, c.sla_started_at, c.first_reply_at,
+      c.reference, c.category, c.subcategory, c.case_type, c.triage_mode, c.created_at, c.sla_started_at, c.first_reply_at,
       coalesce(r.guest ->> 'firstName', split_part(coalesce(r.guest ->> 'fullName', 'Guest'), ' ', 1)) as guest_first_name
     from public.cases c
     join public.reservations r on r.id = c.reservation_id and r.organization_id = c.organization_id
@@ -2073,7 +2076,9 @@ export const sendTemplateReplyHandler: ToolHandler<'send_template_reply'> = asyn
         ? ctx.input.kind
         : undefined,
     caseReference: row.reference,
-    caseType: null,
+    caseType: row.case_type,
+    category: row.category,
+    subcategory: row.subcategory,
     isSafetyEmergency,
     safetyTriggerId: isSafetyEmergency ? (safety.triggerId ?? 'SO-FIRE-GAS-CO') : null,
     guestFirstName: row.guest_first_name || 'Guest',

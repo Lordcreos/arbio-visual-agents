@@ -15,10 +15,17 @@ import type { AuthClient } from './auth/supabase-auth.js';
 import type { ProfileLoader } from './db.js';
 import { AppError, handleError, handleNotFound, sendAppError } from './errors.js';
 import { createLogger, type Logger } from './logger.js';
+import type { ModelHealthSnapshot } from './agents/model-health.js';
 import { createAuditRoutes, type AuditRouteDeps } from './audit/routes.js';
 import { createGuestRoutes, type GuestRouteDeps } from './guest/routes.js';
+import {
+  createAuditMediaRoutes,
+  createGuestMediaRoutes,
+  type MediaRouteDeps,
+} from './media/routes.js';
 import { RateLimiter, type OtpLockoutStore } from './rate-limit.js';
 import { createSignalRoutes, type SignalRouteDeps } from './triage/signal-tools.js';
+import { createVoiceRoutes, type VoiceRouteDeps } from './voice/routes.js';
 
 export interface AppVariables {
   requestId: string;
@@ -42,12 +49,18 @@ export interface CreateAppDeps {
   otpNow?: () => number;
   /** Guest domain routes (WP-B4). Omitted in auth-only unit tests. */
   guest?: GuestRouteDeps;
+  /** Guest voice session routes (WP-B9). Omitted in auth-only unit tests. */
+  voice?: VoiceRouteDeps;
   /** Auditor domain routes (WP-B7). Omitted in auth-only unit tests. */
   audit?: AuditRouteDeps;
   /** Signal ingestion route (`POST /api/signals`, staff/integration). */
   signals?: SignalRouteDeps;
+  /** Guest & auditor photo evidence media routes (`/api/guest/media`, `/api/audit/media`). */
+  media?: MediaRouteDeps;
   /** Per-IP limit on authenticated API routes, applied before token verification (default 300/min). */
   apiIpLimiter?: RateLimiter;
+  /** Optional model health snapshot provider; marks /health degraded (503) if TRIAGE_MODEL fails. */
+  getModelHealth?: () => ModelHealthSnapshot;
 }
 
 const REQUEST_ID_PATTERN = /^[A-Za-z0-9._-]{8,64}$/;
@@ -106,26 +119,58 @@ export function createApp(deps: CreateAppDeps): Hono<{ Variables: AppVariables }
     }),
   );
 
-  // Guard JSON API routes against oversized payload DoS (64 KiB cap)
-  app.use(
-    '/api/*',
-    bodyLimit({
-      maxSize: 64 * 1024,
-      onError: (c) =>
-        sendAppError(
-          c,
-          new AppError({
-            code: 'invalid',
-            messageKey: 'errors.payload_too_large',
-            status: 413,
-            detail: 'Request body exceeds maximum allowed size',
-          }),
-        ),
-    }),
-  );
+  // Guard JSON API routes against oversized payload DoS (64 KiB cap).
+  // Multipart photo upload (`/api/guest/media/upload`) has its own bounded cap (42 MiB for <= 5 x 8 MiB files).
+  const jsonBodyLimit = bodyLimit({
+    maxSize: 64 * 1024,
+    onError: (c) =>
+      sendAppError(
+        c,
+        new AppError({
+          code: 'invalid',
+          messageKey: 'errors.payload_too_large',
+          status: 413,
+          detail: 'Request body exceeds maximum allowed size',
+        }),
+      ),
+  });
+  const mediaUploadBodyLimit = bodyLimit({
+    maxSize: 42 * 1024 * 1024,
+    onError: (c) =>
+      sendAppError(
+        c,
+        new AppError({
+          code: 'invalid',
+          messageKey: 'errors.media_file_too_large',
+          status: 413,
+          detail: 'Multipart photo upload exceeds maximum allowed size',
+        }),
+      ),
+  });
+  app.use('/api/*', async (c, next) => {
+    if (c.req.path === '/api/guest/media/upload') {
+      return mediaUploadBodyLimit(c, next);
+    }
+    return jsonBodyLimit(c, next);
+  });
 
-  // Health probe
-  app.get('/health', (c) => c.json({ ok: true, agents: AGENT_IDS }));
+  // Health probe (returns HTTP 503 degraded when TRIAGE_MODEL startup/runtime probe failed)
+  app.get('/health', (c) => {
+    if (!deps.getModelHealth) {
+      return c.json({ ok: true, agents: AGENT_IDS }, 200);
+    }
+    const models = deps.getModelHealth();
+    const degraded = models.status === 'degraded';
+    return c.json(
+      {
+        ok: !degraded,
+        degraded,
+        agents: AGENT_IDS,
+        models,
+      },
+      degraded ? 503 : 200,
+    );
+  });
 
   // Passwordless OTP auth proxy routes (browser never calls GoTrue directly for codes)
   const getClientIp = deps.getClientIp ?? createClientIpResolver(deps.trustProxy ?? false);
@@ -145,10 +190,15 @@ export function createApp(deps: CreateAppDeps): Hono<{ Variables: AppVariables }
   });
   app.route('/api/auth/otp', otpRoutes);
 
-  // Per-IP limit BEFORE token verification, so floods never reach GoTrue (security review I7)
+  // Per-IP limit BEFORE token verification, so floods never reach GoTrue (security review I7).
+  // Remote IPs stay capped at 300/min; local loopback (127.0.0.1 / ::1) gets higher headroom for multi-account E2E suites unless explicitly overridden.
   const apiIpLimiter = deps.apiIpLimiter ?? new RateLimiter({ maxRequests: 300, windowMs: 60_000 });
+  const loopbackIpLimiter = deps.apiIpLimiter ?? new RateLimiter({ maxRequests: 5_000, windowMs: 60_000 });
   const ipLimit: MiddlewareHandler = async (c, next) => {
-    const result = apiIpLimiter.consume(`api_ip:${requireClientIp(getClientIp, c)}`);
+    const clientIp = requireClientIp(getClientIp, c);
+    const isLoopback = clientIp === '127.0.0.1' || clientIp === '::1' || clientIp === '::ffff:127.0.0.1';
+    const limiter = isLoopback ? loopbackIpLimiter : apiIpLimiter;
+    const result = limiter.consume(`api_ip:${clientIp}`);
     if (!result.allowed) {
       throw new AppError({
         code: 'rate_limited',
@@ -193,6 +243,13 @@ export function createApp(deps: CreateAppDeps): Hono<{ Variables: AppVariables }
 
   if (deps.guest) {
     app.route('/api/guest', createGuestRoutes(deps.guest));
+  }
+  if (deps.voice) {
+    app.route('/api/guest', createVoiceRoutes(deps.voice));
+  }
+  if (deps.media) {
+    app.route('/api/guest/media', createGuestMediaRoutes(deps.media));
+    app.route('/api/audit/media', createAuditMediaRoutes(deps.media));
   }
   if (deps.audit) {
     app.route('/api/audit', createAuditRoutes(deps.audit));
