@@ -3,7 +3,7 @@ import { ImageOff, RefreshCw, Sparkles, ZoomIn } from 'lucide-react';
 import type { UiLocale } from '@arbio/contracts';
 import { Badge } from '../../components/ui/badge';
 import { cn } from '../../lib/cn';
-import { formatDateTime } from '../../lib/format';
+import { formatDateTime, formatTime } from '../../lib/format';
 import {
   formatPhotoSize,
   interpolateMediaLabel,
@@ -58,6 +58,14 @@ export interface PhotoGalleryProps {
 function safeFormatDateTime(value: string, locale: UiLocale): string {
   try {
     return formatDateTime(value, locale);
+  } catch {
+    return value;
+  }
+}
+
+function safeFormatTime(value: string, locale: UiLocale): string {
+  try {
+    return formatTime(value, locale);
   } catch {
     return value;
   }
@@ -217,9 +225,12 @@ export function PhotoGallery({
                 )}
               </div>
 
-              <div className="flex items-center justify-between gap-2 px-2.5 py-2">
-                <span className="truncate font-code text-[11px] text-text-muted tabular-nums">
-                  {safeFormatDateTime(photo.createdAt, locale)}
+              <div className="flex items-center justify-between gap-1.5 px-2.5 py-1.5">
+                <span
+                  title={safeFormatDateTime(photo.createdAt, locale)}
+                  className="truncate font-code text-[11px] text-text-muted tabular-nums"
+                >
+                  {safeFormatTime(photo.createdAt, locale)}
                 </span>
                 <span className="shrink-0 font-code text-[11px] text-text-subtle tabular-nums">
                   {formatPhotoSize(photo.byteSize)}
