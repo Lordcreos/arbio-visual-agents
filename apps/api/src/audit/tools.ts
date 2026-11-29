@@ -8,12 +8,14 @@
  * - record_evidence
  */
 import { createHash, randomBytes } from 'node:crypto';
-import type { z } from 'zod';
-import type { SimulatedMarker } from '@arbio/contracts';
+import { z } from 'zod';
+import { Uuid, type SimulatedMarker } from '@arbio/contracts';
 import type postgres from 'postgres';
 import { canonicalJson } from '../tools/executor.js';
 import type { ToolHandler, ToolRegistry } from '../tools/types.js';
 import { detectV2Schema } from './schema-caps.js';
+
+const ControlCaseExtra = z.object({ caseId: Uuid.optional() });
 
 type SimulatedMarkerValue = z.infer<typeof SimulatedMarker>;
 
@@ -535,6 +537,34 @@ export const recordReviewDecisionHandler: ToolHandler<'record_review_decision'> 
             and organization_id = ${org}::uuid
         `;
 
+        // D-06: Clear any parallel pending/proposed compensation record superseded by this
+        // approved refund so the guest Compensation chip never stays stuck on "Being assessed".
+        const linkedCompId =
+          typeof req.params['compensationId'] === 'string' && req.params['compensationId'].length > 0
+            ? req.params['compensationId']
+            : null;
+        if (linkedCompId) {
+          await tx`
+            update public.compensations
+            set status = 'cancelled',
+                blocked_reason = 'Superseded by approved refund request'
+            where organization_id = ${org}::uuid
+              and case_id = ${caseRow.id}::uuid
+              and status in ('proposed', 'pending_approval', 'approved')
+              and (id = ${linkedCompId}::uuid or approval_request_id = ${req.id}::uuid)
+          `;
+        } else {
+          await tx`
+            update public.compensations
+            set status = 'cancelled',
+                blocked_reason = 'Superseded by approved refund request'
+            where organization_id = ${org}::uuid
+              and case_id = ${caseRow.id}::uuid
+              and status in ('proposed', 'pending_approval', 'approved')
+              and approval_request_id = ${req.id}::uuid
+          `;
+        }
+
         await tx`
           update public.cases
           set commercial_status = 'executed',
@@ -818,6 +848,23 @@ export const takeConversationControlHandler: ToolHandler<'take_conversation_cont
     return { kind: 'denied', reason: 'Only a human auditor may take conversation control' };
   }
 
+  const parsedExtra = ControlCaseExtra.safeParse(ctx.envelope.input);
+  const requestedCaseId = parsedExtra.success ? (parsedExtra.data.caseId ?? null) : null;
+
+  if (requestedCaseId) {
+    const ownedCase = await tx<{ id: string; version: number }[]>`
+      select id, version
+      from public.cases
+      where id = ${requestedCaseId}::uuid
+        and conversation_id = ${input.conversationId}::uuid
+        and organization_id = ${org}::uuid
+      limit 1
+    `;
+    if (ownedCase.length === 0) {
+      return { kind: 'denied', reason: 'Case not found in conversation' };
+    }
+  }
+
   await tx`
     insert into public.conversation_controls (conversation_id, organization_id)
     values (${input.conversationId}::uuid, ${org}::uuid)
@@ -873,16 +920,28 @@ export const takeConversationControlHandler: ToolHandler<'take_conversation_cont
   `;
   const newControlVersion = Number(updatedCtrl[0]?.control_version ?? Number(ctrl.control_version) + 1);
 
-  // Reflect takeover on open cases of this conversation.
-  const updatedCases = await tx<{ id: string; version: number }[]>`
-    update public.cases
-    set control_mode = 'human',
-        version = version + 1
-    where conversation_id = ${input.conversationId}::uuid
-      and organization_id = ${org}::uuid
-      and operational_status <> 'resolved'
-    returning id, version
-  `;
+  // D-01/D-02: When an explicit caseId is given, bind takeover strictly to that case.
+  // When omitted (legacy single-case clients), reflect takeover on all open cases of this conversation
+  // and emit public updates for every affected case so no guest view misses live takeover state.
+  const updatedCases = requestedCaseId
+    ? await tx<{ id: string; version: number }[]>`
+        update public.cases
+        set control_mode = 'human',
+            version = version + 1
+        where id = ${requestedCaseId}::uuid
+          and conversation_id = ${input.conversationId}::uuid
+          and organization_id = ${org}::uuid
+        returning id, version
+      `
+    : await tx<{ id: string; version: number }[]>`
+        update public.cases
+        set control_mode = 'human',
+            version = version + 1
+        where conversation_id = ${input.conversationId}::uuid
+          and organization_id = ${org}::uuid
+          and operational_status <> 'resolved'
+        returning id, version
+      `;
   const primaryCase = updatedCases[0] ?? null;
 
   // Drop in-flight / pending agent publications carrying an older controlVersion (AC16).
@@ -910,49 +969,53 @@ export const takeConversationControlHandler: ToolHandler<'take_conversation_cont
       and status in ('connecting', 'active', 'muted')
   `;
 
-  // Public system message notifying the guest of human takeover.
-  const msgRows = await tx<{ id: string }[]>`
-    insert into public.messages (
-      organization_id, conversation_id, case_id, author_type, channel, visibility,
-      body, delivery_status, seq
-    )
-    values (
-      ${org}::uuid,
-      ${input.conversationId}::uuid,
-      ${primaryCase?.id ?? null}::uuid,
-      'system',
-      'chat',
-      'public',
-      'A member of our support team has taken over this conversation and will assist you directly.',
-      'sent',
-      0
-    )
-    returning id
-  `;
-  const systemMessageId = msgRows[0]?.id;
+  // Public system message & PublicUpdate event for each taken-over case (or conversation-level if none).
+  const targetCases: Array<{ id: string; version: number } | null> =
+    updatedCases.length > 0 ? updatedCases : [null];
+  for (const target of targetCases) {
+    const msgRows = await tx<{ id: string }[]>`
+      insert into public.messages (
+        organization_id, conversation_id, case_id, author_type, channel, visibility,
+        body, delivery_status, seq
+      )
+      values (
+        ${org}::uuid,
+        ${input.conversationId}::uuid,
+        ${target?.id ?? null}::uuid,
+        'system',
+        'chat',
+        'public',
+        'A member of our support team has taken over this conversation and will assist you directly.',
+        'sent',
+        0
+      )
+      returning id
+    `;
+    const systemMessageId = msgRows[0]?.id;
 
-  if (systemMessageId) {
+    if (systemMessageId) {
+      ctx.emitEvent({
+        type: 'message.sent',
+        conversationId: input.conversationId,
+        caseId: target?.id ?? null,
+        targetRef: target ? `case:${target.id}` : `conversation:${input.conversationId}`,
+        payload: { messageId: systemMessageId, channel: 'chat', visibility: 'public' },
+      });
+    }
+
     ctx.emitEvent({
-      type: 'message.sent',
+      type: 'conversation.takeover_started',
       conversationId: input.conversationId,
-      caseId: primaryCase?.id ?? null,
-      targetRef: primaryCase ? `case:${primaryCase.id}` : `conversation:${input.conversationId}`,
-      payload: { messageId: systemMessageId, channel: 'chat', visibility: 'public' },
+      caseId: target?.id ?? null,
+      targetRef: target ? `case:${target.id}` : `conversation:${input.conversationId}`,
+      publicSummary: { key: 'guest.updates.human_takeover_started', params: {} },
+      payload: {
+        auditorUserId: actor.userId,
+        controlVersion: newControlVersion,
+        summary: null,
+      },
     });
   }
-
-  ctx.emitEvent({
-    type: 'conversation.takeover_started',
-    conversationId: input.conversationId,
-    caseId: primaryCase?.id ?? null,
-    targetRef: primaryCase ? `case:${primaryCase.id}` : `conversation:${input.conversationId}`,
-    publicSummary: { key: 'guest.updates.human_takeover_started', params: {} },
-    payload: {
-      auditorUserId: actor.userId,
-      controlVersion: newControlVersion,
-      summary: null,
-    },
-  });
 
   return {
     kind: 'ok',
@@ -983,6 +1046,23 @@ export const releaseConversationControlHandler: ToolHandler<'release_conversatio
   const summary = input.handbackSummary.trim();
   if (summary.length === 0) {
     return { kind: 'invalid', issues: ['handbackSummary is required when handing back control'] };
+  }
+
+  const parsedExtra = ControlCaseExtra.safeParse(ctx.envelope.input);
+  const requestedCaseId = parsedExtra.success ? (parsedExtra.data.caseId ?? null) : null;
+
+  if (requestedCaseId) {
+    const ownedCase = await tx<{ id: string; version: number }[]>`
+      select id, version
+      from public.cases
+      where id = ${requestedCaseId}::uuid
+        and conversation_id = ${input.conversationId}::uuid
+        and organization_id = ${org}::uuid
+      limit 1
+    `;
+    if (ownedCase.length === 0) {
+      return { kind: 'denied', reason: 'Case not found in conversation' };
+    }
   }
 
   const ctrlRows = await tx<
@@ -1028,18 +1108,63 @@ export const releaseConversationControlHandler: ToolHandler<'release_conversatio
   `;
   const newControlVersion = Number(updatedCtrl[0]?.control_version ?? Number(ctrl.control_version) + 1);
 
-  const updatedCases = await tx<{ id: string; version: number }[]>`
-    update public.cases
-    set control_mode = 'agents',
-        version = version + 1
-    where conversation_id = ${input.conversationId}::uuid
-      and organization_id = ${org}::uuid
-      and operational_status <> 'resolved'
-    returning id, version
-  `;
-  const primaryCase = updatedCases[0] ?? null;
+  let primaryCase: { id: string; version: number } | null = null;
+  let releasedCases: Array<{ id: string; version: number }> = [];
 
-  // Store internal handback note for the agent runtime + public notice for the guest.
+  if (requestedCaseId) {
+    const primaryRows = await tx<{ id: string; version: number }[]>`
+      update public.cases
+      set control_mode = 'agents',
+          version = version + 1
+      where id = ${requestedCaseId}::uuid
+        and conversation_id = ${input.conversationId}::uuid
+        and organization_id = ${org}::uuid
+      returning id, version
+    `;
+    primaryCase = primaryRows[0] ?? null;
+
+    // Also release any other open case on this conversation still marked 'human' so none is orphaned.
+    const siblingHumanRows = await tx<{ id: string; version: number }[]>`
+      update public.cases
+      set control_mode = 'agents',
+          version = version + 1
+      where conversation_id = ${input.conversationId}::uuid
+        and organization_id = ${org}::uuid
+        and id <> ${requestedCaseId}::uuid
+        and control_mode = 'human'
+      returning id, version
+    `;
+    releasedCases = [
+      ...(primaryCase ? [primaryCase] : []),
+      ...siblingHumanRows.filter((r) => r.id !== primaryCase?.id),
+    ];
+  } else {
+    const humanRows = await tx<{ id: string; version: number }[]>`
+      update public.cases
+      set control_mode = 'agents',
+          version = version + 1
+      where conversation_id = ${input.conversationId}::uuid
+        and organization_id = ${org}::uuid
+        and control_mode = 'human'
+      returning id, version
+    `;
+    if (humanRows.length > 0) {
+      releasedCases = humanRows;
+    } else {
+      releasedCases = await tx<{ id: string; version: number }[]>`
+        update public.cases
+        set control_mode = 'agents',
+            version = version + 1
+        where conversation_id = ${input.conversationId}::uuid
+          and organization_id = ${org}::uuid
+          and operational_status <> 'resolved'
+        returning id, version
+      `;
+    }
+    primaryCase = releasedCases[0] ?? null;
+  }
+
+  // Store internal handback note for the agent runtime on the primary case.
   await tx`
     insert into public.messages (
       organization_id, conversation_id, case_id, author_type, author_user_id,
@@ -1059,48 +1184,53 @@ export const releaseConversationControlHandler: ToolHandler<'release_conversatio
     )
   `;
 
-  const publicMsgRows = await tx<{ id: string }[]>`
-    insert into public.messages (
-      organization_id, conversation_id, case_id, author_type, channel, visibility,
-      body, delivery_status, seq
-    )
-    values (
-      ${org}::uuid,
-      ${input.conversationId}::uuid,
-      ${primaryCase?.id ?? null}::uuid,
-      'system',
-      'chat',
-      'public',
-      'Our support assistant has resumed the conversation with your latest context.',
-      'sent',
-      0
-    )
-    returning id
-  `;
-  const publicMessageId = publicMsgRows[0]?.id;
+  // Public resume notice & PublicUpdate event on every released case so guest views update live.
+  const notifyCases: Array<{ id: string; version: number } | null> =
+    releasedCases.length > 0 ? releasedCases : [null];
+  for (const target of notifyCases) {
+    const publicMsgRows = await tx<{ id: string }[]>`
+      insert into public.messages (
+        organization_id, conversation_id, case_id, author_type, channel, visibility,
+        body, delivery_status, seq
+      )
+      values (
+        ${org}::uuid,
+        ${input.conversationId}::uuid,
+        ${target?.id ?? null}::uuid,
+        'system',
+        'chat',
+        'public',
+        'Our support assistant has resumed the conversation with your latest context.',
+        'sent',
+        0
+      )
+      returning id
+    `;
+    const publicMessageId = publicMsgRows[0]?.id;
 
-  if (publicMessageId) {
+    if (publicMessageId) {
+      ctx.emitEvent({
+        type: 'message.sent',
+        conversationId: input.conversationId,
+        caseId: target?.id ?? null,
+        targetRef: target ? `case:${target.id}` : `conversation:${input.conversationId}`,
+        payload: { messageId: publicMessageId, channel: 'chat', visibility: 'public' },
+      });
+    }
+
     ctx.emitEvent({
-      type: 'message.sent',
+      type: 'conversation.takeover_ended',
       conversationId: input.conversationId,
-      caseId: primaryCase?.id ?? null,
-      targetRef: primaryCase ? `case:${primaryCase.id}` : `conversation:${input.conversationId}`,
-      payload: { messageId: publicMessageId, channel: 'chat', visibility: 'public' },
+      caseId: target?.id ?? null,
+      targetRef: target ? `case:${target.id}` : `conversation:${input.conversationId}`,
+      publicSummary: { key: 'guest.updates.human_takeover_ended', params: {} },
+      payload: {
+        auditorUserId: actor.userId,
+        controlVersion: newControlVersion,
+        summary,
+      },
     });
   }
-
-  ctx.emitEvent({
-    type: 'conversation.takeover_ended',
-    conversationId: input.conversationId,
-    caseId: primaryCase?.id ?? null,
-    targetRef: primaryCase ? `case:${primaryCase.id}` : `conversation:${input.conversationId}`,
-    publicSummary: { key: 'guest.updates.human_takeover_ended', params: {} },
-    payload: {
-      auditorUserId: actor.userId,
-      controlVersion: newControlVersion,
-      summary,
-    },
-  });
 
   ctx.enqueueOutbox({
     caseId: primaryCase?.id ?? null,

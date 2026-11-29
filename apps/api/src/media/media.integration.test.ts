@@ -178,26 +178,33 @@ describe.skipIf(!stackReachable)('guest photo media integration (Storage + Postg
     `;
 
     await db.sql`
-      insert into public.units (id, organization_id, external_ref, pms_id, name, max_occupancy, timezone, country)
-      values (${unitId}::uuid, ${orgId}::uuid, ${`unit-media-${tag}`}, ${`pms-u-${tag}`}, 'Garden Suite 4', 2, 'Europe/Berlin', 'DE')
+      insert into public.units (
+        id, organization_id, external_ref, pms_id, listing_ref, name, max_occupancy, technical
+      )
+      values (
+        ${unitId}::uuid, ${orgId}::uuid, ${`unit-media-${tag}`}, ${`pms-u-${tag}`},
+        ${`listing-${tag}`}, 'Garden Suite 4', 2, '{}'::jsonb
+      )
     `;
 
     await db.sql`
       insert into public.reservations (
-        id, organization_id, external_ref, unit_id, customer_user_id, channel_name,
+        id, organization_id, external_ref, unit_id, customer_user_id, channel_name, listing_name,
         lifecycle_state, payment_state, arrival_date, departure_date,
-        total_price_minor, total_price_currency, total_paid_minor, guest
+        total_price_minor, total_price_currency, total_paid_minor, total_paid_currency, guest
       )
       values
         (
           ${reservationAId}::uuid, ${orgId}::uuid, ${`RSV-A-${tag}`}, ${unitId}::uuid,
-          ${guestAId}::uuid, 'direct', 'checked_in', 'paid', '2026-11-27', '2026-11-30',
-          45000, 'EUR', 45000, '{"firstName":"Anna","fullName":"Anna Meyer","preferredLanguage":"en","composition":{"adults":2,"children":0,"infants":0,"pets":0,"numberOfGuests":2}}'::jsonb
+          ${guestAId}::uuid, 'direct', 'Garden Suite 4', 'during_stay', 'paid', '2026-11-27', '2026-11-30',
+          45000, 'EUR', 45000, 'EUR',
+          '{"firstName":"Anna","fullName":"Anna Meyer","preferredLanguage":"en","composition":{"adults":2,"children":0,"infants":0,"pets":0,"numberOfGuests":2}}'::jsonb
         ),
         (
           ${reservationBId}::uuid, ${orgId}::uuid, ${`RSV-B-${tag}`}, ${unitId}::uuid,
-          ${guestBId}::uuid, 'direct', 'checked_in', 'paid', '2026-12-01', '2026-12-04',
-          45000, 'EUR', 45000, '{"firstName":"Ben","fullName":"Ben Klein","preferredLanguage":"en","composition":{"adults":1,"children":0,"infants":0,"pets":0,"numberOfGuests":1}}'::jsonb
+          ${guestBId}::uuid, 'direct', 'Garden Suite 4', 'during_stay', 'paid', '2026-12-01', '2026-12-04',
+          45000, 'EUR', 45000, 'EUR',
+          '{"firstName":"Ben","fullName":"Ben Klein","preferredLanguage":"en","composition":{"adults":1,"children":0,"infants":0,"pets":0,"numberOfGuests":1}}'::jsonb
         )
     `;
 
@@ -215,6 +222,7 @@ describe.skipIf(!stackReachable)('guest photo media integration (Storage + Postg
       authClient,
       loadProfile: db.loadProfile,
       logger,
+      getClientIp: () => '203.0.113.55',
       guest: { sql: db.sql, toolExecutor },
       audit: { sql: db.sql, toolExecutor, logger, mediaStorage: storage },
       media: {

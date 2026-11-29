@@ -406,7 +406,7 @@ describe('triage fast path & failsafe', () => {
     expect(outcome.decision).toBe('human_escalation');
   });
 
-  it('model path timeout triggers timeout_failsafe -> human_escalation', async () => {
+  it('model path timeout retries once within budget then triggers timeout_failsafe -> human_escalation', async () => {
     const generateStructured = vi
       .fn()
       .mockRejectedValue(new ModelTimeoutError('gemini-fast', 8_000));
@@ -422,8 +422,9 @@ describe('triage fast path & failsafe', () => {
       logger: createLogger(() => undefined),
     });
 
-    expect(generateStructured).toHaveBeenCalledTimes(1);
+    expect(generateStructured).toHaveBeenCalledTimes(2);
     expect(outcome.decidedBy).toBe('timeout_failsafe');
+    expect(outcome.decisionPath).toBe('timeout_failsafe');
     expect(outcome.decision).toBe('human_escalation');
     expect(outcome.confidence).toBe(0);
   });

@@ -46,6 +46,7 @@ import type postgres from 'postgres';
 import { z } from 'zod';
 import type { ModelAdapter } from '../agents/model-adapter.js';
 import {
+  deduplicateSafetyMessage,
   detectSafetyOrVulnerabilityOverride,
   formatLocalTimeForGuest,
   hasAiIdentityDisclosure,
@@ -53,8 +54,14 @@ import {
 } from '../agents/service-standards.js';
 import {
   createVersionAwareToolCaller,
+  detectOvernightAffected,
+  extractOutageDurationHours,
   guardOutgoingGuestMessage,
+  isGuestSafeKbEntry,
+  isKbEntryTopicallyRelevantToCase,
+  resolveEffectiveCompensationCaseType,
   runDeterministicVerifierChecks,
+  truncateAtSentenceBoundary,
   type VersionAwareToolCaller,
 } from '../agents/step-executors.js';
 import type { ReviewDecidedNotification } from '../audit/review-hook.js';
@@ -576,15 +583,218 @@ function buildLocalizedConsolidatedFallback(params: {
   };
 
   const langClassSummary = classSummary[lang] ?? classSummary['en']!;
+  const includeNextLine = params.handlingClass !== 'A_closed';
   const parts = [
     header[lang] ?? header['en'],
     params.opsSummary,
     params.compSummary,
     langClassSummary[params.handlingClass],
-    nextLine[lang] ?? nextLine['en'],
+    ...(includeNextLine ? [nextLine[lang] ?? nextLine['en']] : []),
   ].filter((p) => p && p.trim().length > 0);
 
   return parts.join('\n\n').slice(0, 1800);
+}
+
+export interface VerifiedInquiryAnswerResult {
+  entryIds: string[];
+  text: string;
+  hasUnconfirmedGap: boolean;
+  unconfirmedTopics: string[];
+}
+
+const INQUIRY_TOPIC_PATTERNS: ReadonlyArray<{
+  topic: string;
+  kbTags: readonly string[];
+  questionRegex: RegExp;
+  unknownSignalRegex?: RegExp;
+}> = [
+  {
+    topic: 'parking',
+    kbTags: ['parking'],
+    questionRegex: /\b(?:park|parking|car|vehicle|parkplatz|aparcamiento|estacionamiento|parcheggio|stationnement)\b/i,
+  },
+  {
+    topic: 'garage',
+    kbTags: ['parking'],
+    questionRegex: /\b(?:garage|covered\s+parking|underground\s+parking|parkhaus|tiefgarage|garaje)\b/i,
+    unknownSignalRegex: /\b(?:garage|covered|underground|parkhaus|tiefgarage)\b/i,
+  },
+  {
+    topic: 'checkout',
+    kbTags: ['checkout', 'checkin'],
+    questionRegex: /\b(?:check[\s-]?out|leave\s+by|departure\s+time|abreise|salida)\b/i,
+  },
+  {
+    topic: 'checkin',
+    kbTags: ['checkin', 'arrival'],
+    questionRegex: /\b(?:check[\s-]?in|arrival\s+time|self\s+check[\s-]?in|anreise|llegada)\b/i,
+  },
+  {
+    topic: 'luggage',
+    kbTags: ['luggage'],
+    questionRegex: /\b(?:luggage|baggage|suitcase|gepäck|equipaje|bagagli|bagages)\b/i,
+  },
+  {
+    topic: 'elevator',
+    kbTags: ['elevator', 'accessibility'],
+    questionRegex: /\b(?:elevator|lift|stairs|aufzug|ascensor|ascensore|ascenseur)\b/i,
+  },
+  {
+    topic: 'pets',
+    kbTags: ['pets', 'house_rules'],
+    questionRegex: /\b(?:pet|pets|dog|cat|haustier|mascota|animali)\b/i,
+  },
+  {
+    topic: 'smoking_visitors',
+    kbTags: ['smoking', 'visitors', 'house_rules'],
+    questionRegex: /\b(?:smok(?:e|ing)|visitor|visitors|guests?\s+over|rauchen|besucher|fumar)\b/i,
+    unknownSignalRegex: /\b(?:smoking|visitor|visitors)\b/i,
+  },
+  {
+    topic: 'laundry',
+    kbTags: ['laundry', 'appliances'],
+    questionRegex: /\b(?:laundry|washing\s+machine|washer|dryer|waschmaschine|lavadora|lavatrice)\b/i,
+  },
+  {
+    topic: 'invoice',
+    kbTags: ['billing', 'invoice', 'receipt'],
+    questionRegex: /\b(?:invoice|vat\s+invoice|receipt|rechnung|factura|fattura|facture)\b/i,
+  },
+];
+
+/**
+ * Pure verified-answer resolver for simple guest information inquiries (D-07):
+ * - Collects ONLY guest-safe, topically-relevant verified KB entries (plus verified reservation
+ *   check-in/check-out times when explicitly asked).
+ * - Checks whether any `unverified` / `unknown` / `conflicting` KB entry matches a specific
+ *   sub-question the guest asked (e.g., asking for a "covered garage" when `UNKNOWN: nearby covered
+ *   public parking garage` is on file), so Concierge shares what IS verified AND honestly flags
+ *   what is NOT confirmed and routes to a person.
+ */
+export function buildVerifiedInquiryAnswer(
+  context: CaseContext,
+  trustedKbIds: readonly string[],
+  language: string,
+): VerifiedInquiryAnswerResult | null {
+  const guestText = collectGuestText(context);
+  const subcat = (context.caseData.subcategory ?? '').toLowerCase();
+  const askedTopics = INQUIRY_TOPIC_PATTERNS.filter(
+    (t) =>
+      t.questionRegex.test(guestText) ||
+      (!t.unknownSignalRegex && subcat.length > 0 && t.kbTags.includes(subcat)),
+  );
+  const askedTagSet = new Set(askedTopics.flatMap((t) => t.kbTags));
+
+  const trustedSet = new Set(trustedKbIds);
+  const secrets = getContextSecrets(context);
+
+  const candidateEntries =
+    context.relevantKbEntries.length > 0 ? context.relevantKbEntries : context.knowledge.kbEntries;
+
+  // 1. Collect all guest-safe, topically relevant verified KB entries covering the asked topic(s)
+  const matchedGuestSafe: Array<{ id: string; text: string; score: number }> = [];
+  const seenIds = new Set<string>();
+  for (const entry of candidateEntries) {
+    if (seenIds.has(entry.id)) continue;
+    if (!isGuestSafeKbEntry(entry)) continue;
+    if (
+      !isKbEntryTopicallyRelevantToCase(entry, {
+        category: context.caseData.category,
+        subcategory: context.caseData.subcategory,
+        guestText,
+      })
+    ) {
+      continue;
+    }
+
+    const tags = new Set((entry.appliesTo ?? []).map((t) => t.trim().toLowerCase()));
+    const tagMatchesAsked = Array.from(askedTagSet).some((t) => tags.has(t));
+    if (askedTagSet.size > 0 && !tagMatchesAsked && !trustedSet.has(entry.id)) continue;
+
+    const safeText = sanitizeKbTextForGuest(redactSensitiveText(entry.body, secrets));
+    if (safeText.length === 0) continue;
+
+    const score = (tagMatchesAsked ? 10 : 0) + (trustedSet.has(entry.id) ? 5 : 0);
+    matchedGuestSafe.push({ id: entry.id, text: truncateAtSentenceBoundary(safeText, 380), score });
+    seenIds.add(entry.id);
+  }
+  matchedGuestSafe.sort((a, b) => b.score - a.score);
+  const selected = matchedGuestSafe.slice(0, 2);
+
+  const snippets = selected.map((s) => s.text);
+  const entryIds = selected.map((s) => s.id);
+  const combinedSnippetsLower = snippets.join(' ').toLowerCase();
+
+  // 2. Supplement with verified reservation check-out / check-in times if asked and not yet stated
+  const lang = language.toLowerCase().slice(0, 2);
+  const askedCheckout = askedTopics.some((t) => t.topic === 'checkout');
+  if (askedCheckout && context.reservation.checkOutTime && !combinedSnippetsLower.includes(context.reservation.checkOutTime.toLowerCase())) {
+    const checkoutLine: Record<string, string> = {
+      en: `Check-out time for your stay is ${context.reservation.checkOutTime}.`,
+      de: `Die Check-out-Zeit für Ihren Aufenthalt ist ${context.reservation.checkOutTime} Uhr.`,
+      es: `La hora de check-out de tu estancia es a las ${context.reservation.checkOutTime}.`,
+      it: `L'orario di check-out per il suo soggiorno è alle ${context.reservation.checkOutTime}.`,
+      fr: `L'heure de départ (check-out) pour votre séjour est ${context.reservation.checkOutTime}.`,
+    };
+    snippets.push(checkoutLine[lang] ?? checkoutLine['en']!);
+  }
+
+  const askedCheckin = askedTopics.some((t) => t.topic === 'checkin');
+  if (askedCheckin && context.reservation.checkInTime && !combinedSnippetsLower.includes(context.reservation.checkInTime.toLowerCase())) {
+    const checkinLine: Record<string, string> = {
+      en: `Standard check-in starts from ${context.reservation.checkInTime}.`,
+      de: `Der reguläre Check-in ist ab ${context.reservation.checkInTime} Uhr möglich.`,
+      es: `El check-in estándar es a partir de las ${context.reservation.checkInTime}.`,
+      it: `Il check-in standard è a partire dalle ${context.reservation.checkInTime}.`,
+      fr: `L'arrivée standard (check-in) est possible à partir de ${context.reservation.checkInTime}.`,
+    };
+    snippets.push(checkinLine[lang] ?? checkinLine['en']!);
+  }
+
+  // 3. Detect explicit UNKNOWN / unverified / conflicting KB gaps matching what the guest asked
+  const answeredTagSet = new Set<string>();
+  for (const s of selected) {
+    const entry = candidateEntries.find((e) => e.id === s.id);
+    for (const tag of entry?.appliesTo ?? []) {
+      answeredTagSet.add(tag.trim().toLowerCase());
+    }
+  }
+  const unconfirmedTopics: string[] = [];
+  const unknownEntries = candidateEntries.filter(
+    (e) =>
+      e.reliability === 'unverified' ||
+      e.reliability === 'conflicting' ||
+      (e.appliesTo ?? []).some((t) => t.trim().toLowerCase() === 'unknown'),
+  );
+  for (const topic of askedTopics) {
+    const alreadyCoveredByTrusted = topic.kbTags.some((t) => answeredTagSet.has(t));
+    // If a broad topic (e.g. parking) is already answered by a trusted guest_faq entry,
+    // only flag an unverified/unknown entry for specific sub-questions (e.g. garage, smoking_visitors).
+    if (alreadyCoveredByTrusted && !topic.unknownSignalRegex) continue;
+    for (const unk of unknownEntries) {
+      const unkTags = new Set((unk.appliesTo ?? []).map((t) => t.trim().toLowerCase()));
+      const tagHit = topic.kbTags.some((t) => unkTags.has(t));
+      if (!tagHit) continue;
+      const unkCorpus = `${unk.title} ${unk.body}`;
+      const signalHit = topic.unknownSignalRegex ? topic.unknownSignalRegex.test(unkCorpus) : true;
+      if (signalHit) {
+        if (!unconfirmedTopics.includes(topic.topic)) {
+          unconfirmedTopics.push(topic.topic);
+        }
+      }
+    }
+  }
+
+  if (snippets.length === 0 && unconfirmedTopics.length === 0) {
+    return null;
+  }
+
+  return {
+    entryIds,
+    text: snippets.join(' '),
+    hasUnconfirmedGap: snippets.length === 0 || unconfirmedTopics.length > 0,
+    unconfirmedTopics,
+  };
 }
 
 /**
@@ -904,9 +1114,18 @@ export function buildCaseResolutionGraph(
           local: localClock,
         });
 
-        // AG-B2: only KB entries on the SAME topic as this case (never unrelated unit equipment KB);
+        // AG-B2 + D-09: only KB entries on the SAME topic as this case's actual category/subcategory;
         // life-safety hazards get no routine KB at all.
-        const topicalKb = isSafetyHazardCase ? [] : selectTopicalKbEntries(context, { caseType: state.caseType });
+        const guestTextForOps = collectGuestText(context);
+        const topicalKb = isSafetyHazardCase
+          ? []
+          : selectTopicalKbEntries(context, { caseType: state.caseType }).filter((e) =>
+              isKbEntryTopicallyRelevantToCase(e, {
+                category: context.caseData.category,
+                subcategory: context.caseData.subcategory,
+                guestText: guestTextForOps,
+              }),
+            );
         const trustedKb = topicalKb.filter((e) => e.reliability === 'trusted');
         const conflictingKb = topicalKb.filter((e) => e.reliability === 'conflicting');
         const staleKb = topicalKb.filter((e) => e.reliability === 'stale');
@@ -931,9 +1150,12 @@ export function buildCaseResolutionGraph(
           (s) => s.tool === 'request_service' && s.waitFor !== 'review.approved',
         );
 
-        let rootCauseSummary =
-          trustedKb[0]?.body ??
-          `Routed ${state.caseType ?? context.caseData.category} via rule ${routing.matchedRule?.id ?? 'default'}.`;
+        // D-09: Synthesize a clean, topical operational summary instead of dumping raw KB body text.
+        const opsIssueLabel = context.caseData.subcategory
+          ? `${context.caseData.category} (${context.caseData.subcategory})`
+          : (state.caseType ?? context.caseData.category);
+        const kbTitleSuffix = trustedKb[0] ? ` using verified KB "${trustedKb[0].title}"` : '';
+        let rootCauseSummary = `Assessed ${opsIssueLabel} for ${context.unit.name}; routed via rule ${routing.matchedRule?.id ?? 'default'} to ${routing.primaryProviderRef}${kbTitleSuffix}.`;
 
         // Build stale KB cleanup note purely from unit's ACTUAL staleKb entries (fixes B1 hardcode!)
         const staleNote =
@@ -1157,28 +1379,18 @@ export function buildCaseResolutionGraph(
         }
         throwIfAborted(signal, 'compensation start');
 
-        // Derive declarative v2.1 compensation match attributes from persisted case context
-        const guestContextText = [
-          context.intake?.summary.freeText ?? '',
-          ...context.recentMessages.filter((m) => m.authorType === 'guest').map((m) => m.body),
-          proposeStep.instruction,
-        ].join(' ');
-        const overnightAffected =
-          state.triageDecision === 'auditor_approval' ||
-          /\b(?:overnight|all night|last night|slept cold|ganze nacht|toda la noche|past stay|past incident)\b/i.test(
-            guestContextText,
-          );
-        const durationMatch = /(\d+(?:\.\d+)?)\s*(?:hours?|hrs?|h\b|stunden|horas)/i.exec(guestContextText);
-        const durationHours = durationMatch
-          ? Number(durationMatch[1])
-          : context.caseData.category === 'wifi'
-            ? 2
-            : null;
+        // D-06: Derive declarative v2.1 compensation match attributes from actual case category,
+        // subcategory, and guest evidence — never assume `overnightAffected = true` solely from
+        // `auditor_approval`, and resolve the underlying incident caseType when triaged under a
+        // generic commercial wrapper (`compensation_followup`).
+        const effectiveCompCaseType = resolveEffectiveCompensationCaseType(context, state.caseType!);
+        const overnightAffected = detectOvernightAffected(context);
+        const durationHours = extractOutageDurationHours(context);
         const currentMonth = new Date().getUTCMonth() + 1;
 
         const assessment = evaluateCompensationPolicy({
           policy: context.knowledge.compensationPolicy,
-          caseType: state.caseType!,
+          caseType: effectiveCompCaseType,
           subcategory: context.caseData.subcategory,
           accommodationMinor: context.reservation.totalPriceMinor,
           nightlyRateMinor: context.reservation.estimatedNightlyMinor,
@@ -1401,9 +1613,18 @@ export function buildCaseResolutionGraph(
       local: localClock,
     });
 
-    // AG-B2: only KB entries on the SAME topic as this case (never unrelated unit equipment KB);
+    // AG-B2 + D-09: only KB entries on the SAME topic as this case's actual category/subcategory;
     // life-safety hazards get no routine KB at all.
-    const topicalKb = isSafetyHazardCase ? [] : selectTopicalKbEntries(context, { caseType: state.caseType });
+    const handoffGuestText = collectGuestText(context);
+    const topicalKb = isSafetyHazardCase
+      ? []
+      : selectTopicalKbEntries(context, { caseType: state.caseType }).filter((e) =>
+          isKbEntryTopicallyRelevantToCase(e, {
+            category: context.caseData.category,
+            subcategory: context.caseData.subcategory,
+            guestText: handoffGuestText,
+          }),
+        );
     const trustedKb = topicalKb.filter((e) => e.reliability === 'trusted');
     const conflictingKb = topicalKb.filter((e) => e.reliability === 'conflicting');
     const staleKb = topicalKb.filter((e) => e.reliability === 'stale');
@@ -1416,16 +1637,17 @@ export function buildCaseResolutionGraph(
       context.evidence,
       getContextSecrets(context),
     );
+    const handoffIssueLabel = context.caseData.subcategory
+      ? `${context.caseData.category} (${context.caseData.subcategory})`
+      : (state.caseType ?? context.caseData.category);
     const opsOutput: OpsNodeOutput = {
       routing: {
         ...routing,
         ownerQueueRef: routing.matchedRule ? routing.ownerQueueRef : defaultQueue,
       },
-      rootCauseSummary:
-        trustedKb[0]?.body ??
-        (state.caseType
-          ? `Escalated ${state.caseType} to ${routing.ownerQueueRef}.`
-          : `No autonomous playbook for this incident; escalated safely to ${defaultQueue}.`),
+      rootCauseSummary: state.caseType
+        ? `Escalated ${handoffIssueLabel} for ${context.unit.name} to ${routing.ownerQueueRef}.`
+        : `No autonomous playbook for ${handoffIssueLabel}; escalated safely to ${defaultQueue}.`,
       serviceDescription: '',
       serviceRequestIds: [],
       trustedKbIds: trustedKb.map((k) => k.id),
@@ -2038,23 +2260,18 @@ export function buildCaseResolutionGraph(
         playbook?.id === 'info_request' ||
         playbook?.id === 'parking_request');
 
-    let verifiedInfoAnswer: { entryId: string; text: string } | null = null;
-    if (isUnansweredInquiry && state.opsOutput && state.opsOutput.trustedKbIds.length > 0) {
-      const trustedSet = new Set(state.opsOutput.trustedKbIds);
-      for (const entry of context.relevantKbEntries) {
-        if (!trustedSet.has(entry.id)) continue;
-        const safeText = sanitizeKbTextForGuest(redactSensitiveText(entry.body, getContextSecrets(context)));
-        if (safeText.length > 0) {
-          verifiedInfoAnswer = { entryId: entry.id, text: safeText.slice(0, 500) };
-          break;
-        }
-      }
-    }
+    const inquiryAnswer = isUnansweredInquiry
+      ? buildVerifiedInquiryAnswer(context, state.opsOutput?.trustedKbIds ?? [], state.language)
+      : null;
+    const verifiedInfoAnswer: { entryIds: string[]; text: string } | null =
+      inquiryAnswer && inquiryAnswer.text.length > 0
+        ? { entryIds: inquiryAnswer.entryIds, text: inquiryAnswer.text }
+        : null;
     const isCourtesyOnly =
       state.triageDecision === 'autonomous' &&
       isCourtesyOnlyGuestMessage(collectGuestText(context));
     const missingVerifiedInfoForInquiry =
-      isUnansweredInquiry && !verifiedInfoAnswer && !isCourtesyOnly;
+      isUnansweredInquiry && !isCourtesyOnly && (!verifiedInfoAnswer || Boolean(inquiryAnswer?.hasUnconfirmedGap));
 
     const needsPerson =
       effectiveSafety ||
@@ -2184,6 +2401,7 @@ export function buildCaseResolutionGraph(
     // verified KB answer for an inquiry, or honest unconfirmed-info handoff).
     const hasMaterialNewInfo =
       !effectiveSafety &&
+      !isCourtesyOnly &&
       (state.serviceRequestIds.length > 0 ||
         Boolean(couponCode) ||
         Boolean(state.approvalRequestId) ||
@@ -2201,7 +2419,19 @@ export function buildCaseResolutionGraph(
     });
 
     if (verifiedInfoAnswer && !localized.opsSummary) {
-      localized.opsSummary = verifiedInfoAnswer.text;
+      if (missingVerifiedInfoForInquiry) {
+        const lang2 = state.language.toLowerCase().slice(0, 2);
+        const partialGapCopy: Record<string, string> = {
+          en: 'For the remaining part of your question, we do not have confirmed details in our verified property records yet, so we have routed it to a human colleague to verify and follow up.',
+          de: 'Für den übrigen Teil Ihrer Frage liegen in unseren geprüften Unterlagen noch keine bestätigten Angaben vor; ein Teammitglied prüft dies persönlich und meldet sich bei Ihnen.',
+          es: 'Para la parte restante de tu consulta todavía no tenemos detalles confirmados en nuestros registros verificados, así que lo hemos derivado a una persona de nuestro equipo para confirmártelo.',
+          it: 'Per la parte restante della sua domanda non abbiamo ancora dettagli confermati nei nostri registri verificati, quindi l’abbiamo inoltrata a un collega del nostro team per verificarla.',
+          fr: 'Pour le reste de votre question, nous ne disposons pas encore de détails confirmés dans nos informations vérifiées ; un collègue de notre équipe vérifie directement pour vous répondre.',
+        };
+        localized.opsSummary = `${verifiedInfoAnswer.text} ${partialGapCopy[lang2] ?? partialGapCopy['en']!}`;
+      } else {
+        localized.opsSummary = verifiedInfoAnswer.text;
+      }
     } else if (missingVerifiedInfoForInquiry && !localized.opsSummary) {
       const lang2 = state.language.toLowerCase().slice(0, 2);
       const missingInfoCopy: Record<string, string> = {
@@ -2265,7 +2495,10 @@ export function buildCaseResolutionGraph(
         compSummary: localized.compSummary,
         handlingClass,
         nextUpdateLabel: nextLabel,
-        useModel: (deps.useModelForConsolidatedUpdate ?? true) && !missingVerifiedInfoForInquiry,
+        useModel:
+          (deps.useModelForConsolidatedUpdate ?? true) &&
+          !missingVerifiedInfoForInquiry &&
+          !verifiedInfoAnswer,
         safetyTriggerId: effectiveSafetyTriggerId,
         isFirstPublicReply: !state.conversationHasPriorAgentMessage && !state.firstReplyMessageId,
       });
@@ -2295,7 +2528,9 @@ export function buildCaseResolutionGraph(
           language: state.language.slice(0, 2),
           purpose: handlingClass === 'A_closed' ? 'closing' : 'handled',
           factRefs,
-          ...(verifiedInfoAnswer ? { knowledgeRefs: [verifiedInfoAnswer.entryId] } : {}),
+          ...(verifiedInfoAnswer && verifiedInfoAnswer.entryIds.length > 0
+            ? { knowledgeRefs: verifiedInfoAnswer.entryIds }
+            : {}),
         },
       });
       if (pubRes.status === 'ok') {
@@ -2476,7 +2711,8 @@ export async function buildConsolidatedMessage(params: {
     }
     if (isFirstPublicReply && !hasAiIdentityDisclosure(body)) parts.push(disclosureLine);
     parts.push(body);
-    return parts.join('\n\n').slice(0, 1950);
+    const joined = parts.join('\n\n').slice(0, 1950);
+    return isSafety ? deduplicateSafetyMessage(joined) : joined;
   };
 
   const fallback = buildLocalizedConsolidatedFallback({

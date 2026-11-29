@@ -351,7 +351,7 @@ const LANG_MARKERS: Readonly<Record<SupportedFallbackLang, readonly RegExp[]>> =
     /(?<![\p{L}\p{N}])(?:bonjour|bonsoir|merci|s'il\s+vous\s+pla[iî]t|eau|chaude|froide|douche|appartement|odeur|gaz|chauffage|cl[eé]|porte|quand|o[uù]|puis-je|nous\s+avons|probl[eè]me|heure|nous|vous|avec|pour|dans|tr[eè]s|pas|est|sont|mais|aussi|notre|votre|pouvez|pouvons|besoin|arrivée|départ|remboursement|dédommagement|bagages|facture|nuit|nuits|sans|demain)(?![\p{L}\p{N}])/iu,
   ],
   en: [
-    /(?<![\p{L}\p{N}])(?:the|and|is|are|was|were|we|we're|our|my|you|your|have|has|had|did|done|same|tried|can|could|would|should|will|not|does|doesn't|don't|didn't|can't|cannot|it's|there|here|this|that|with|from|for|since|about|just|very|still|again|hello|please|thanks|thank\s+you|lovely|place|great|good|fine|water|shower|cold|hot|apartment|flat|heating|boiler|key|door|code|when|where|what|how|check-?out|check-?in|smell|wifi|internet|machine|clothes|help|need|want|arrive|stay|night|invoice|refund|compensation|luggage|bags|tomorrow|morning)(?![\p{L}\p{N}])/iu,
+    /(?<![\p{L}\p{N}])(?:the|and|is|are|was|were|we|we're|our|my|you|your|have|has|had|did|done|same|tried|can|could|would|should|will|not|does|doesn't|don't|dont|didn't|can't|cant|cannot|it's|there|here|this|that|with|from|for|since|about|just|very|still|again|hello|please|thanks|thank\s+you|lovely|place|great|good|fine|water|shower|cold|hot|apartment|flat|heating|boiler|key|door|code|when|where|what|how|check-?out|check-?in|smell|wifi|internet|machine|clothes|help|need|want|arrive|stay|night|invoice|refund|compensation|luggage|bags|tomorrow|morning|understand|talk|talking|speak|speaking|operator|agent|person|human|assistance|know|booking|reservation|cancel|cancellation)(?![\p{L}\p{N}])/iu,
   ],
 };
 
@@ -673,4 +673,190 @@ export function formatNextUpdateTime(params: {
   offsetMinutes?: number;
 }): string {
   return computeNextUpdateTarget(params).display;
+}
+
+// ---------- 8. Safety Message Deduplication (D-05) ----------
+
+const SWITCH_WARNING_RE =
+  /\b(?:switches|electrical\s+switches|open\s+flames|lighters|schalter|offenes\s+feuer|interruptores|llamas|interruttori|fiamme|interrupteurs|flammes)\b/i;
+
+const RICH_SWITCH_WARNING_RE =
+  /\b(?:open\s+flames|lighters|call\s+from\s+outside|offenes\s+feuer|von\s+draußen|llamas|desde\s+el\s+exterior|fiamme|dall'esterno|flammes|de\s+l'extérieur)\b/i;
+
+const TEAM_ALERTED_SENTENCE_RE =
+  /\b(?:(?:on-call|human\s+emergency|emergency)\s+team\s+(?:is\s+being\s+alerted|has\s+been\s+alerted)|bereitschaftsteam\s+wird\s+sofort\s+alarmiert|notfallteam\s+wurde\s+(?:sofort\s+)?alarmiert|equipo\s+(?:de\s+guardia|humano\s+de\s+emergencias?)\s+(?:está\s+siendo|ya\s+ha\s+sido|ha\s+sido)\s+alertado|team\s+(?:reperibile|umano\s+di\s+emergenza|di\s+emergenza)\s+(?:viene\s+allertato|è\s+stato\s+(?:avvisato|allertato))|équipe\s+(?:d'astreinte|humaine\s+d'urgence|d'urgence)\s+(?:est|a\s+été)\s+alertée)\b/i;
+
+const INFORMATIVE_TEAM_ALERT_RE =
+  /(?:\b\d{1,2}:\d{2}\b|\b(?:reference|referenz|referencia|riferimento|référence)\b|stay\s+details|aufenthaltsdaten|datos\s+de\s+tu\s+estancia|dettagli\s+del\s+soggiorno|détails\s+de\s+votre\s+séjour)/i;
+
+const FOOTER_REDUNDANT_TAKEOVER_RE =
+  /\s*;\s*(?:a\s+human\s+colleague\s+on\s+our\s+emergency\s+team\s+is\s+taking\s+over\s+immediately|ein\s+menschliches\s+mitglied\s+unseres\s+notfallteams\s+übernimmt\s+sofort|una\s+persona\s+de\s+nuestro\s+equipo\s+de\s+emergencias\s+toma\s+el\s+control\s+de\s+inmediato|un\s+collega\s+del\s+nostro\s+team\s+di\s+emergenza\s+sta\s+subentrando\s+subito|un\s+collègue\s+de\s+notre\s+équipe\s+d'urgence\s+prend\s+le\s+relais\s+immédiatement)/gi;
+
+/**
+ * Removes overlapping repetitions produced when safety prefixes, supplements, case follow-ups,
+ * and AI disclosure footers are concatenated (D-05):
+ * - Emits the switches/flames/appliances warning ONCE (keeping the most complete wording).
+ * - Emits the "emergency team alerted" statement ONCE (keeping the informative one with case
+ *   reference and `nextUpdateBy` when present).
+ * - Preserves emergency numbers (112/122/etc.), evacuation instructions, case reference,
+ *   `nextUpdateBy`, and the EU AI Act Art. 50 AI disclosure. Zero latency (pure string pass).
+ */
+export function deduplicateSafetyMessage(body: string): string {
+  const trimmed = body.trim();
+  if (!trimmed) return trimmed;
+
+  const paragraphs = trimmed.split(/\n{2,}/);
+  const splitSentences = (p: string): string[] => {
+    const t = p.trim();
+    if (!t) return [];
+    // Keep parenthetical AI disclosure footer intact as a single unit
+    if (t.startsWith('(') && t.endsWith(')')) return [t];
+    return t.split(/(?<=[.!?])\s+/).map((s) => s.trim()).filter(Boolean);
+  };
+
+  const paraSentences = paragraphs.map(splitSentences);
+  const allSentences = paraSentences.flat();
+
+  const hasRichSwitchWarning = allSentences.some(
+    (s) => SWITCH_WARNING_RE.test(s) && RICH_SWITCH_WARNING_RE.test(s),
+  );
+  const hasInformativeTeamAlert = allSentences.some(
+    (s) => TEAM_ALERTED_SENTENCE_RE.test(s) && INFORMATIVE_TEAM_ALERT_RE.test(s),
+  );
+
+  let keptSwitchWarning = false;
+  let keptTeamAlert = false;
+
+  const cleanedParagraphs: string[] = [];
+
+  for (const sentences of paraSentences) {
+    const kept: string[] = [];
+    for (let s of sentences) {
+      // 1. Parenthetical AI disclosure footer: strip redundant "taking over immediately" when team alert already kept/present
+      if (s.startsWith('(') && s.endsWith(')')) {
+        if (hasInformativeTeamAlert || keptTeamAlert) {
+          s = s.replace(FOOTER_REDUNDANT_TAKEOVER_RE, '');
+        }
+        kept.push(s);
+        continue;
+      }
+
+      // 2. Deduplicate switches/flames warnings: keep the richest one once
+      if (SWITCH_WARNING_RE.test(s)) {
+        if (hasRichSwitchWarning && !RICH_SWITCH_WARNING_RE.test(s)) {
+          continue;
+        }
+        if (keptSwitchWarning) continue;
+        keptSwitchWarning = true;
+        kept.push(s);
+        continue;
+      }
+
+      // 3. Deduplicate "team alerted" statements: keep the informative one (with ref + time) once
+      if (TEAM_ALERTED_SENTENCE_RE.test(s)) {
+        if (hasInformativeTeamAlert && !INFORMATIVE_TEAM_ALERT_RE.test(s)) {
+          continue;
+        }
+        if (keptTeamAlert) continue;
+        keptTeamAlert = true;
+        kept.push(s);
+        continue;
+      }
+
+      kept.push(s);
+    }
+
+    const joined = kept.join(' ').replace(/\s{2,}/g, ' ').trim();
+    if (joined.length > 0) {
+      cleanedParagraphs.push(joined);
+    }
+  }
+
+  return cleanedParagraphs.join('\n\n');
+}
+
+// ---------- 9. Grammatical Guest Note Interpolation Normalization (D-09) ----------
+
+const SENTENCE_STARTER_RE =
+  /^(?:The|There|My|Our|We|I|Here|It|This|That|These|Those|No|Not|Please|Hi|Hello|Emergency:|Urgent:|Das|Die|Der|Es|Ich|Wir|Hier|Kein|Keine|El|La|Los|Las|Hay|Tengo|Hola)\b/;
+
+function quoteIfRawSentence(raw: string): string | null {
+  const trimmed = raw.trim().replace(/^["“]+|["”]+$/g, '').trim();
+  if (trimmed.length < 10) return null;
+  if (!SENTENCE_STARTER_RE.test(trimmed)) return null;
+  return `"${trimmed}"`;
+}
+
+/**
+ * Fixes ungrammatical raw guest notes interpolated mid-sentence into Concierge templates (D-09),
+ * e.g. `"We have logged The living room heater is broken under reference ..."` ->
+ * `"We have logged your report (\"The living room heater is broken\") under reference ..."`.
+ */
+export function normalizeGuestNoteInterpolation(body: string): string {
+  let out = body;
+
+  // EN: "We have logged <Sentence> under reference"
+  out = out.replace(
+    /\b(We have logged)\s+([^"\n]{10,220}?)\s+(under reference\b)/g,
+    (match, prefix: string, note: string, suffix: string) => {
+      const quoted = quoteIfRawSentence(note);
+      return quoted ? `${prefix} your report (${quoted}) ${suffix}` : match;
+    },
+  );
+
+  // EN: "Thank you for reaching out about <Sentence> (reference" or "about <Sentence>."
+  out = out.replace(
+    /\b(reaching out about|message about)\s+([^"\n]{10,220}?)(\s*\(reference\b|\.)/g,
+    (match, prefix: string, note: string, suffix: string) => {
+      const quoted = quoteIfRawSentence(note);
+      return quoted ? `${prefix} your report (${quoted})${suffix}` : match;
+    },
+  );
+
+  // EN: "Regarding the <Sentence>: our on-call"
+  out = out.replace(
+    /\b(Regarding the)\s+([^"\n]{10,220}?)(:\s*our\b)/g,
+    (match, _prefix: string, note: string, suffix: string) => {
+      const quoted = quoteIfRawSentence(note);
+      return quoted ? `Regarding your report (${quoted})${suffix}` : match;
+    },
+  );
+
+  // EN: "Quick update regarding <Sentence>:"
+  out = out.replace(
+    /\b(Quick update regarding)\s+([^"\n]{10,220}?)(:)/g,
+    (match, prefix: string, note: string, suffix: string) => {
+      const quoted = quoteIfRawSentence(note);
+      return quoted ? `${prefix} your report (${quoted})${suffix}` : match;
+    },
+  );
+
+  // EN: "Noted on case <REF> (<Sentence>):"
+  out = out.replace(
+    /\b(Noted on case\s+[A-Z0-9-]+)\s+\(([^"\n)]{10,200})\):/g,
+    (match, prefix: string, note: string) => {
+      const quoted = quoteIfRawSentence(note);
+      return quoted ? `${prefix} (${quoted}):` : match;
+    },
+  );
+
+  // DE: "Wir haben <Sentence> unter Referenz"
+  out = out.replace(
+    /\b(Wir haben)\s+([^"\n]{10,220}?)\s+(unter Referenz\b)/g,
+    (match, prefix: string, note: string, suffix: string) => {
+      const quoted = quoteIfRawSentence(note);
+      return quoted ? `${prefix} Ihre Meldung (${quoted}) ${suffix}` : match;
+    },
+  );
+
+  // ES: "Hemos registrado <Sentence> con la referencia"
+  out = out.replace(
+    /\b(Hemos registrado)\s+([^"\n]{10,220}?)\s+(con la referencia\b)/g,
+    (match, prefix: string, note: string, suffix: string) => {
+      const quoted = quoteIfRawSentence(note);
+      return quoted ? `${prefix} tu aviso (${quoted}) ${suffix}` : match;
+    },
+  );
+
+  return out;
 }

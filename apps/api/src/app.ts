@@ -59,6 +59,12 @@ export interface CreateAppDeps {
   media?: MediaRouteDeps;
   /** Per-IP limit on authenticated API routes, applied before token verification (default 300/min). */
   apiIpLimiter?: RateLimiter;
+  /**
+   * Local evals only: opt in to the elevated 5,000/min loopback rate-limit tier.
+   * Defaults to `process.env.ALLOW_LOOPBACK_RATE_LIMIT_TIER` (false when unset/empty),
+   * so 127.0.0.1 / ::1 stay at 300/min unless explicitly opted in.
+   */
+  allowLoopbackRateLimitTier?: boolean;
   /** Optional model health snapshot provider; marks /health degraded (503) if TRIAGE_MODEL fails. */
   getModelHealth?: () => ModelHealthSnapshot;
 }
@@ -172,7 +178,8 @@ export function createApp(deps: CreateAppDeps): Hono<{ Variables: AppVariables }
     );
   });
 
-  // Passwordless OTP auth proxy routes (browser never calls GoTrue directly for codes)
+  // Passwordless OTP auth proxy routes (browser never calls GoTrue directly for codes).
+  // TRUST_PROXY=true is only valid behind a reverse proxy that overwrites X-Forwarded-For.
   const getClientIp = deps.getClientIp ?? createClientIpResolver(deps.trustProxy ?? false);
   const otpRoutes = createOtpRoutes({
     authClient: deps.authClient,
@@ -190,10 +197,22 @@ export function createApp(deps: CreateAppDeps): Hono<{ Variables: AppVariables }
   });
   app.route('/api/auth/otp', otpRoutes);
 
-  // Per-IP limit BEFORE token verification, so floods never reach GoTrue (security review I7)
+  // Per-IP limit BEFORE token verification, so floods never reach GoTrue (security review I7).
+  // Default is 300/min for all source addresses (including 127.0.0.1 / ::1 behind a same-host proxy).
+  // The elevated 5,000/min loopback tier is opt-in only via ALLOW_LOOPBACK_RATE_LIMIT_TIER (local evals).
+  const allowLoopbackTier =
+    deps.allowLoopbackRateLimitTier ??
+    (process.env['ALLOW_LOOPBACK_RATE_LIMIT_TIER'] === 'true' ||
+      process.env['ALLOW_LOOPBACK_RATE_LIMIT_TIER'] === '1');
   const apiIpLimiter = deps.apiIpLimiter ?? new RateLimiter({ maxRequests: 300, windowMs: 60_000 });
+  const loopbackIpLimiter =
+    deps.apiIpLimiter ??
+    (allowLoopbackTier ? new RateLimiter({ maxRequests: 5_000, windowMs: 60_000 }) : apiIpLimiter);
   const ipLimit: MiddlewareHandler = async (c, next) => {
-    const result = apiIpLimiter.consume(`api_ip:${requireClientIp(getClientIp, c)}`);
+    const clientIp = requireClientIp(getClientIp, c);
+    const isLoopback = clientIp === '127.0.0.1' || clientIp === '::1' || clientIp === '::ffff:127.0.0.1';
+    const limiter = isLoopback && allowLoopbackTier ? loopbackIpLimiter : apiIpLimiter;
+    const result = limiter.consume(`api_ip:${clientIp}`);
     if (!result.allowed) {
       throw new AppError({
         code: 'rate_limited',

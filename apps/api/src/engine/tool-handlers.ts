@@ -24,10 +24,16 @@ import {
   type PaymentRecord,
 } from '@arbio/contracts';
 import {
+  deduplicateSafetyMessage,
   detectGuestLanguage,
   detectSafetyOrVulnerabilityOverride,
+  normalizeGuestNoteInterpolation,
 } from '../agents/service-standards.js';
-import { guardOutgoingGuestMessage } from '../agents/step-executors.js';
+import {
+  guardOutgoingGuestMessage,
+  isGuestSafeKbEntry,
+  isKbEntryTopicallyRelevantToCase,
+} from '../agents/step-executors.js';
 import { evaluateCompensationPolicy } from '../providers/compensation-calc.js';
 import { SIMULATED_MAINTENANCE_MARKER } from '../providers/maintenance.sim.js';
 import {
@@ -583,9 +589,13 @@ export const proposeCompensationHandler: ToolHandler<'propose_compensation'> = a
     1,
     Math.round((Date.parse(meta.departure_date) - Date.parse(meta.arrival_date)) / 86_400_000),
   );
+  const evalCaseType =
+    meta.case_type && rule.caseTypes.includes(meta.case_type)
+      ? meta.case_type
+      : (rule.caseTypes[0] ?? meta.case_type ?? 'other');
   const assessment = evaluateCompensationPolicy({
     policy,
-    caseType: meta.case_type ?? rule.caseTypes[0] ?? 'other',
+    caseType: evalCaseType,
     preferredRuleId: rule.id,
     accommodationMinor: totalMinor,
     nightlyRateMinor: Math.round(totalMinor / nights),
@@ -1541,20 +1551,51 @@ export const publishCustomerUpdateHandler: ToolHandler<'publish_customer_update'
     }
   }
 
-  // 2. Validate knowledgeRefs against stale/conflicting KB entries (AC35, I2)
+  // 2. Validate knowledgeRefs against stale/conflicting, internal-audience, or off-topic KB entries (AC35, I2, D-03)
   if (ctx.input.knowledgeRefs && ctx.input.knowledgeRefs.length > 0) {
     const knowledge = await loadOrgKnowledge(ctx.tx, ctx.organizationId);
+    const caseTopicRows = await ctx.tx<
+      { category: string | null; subcategory: string | null; guest_text: string | null }[]
+    >`
+      select
+        c.category,
+        c.subcategory,
+        coalesce(
+          (select gi.summary ->> 'freeText' from public.guest_intakes gi
+           where gi.id = c.intake_id and gi.organization_id = c.organization_id limit 1),
+          (select m.body from public.messages m
+           where m.case_id = c.id and m.organization_id = c.organization_id and m.author_type = 'guest'
+           order by m.seq asc limit 1)
+        ) as guest_text
+      from public.cases c
+      where c.id = ${ctx.input.caseId}::uuid
+        and c.organization_id = ${ctx.organizationId}::uuid
+      limit 1
+    `;
+    const topicRow = caseTopicRows[0];
     const unsafeRefs: string[] = [];
     for (const ref of ctx.input.knowledgeRefs) {
       const entry = knowledge.kbEntries.find((e) => e.id === ref || e.sourceRef === ref);
-      if (entry && (entry.reliability === 'stale' || entry.reliability === 'conflicting')) {
+      if (!entry) continue;
+      if (entry.reliability === 'stale' || entry.reliability === 'conflicting') {
         unsafeRefs.push(`${entry.id}(${entry.reliability})`);
+      } else if (!isGuestSafeKbEntry(entry)) {
+        unsafeRefs.push(`${entry.id}(internal_audience)`);
+      } else if (
+        topicRow &&
+        !isKbEntryTopicallyRelevantToCase(entry, {
+          category: topicRow.category,
+          subcategory: topicRow.subcategory,
+          guestText: topicRow.guest_text,
+        })
+      ) {
+        unsafeRefs.push(`${entry.id}(off_topic)`);
       }
     }
     if (unsafeRefs.length > 0) {
       return {
         kind: 'invalid',
-        issues: [`Blocked stating stale/conflicting KB entries as fact (AC35): ${unsafeRefs.join(', ')}`],
+        issues: [`Blocked unsafe/internal/off-topic KB entries in guest reply (AC35/D-03): ${unsafeRefs.join(', ')}`],
       };
     }
   }
@@ -1617,7 +1658,9 @@ export const publishCustomerUpdateHandler: ToolHandler<'publish_customer_update'
 
   // 4. Unified pre-publish code gate: guardOutgoingGuestMessage (EU AI Act Art. 50, banned phrases,
   //    multilingual claim honesty EN/DE/ES/IT/FR, privacy, stale KB) + legacy claim regexes (I2)
-  const safeBody = redactSensitiveText(ctx.input.body);
+  //    D-05: Deduplicate overlapping safety instructions/alerts on emergency messages (zero latency).
+  const redactedBody = normalizeGuestNoteInterpolation(redactSensitiveText(ctx.input.body));
+  const safeBody = isSafetyEmergencyCase ? deduplicateSafetyMessage(redactedBody) : redactedBody;
   let orgKnowledge: Awaited<ReturnType<typeof loadOrgKnowledge>> | null = null;
   try {
     orgKnowledge = await loadOrgKnowledge(ctx.tx, ctx.organizationId);
@@ -1899,9 +1942,9 @@ export const setFollowupTimerHandler: ToolHandler<'set_followup_timer'> = async 
 
 export const markCaseHandledHandler: ToolHandler<'mark_case_handled'> = async (ctx) => {
   const caseRows = await ctx.tx<
-    { created_at: Date; sla_started_at: Date | null; conversation_id: string }[]
+    { created_at: Date; sla_started_at: Date | null; conversation_id: string; operational_status?: string }[]
   >`
-    select created_at, sla_started_at, conversation_id
+    select created_at, sla_started_at, conversation_id, operational_status
     from public.cases
     where id = ${ctx.input.caseId}::uuid
       and organization_id = ${ctx.organizationId}::uuid
@@ -1952,15 +1995,64 @@ export const markCaseHandledHandler: ToolHandler<'mark_case_handled'> = async (c
     guestInformedMessageId: ctx.input.guestInformedMessageId,
   });
 
-  await ctx.tx`
-    update public.cases
-    set handled_at = coalesce(handled_at, now()),
-        handling_class = ${ctx.input.handlingClass},
-        sla_started_at = coalesce(sla_started_at, created_at),
-        handling_deadline_at = coalesce(handling_deadline_at, coalesce(sla_started_at, created_at) + interval '300 seconds')
-    where id = ${ctx.input.caseId}::uuid
-      and organization_id = ${ctx.organizationId}::uuid
-  `;
+  // D-07: Keep operational_status strictly consistent with handling_class:
+  // - A_closed => operational_status = 'resolved' (never "Class A · Closed" while still in_progress!)
+  // - C_needs_person => at least 'waiting_human' if still triaging/in_progress
+  // - B_handled_fix_pending => at least 'waiting_provider' if still triaging/in_progress
+  const currentOpStatus = caseRow.operational_status ?? 'in_progress';
+  if (ctx.input.handlingClass === 'A_closed') {
+    await ctx.tx`
+      update public.cases
+      set handled_at = coalesce(handled_at, now()),
+          handling_class = ${ctx.input.handlingClass},
+          operational_status = 'resolved',
+          resolved_at = coalesce(resolved_at, now()),
+          waiting_reason = null,
+          waiting_on = null,
+          sla_started_at = coalesce(sla_started_at, created_at),
+          handling_deadline_at = coalesce(handling_deadline_at, coalesce(sla_started_at, created_at) + interval '300 seconds')
+      where id = ${ctx.input.caseId}::uuid
+        and organization_id = ${ctx.organizationId}::uuid
+    `;
+  } else if (
+    ctx.input.handlingClass === 'C_needs_person' &&
+    (currentOpStatus === 'triaging' || currentOpStatus === 'in_progress')
+  ) {
+    await ctx.tx`
+      update public.cases
+      set handled_at = coalesce(handled_at, now()),
+          handling_class = ${ctx.input.handlingClass},
+          operational_status = 'waiting_human',
+          sla_started_at = coalesce(sla_started_at, created_at),
+          handling_deadline_at = coalesce(handling_deadline_at, coalesce(sla_started_at, created_at) + interval '300 seconds')
+      where id = ${ctx.input.caseId}::uuid
+        and organization_id = ${ctx.organizationId}::uuid
+    `;
+  } else if (
+    ctx.input.handlingClass === 'B_handled_fix_pending' &&
+    (currentOpStatus === 'triaging' || currentOpStatus === 'in_progress')
+  ) {
+    await ctx.tx`
+      update public.cases
+      set handled_at = coalesce(handled_at, now()),
+          handling_class = ${ctx.input.handlingClass},
+          operational_status = 'waiting_provider',
+          sla_started_at = coalesce(sla_started_at, created_at),
+          handling_deadline_at = coalesce(handling_deadline_at, coalesce(sla_started_at, created_at) + interval '300 seconds')
+      where id = ${ctx.input.caseId}::uuid
+        and organization_id = ${ctx.organizationId}::uuid
+    `;
+  } else {
+    await ctx.tx`
+      update public.cases
+      set handled_at = coalesce(handled_at, now()),
+          handling_class = ${ctx.input.handlingClass},
+          sla_started_at = coalesce(sla_started_at, created_at),
+          handling_deadline_at = coalesce(handling_deadline_at, coalesce(sla_started_at, created_at) + interval '300 seconds')
+      where id = ${ctx.input.caseId}::uuid
+        and organization_id = ${ctx.organizationId}::uuid
+    `;
+  }
 
   ctx.emitEvent({
     type: 'case.handled',
@@ -2092,7 +2184,8 @@ export const sendTemplateReplyHandler: ToolHandler<'send_template_reply'> = asyn
     emergencyNumbersByCountry: tplOrgKnowledge?.emergencyNumbersByCountry ?? null,
     alreadyDisclosedInConversation: alreadyDisclosedInCase,
   });
-  const rendered = redactSensitiveText(composed.body);
+  const rawRendered = normalizeGuestNoteInterpolation(redactSensitiveText(composed.body));
+  const rendered = isSafetyEmergency ? deduplicateSafetyMessage(rawRendered) : rawRendered;
 
   const tplGuard = guardOutgoingGuestMessage({
     text: rendered,

@@ -21,6 +21,12 @@ import type { VoiceSessionStore, VoiceSessionTicket } from './session-store.js';
 import { prepareConciergeTextForSpeech } from './speech-format.js';
 import {
   ClientVoiceControlMessage,
+  DEFAULT_VOICE_MAX_CALL_DURATION_MS,
+  DEFAULT_VOICE_MAX_CONCURRENT_GLOBAL,
+  DEFAULT_VOICE_MAX_CONCURRENT_PER_USER,
+  DEFAULT_VOICE_MAX_FALLBACK_BUFFER_BYTES,
+  DEFAULT_VOICE_MAX_TRANSCRIPT_CHARS,
+  VOICE_WS_CLOSE_MAX_DURATION,
   type LiveSttSession,
   type ServerVoiceMessage,
   type VoiceProvider,
@@ -45,8 +51,18 @@ export interface VoiceWsServerDeps {
   bargeInFramesRequired?: number;
   /** Fallback silence duration after speech before flushing STT if provider VAD did not fire (default 1400 ms). */
   silenceTimeoutMs?: number;
-  /** Max call idle timeout with zero audio or control frames (default 180_000 ms). */
+  /** Max call idle timeout with zero audio frames (default 180_000 ms). */
   idleTimeoutMs?: number;
+  /** Hard maximum call duration regardless of activity (default 900_000 ms / 15 min). */
+  maxCallDurationMs?: number;
+  /** Maximum concurrent active voice WebSocket calls per user (default 2). */
+  maxConcurrentCallsPerUser?: number;
+  /** Maximum concurrent active voice WebSocket calls across the server (default 100). */
+  maxConcurrentCallsGlobal?: number;
+  /** Maximum bytes buffered in fallback (non-streaming) STT audio buffer (default 4 MiB). */
+  maxFallbackBufferBytes?: number;
+  /** Maximum transcript characters forwarded into the case pipeline (default 4000). */
+  maxTranscriptChars?: number;
   /** How often to check for live auditor human takeover during an active call (default 1500 ms). */
   takeoverPollMs?: number;
 }
@@ -62,11 +78,44 @@ const VOICE_WS_PATH = '/api/voice/ws';
 
 function rejectUpgrade(socket: Duplex, statusCode: number, reason: string): void {
   const statusText =
-    statusCode === 401 ? 'Unauthorized' : statusCode === 403 ? 'Forbidden' : 'Not Found';
+    statusCode === 401
+      ? 'Unauthorized'
+      : statusCode === 403
+        ? 'Forbidden'
+        : statusCode === 429
+          ? 'Too Many Requests'
+          : 'Not Found';
   socket.write(
     `HTTP/1.1 ${statusCode} ${statusText}\r\nConnection: close\r\nContent-Type: text/plain\r\n\r\n${reason}`,
   );
   socket.destroy();
+}
+
+function rejectUpgradeJson(
+  socket: Duplex,
+  statusCode: number,
+  error: { code: string; messageKey: string; detail: string },
+): void {
+  const statusText =
+    statusCode === 401
+      ? 'Unauthorized'
+      : statusCode === 403
+        ? 'Forbidden'
+        : statusCode === 429
+          ? 'Too Many Requests'
+          : 'Bad Request';
+  const body = JSON.stringify({ error });
+  socket.write(
+    `HTTP/1.1 ${statusCode} ${statusText}\r\nConnection: close\r\nContent-Type: application/json\r\nContent-Length: ${Buffer.byteLength(body)}\r\n\r\n${body}`,
+  );
+  socket.destroy();
+}
+
+function readPositiveIntEnv(name: string, fallback: number): number {
+  const raw = process.env[name];
+  if (!raw || raw.trim().length === 0) return fallback;
+  const parsed = Number(raw);
+  return Number.isInteger(parsed) && parsed > 0 ? parsed : fallback;
 }
 
 function sendJson(ws: WebSocket, msg: ServerVoiceMessage): void {
@@ -86,11 +135,25 @@ export function attachVoiceWebSocketServer(
 ): VoiceWsServerHandle {
   const wss = new WebSocketServer({ noServer: true, maxPayload: 1024 * 1024 });
   const activeSockets = new Set<WebSocket>();
+  let activeGlobalCount = 0;
+  const activeCountByUser = new Map<string, number>();
   const allowMissingOrigin = deps.allowMissingOrigin ?? true;
   const bargeInRmsThreshold = deps.bargeInRmsThreshold ?? 0.035;
   const bargeInFramesRequired = deps.bargeInFramesRequired ?? 3;
   const silenceTimeoutMs = deps.silenceTimeoutMs ?? 1400;
   const idleTimeoutMs = deps.idleTimeoutMs ?? 180_000;
+  const maxCallDurationMs =
+    deps.maxCallDurationMs ??
+    readPositiveIntEnv('VOICE_MAX_CALL_DURATION_MS', DEFAULT_VOICE_MAX_CALL_DURATION_MS);
+  const maxConcurrentCallsPerUser =
+    deps.maxConcurrentCallsPerUser ??
+    readPositiveIntEnv('VOICE_MAX_CONCURRENT_CALLS_PER_USER', DEFAULT_VOICE_MAX_CONCURRENT_PER_USER);
+  const maxConcurrentCallsGlobal =
+    deps.maxConcurrentCallsGlobal ??
+    readPositiveIntEnv('VOICE_MAX_CONCURRENT_CALLS_GLOBAL', DEFAULT_VOICE_MAX_CONCURRENT_GLOBAL);
+  const maxFallbackBufferBytes =
+    deps.maxFallbackBufferBytes ?? DEFAULT_VOICE_MAX_FALLBACK_BUFFER_BYTES;
+  const maxTranscriptChars = deps.maxTranscriptChars ?? DEFAULT_VOICE_MAX_TRANSCRIPT_CHARS;
   const takeoverPollMs = deps.takeoverPollMs ?? 1500;
 
   httpServer.on('upgrade', (req, socket, head) => {
@@ -128,12 +191,83 @@ export function attachVoiceWebSocketServer(
       return;
     }
 
-    wss.handleUpgrade(req, socket, head, (ws) => {
-      activeSockets.add(ws);
-      void handleVoiceConnection(ws, ticket).finally(() => {
-        activeSockets.delete(ws);
+    // Reserve concurrency capacity synchronously before handleUpgrade so concurrent upgrades cannot race past caps
+    const userCount = activeCountByUser.get(ticket.userId) ?? 0;
+    if (activeGlobalCount >= maxConcurrentCallsGlobal) {
+      deps.logger.warn('voice.ws_global_cap_rejected', {
+        callSessionId: ticket.callSessionId,
+        activeGlobalCount,
+        maxConcurrentCallsGlobal,
       });
-    });
+      void deps.pipeline
+        .updateCallSessionStatus({
+          callSessionId: ticket.callSessionId,
+          organizationId: ticket.organizationId,
+          status: 'failed',
+          endReason: 'error',
+        })
+        .catch(() => undefined);
+      rejectUpgradeJson(socket, 429, {
+        code: 'rate_limited',
+        messageKey: 'errors.voice_capacity_exceeded',
+        detail: 'Server voice call capacity reached. Please try again later.',
+      });
+      return;
+    }
+    if (userCount >= maxConcurrentCallsPerUser) {
+      deps.logger.warn('voice.ws_user_cap_rejected', {
+        callSessionId: ticket.callSessionId,
+        userId: ticket.userId,
+        userCount,
+        maxConcurrentCallsPerUser,
+      });
+      void deps.pipeline
+        .updateCallSessionStatus({
+          callSessionId: ticket.callSessionId,
+          organizationId: ticket.organizationId,
+          status: 'failed',
+          endReason: 'error',
+        })
+        .catch(() => undefined);
+      rejectUpgradeJson(socket, 429, {
+        code: 'rate_limited',
+        messageKey: 'errors.voice_concurrency_limit',
+        detail: `Maximum concurrent voice calls per user (${maxConcurrentCallsPerUser}) reached.`,
+      });
+      return;
+    }
+
+    activeGlobalCount += 1;
+    activeCountByUser.set(ticket.userId, userCount + 1);
+    let slotReleased = false;
+    const releaseSlot = () => {
+      if (slotReleased) return;
+      slotReleased = true;
+      activeGlobalCount = Math.max(0, activeGlobalCount - 1);
+      const next = (activeCountByUser.get(ticket.userId) ?? 1) - 1;
+      if (next <= 0) {
+        activeCountByUser.delete(ticket.userId);
+      } else {
+        activeCountByUser.set(ticket.userId, next);
+      }
+    };
+
+    try {
+      wss.handleUpgrade(req, socket, head, (ws) => {
+        activeSockets.add(ws);
+        ws.once('close', () => {
+          activeSockets.delete(ws);
+          releaseSlot();
+        });
+        void handleVoiceConnection(ws, ticket).finally(() => {
+          activeSockets.delete(ws);
+          releaseSlot();
+        });
+      });
+    } catch {
+      releaseSlot();
+      socket.destroy();
+    }
   });
 
   async function handleVoiceConnection(ws: WebSocket, ticket: VoiceSessionTicket): Promise<void> {
@@ -150,10 +284,13 @@ export function attachVoiceWebSocketServer(
     let liveStt: LiveSttSession | null = null;
     let liveSttOpening: Promise<LiveSttSession | null> | null = null;
     let bufferedFallbackChunks: Buffer[] = [];
+    let bufferedFallbackBytes = 0;
+    let fallbackFlushInFlight = false;
     let hasSpeechInCurrentTurn = false;
     let consecutiveBargeInFrames = 0;
     let silenceTimer: NodeJS.Timeout | null = null;
     let idleTimer: NodeJS.Timeout | null = null;
+    let maxDurationTimer: NodeJS.Timeout | null = null;
     let takeoverTimer: NodeJS.Timeout | null = null;
 
     // Serialize utterance turn processing so rapid utterances never race
@@ -201,7 +338,7 @@ export function attachVoiceWebSocketServer(
     };
 
     const terminate = async (
-      reason: 'hangup' | 'error' | 'takeover' | 'timeout',
+      reason: 'hangup' | 'error' | 'takeover' | 'timeout' | 'max_duration',
       message?: string,
     ) => {
       if (closed) return;
@@ -211,10 +348,16 @@ export function attachVoiceWebSocketServer(
         clearTimeout(idleTimer);
         idleTimer = null;
       }
+      if (maxDurationTimer) {
+        clearTimeout(maxDurationTimer);
+        maxDurationTimer = null;
+      }
       if (takeoverTimer) {
         clearInterval(takeoverTimer);
         takeoverTimer = null;
       }
+      bufferedFallbackChunks = [];
+      bufferedFallbackBytes = 0;
 
       interruptTts(reason === 'takeover' ? 'takeover' : 'hangup');
       closeLiveStt();
@@ -224,12 +367,14 @@ export function attachVoiceWebSocketServer(
       }
       sendJson(ws, { type: 'ended', reason, ...(message ? { message } : {}) });
 
+      // Persist DB-safe end_reason (`call_sessions.end_reason` CHECK allows hangup|error|takeover|timeout)
+      const dbEndReason = reason === 'max_duration' ? 'timeout' : reason;
       try {
         await deps.pipeline.updateCallSessionStatus({
           callSessionId: ticket.callSessionId,
           organizationId: ticket.organizationId,
           status: reason === 'error' ? 'failed' : 'ended',
-          endReason: reason,
+          endReason: dbEndReason,
         });
       } catch (err) {
         deps.logger.warn('voice.call_session_finalize_failed', {
@@ -240,12 +385,19 @@ export function attachVoiceWebSocketServer(
 
       if (ws.readyState === WS_OPEN) {
         try {
-          ws.close(1000, reason);
+          const closeCode = reason === 'max_duration' ? VOICE_WS_CLOSE_MAX_DURATION : 1000;
+          ws.close(closeCode, reason);
         } catch {
           // ignore
         }
       }
     };
+
+    // Enforce hard maximum call duration from the moment the socket connects
+    maxDurationTimer = setTimeout(() => {
+      void terminate('max_duration', 'Maximum call duration reached.');
+    }, maxCallDurationMs);
+    maxDurationTimer.unref?.();
 
     async function speakText(params: {
       turnId: string;
@@ -377,8 +529,20 @@ export function attachVoiceWebSocketServer(
     }
 
     async function processCompletedUtterance(transcript: string, sttMs: number): Promise<void> {
-      const clean = transcript.trim();
-      if (!clean || closed) return;
+      const rawClean = transcript.trim();
+      if (!rawClean || closed) return;
+      const clean =
+        rawClean.length > maxTranscriptChars
+          ? rawClean.slice(0, maxTranscriptChars).trim()
+          : rawClean;
+      if (rawClean.length > maxTranscriptChars) {
+        deps.logger.warn('voice.transcript_truncated', {
+          callSessionId: ticket.callSessionId,
+          originalChars: rawClean.length,
+          maxTranscriptChars,
+        });
+      }
+      if (!clean) return;
 
       const turnId = randomUUID();
       const endOfSpeechAt = performance.now();
@@ -499,7 +663,7 @@ export function attachVoiceWebSocketServer(
                 turnId: 'live',
                 speaker: 'guest',
                 final: false,
-                text: accumulated,
+                text: accumulated.slice(0, maxTranscriptChars),
                 language: activeLanguage,
               });
             },
@@ -559,9 +723,11 @@ export function attachVoiceWebSocketServer(
         return;
       }
 
-      if (bufferedFallbackChunks.length > 0) {
+      if (bufferedFallbackChunks.length > 0 && !fallbackFlushInFlight) {
         const combined = Buffer.concat(bufferedFallbackChunks);
         bufferedFallbackChunks = [];
+        bufferedFallbackBytes = 0;
+        fallbackFlushInFlight = true;
         try {
           const res = await deps.provider.transcribe(combined, {
             language: activeLanguage,
@@ -575,6 +741,8 @@ export function attachVoiceWebSocketServer(
             callSessionId: ticket.callSessionId,
             error: err instanceof Error ? err.message : String(err),
           });
+        } finally {
+          fallbackFlushInFlight = false;
         }
       }
     }
@@ -619,14 +787,35 @@ export function attachVoiceWebSocketServer(
           });
         }
       } else {
-        bufferedFallbackChunks.push(pcm);
+        if (bufferedFallbackBytes + pcm.length > maxFallbackBufferBytes) {
+          const remaining = Math.max(0, maxFallbackBufferBytes - bufferedFallbackBytes);
+          if (remaining > 0) {
+            bufferedFallbackChunks.push(pcm.subarray(0, remaining));
+            bufferedFallbackBytes += remaining;
+          }
+          sendJson(ws, {
+            type: 'error',
+            code: 'audio_buffer_limit',
+            message: 'Audio buffer limit reached for this turn.',
+            recoverable: true,
+          });
+          if (!fallbackFlushInFlight) {
+            void flushCurrentSpeech();
+          } else {
+            bufferedFallbackChunks = [];
+            bufferedFallbackBytes = 0;
+          }
+        } else {
+          bufferedFallbackChunks.push(pcm);
+          bufferedFallbackBytes += pcm.length;
+        }
       }
     }
 
-    // Wire socket handlers BEFORE async call-start work so no early frames are missed
+    // Wire socket handlers BEFORE async call-start work so no early frames are missed.
+    // Idle timer is reset ONLY on incoming audio frames (not ping/control frames).
     ws.on('message', (raw, isBinary) => {
       if (closed) return;
-      resetIdleTimer();
 
       if (isBinary) {
         handleIncomingAudio(rawDataToBuffer(raw), inputSampleRate);

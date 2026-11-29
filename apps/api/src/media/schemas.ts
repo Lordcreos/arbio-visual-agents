@@ -12,7 +12,10 @@ import { z } from 'zod';
 
 export const MAX_PHOTOS_PER_TARGET = 5;
 export const MAX_PHOTO_BYTES = 8 * 1024 * 1024; // 8 MiB
+export const MAX_MULTIPART_UPLOAD_BYTES = 42 * 1024 * 1024; // 5 x 8 MiB + multipart overhead
+export const DEFAULT_MAX_IN_FLIGHT_UPLOADS_PER_USER = 2;
 export const DEFAULT_SIGNED_URL_TTL_SECONDS = 300; // 5 minutes
+export const SIGNED_UPLOAD_URL_TTL_SECONDS = 600; // 10 minutes
 export const DEFAULT_VISION_MODEL = 'gemini-3.8-flash';
 export const VISION_ANALYSIS_TIMEOUT_MS = 15_000;
 export const HIGH_CONFIDENCE_PHOTO_THRESHOLD = 0.8;

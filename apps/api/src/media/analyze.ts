@@ -14,15 +14,47 @@
  */
 import { createGoogleGenerativeAI } from '@ai-sdk/google';
 import { generateText, Output } from 'ai';
+import { z } from 'zod';
 import { detectPromptInjectionSignals } from '../agents/service-standards.js';
 import type { Logger } from '../logger.js';
 import {
   CaseBatchVisionAnalysis,
   DEFAULT_VISION_MODEL,
   VISION_ANALYSIS_TIMEOUT_MS,
+  VISION_CONSISTENCY_VALUES,
+  VISION_ISSUE_SEVERITIES,
+  VISION_ISSUE_TYPES,
   type AllowedPhotoMime,
   type PhotoVisionObservation,
 } from './schemas.js';
+
+/**
+ * Lightweight structured-output schema for Gemini's grammar compiler.
+ * Avoids tight JSON-Schema length/min/max bounds that blow up Gemini's FSM state budget;
+ * the returned object is subsequently normalized and validated against `CaseBatchVisionAnalysis`.
+ */
+const GeminiVisionBatchSchema = z.object({
+  photos: z.array(
+    z.object({
+      photoIndex: z.number(),
+      sceneType: z.string(),
+      observations: z.array(z.string()),
+      issuesDetected: z.array(
+        z.object({
+          type: z.enum(VISION_ISSUE_TYPES),
+          severity: z.enum(VISION_ISSUE_SEVERITIES),
+          description: z.string(),
+        }),
+      ),
+      consistentWithGuestClaim: z.enum(VISION_CONSISTENCY_VALUES),
+      safetyHazard: z.boolean(),
+      peopleVisible: z.boolean(),
+      textInImage: z.string().nullable(),
+      confidence: z.number(),
+    }),
+  ),
+  caseSummary: z.string(),
+});
 
 export interface VisionPhotoInput {
   attachmentId: string;
@@ -137,15 +169,15 @@ export function createGeminiVisionAnalyzer(config: GeminiVisionAnalyzerConfig): 
 
       const userContent: Array<
         | { type: 'text'; text: string }
-        | { type: 'image'; image: Uint8Array; mediaType: string }
+        | { type: 'file'; data: Uint8Array; mediaType: string }
       > = [{ type: 'text', text: textHeader }];
 
       for (let i = 0; i < req.photos.length; i += 1) {
         const photo = req.photos[i]!;
         userContent.push({ type: 'text', text: `Photo ${i}:` });
         userContent.push({
-          type: 'image',
-          image: photo.bytes,
+          type: 'file',
+          data: photo.bytes,
           mediaType: photo.mimeType,
         });
       }
@@ -159,7 +191,7 @@ export function createGeminiVisionAnalyzer(config: GeminiVisionAnalyzerConfig): 
           model: google(modelId),
           system: VISION_SYSTEM_PROMPT,
           messages: [{ role: 'user', content: userContent }],
-          output: Output.object({ schema: CaseBatchVisionAnalysis }),
+          output: Output.object({ schema: GeminiVisionBatchSchema }),
           temperature: 0.1,
           maxOutputTokens: 1200,
           maxRetries: 0,
@@ -190,7 +222,36 @@ export function createGeminiVisionAnalyzer(config: GeminiVisionAnalyzerConfig): 
       }
 
       const latencyMs = Math.max(0, Math.round(performance.now() - startedAt));
-      const parsed = CaseBatchVisionAnalysis.parse(result.output);
+      const rawOutput = result.output;
+      const normalized = {
+        photos: rawOutput.photos.slice(0, 5).map((p, idx) => ({
+          photoIndex: Number.isFinite(p.photoIndex) ? Math.max(0, Math.round(p.photoIndex)) : idx,
+          sceneType: (p.sceneType || 'unknown').trim().slice(0, 120) || 'unknown',
+          observations: p.observations
+            .map((o) => o.trim().slice(0, 250))
+            .filter((o) => o.length > 0)
+            .slice(0, 10),
+          issuesDetected: p.issuesDetected.slice(0, 8).map((iss) => ({
+            type: iss.type,
+            severity: iss.severity,
+            description: (iss.description || iss.type).trim().slice(0, 300) || iss.type,
+          })),
+          consistentWithGuestClaim: p.consistentWithGuestClaim,
+          safetyHazard: Boolean(p.safetyHazard),
+          peopleVisible: Boolean(p.peopleVisible),
+          textInImage:
+            typeof p.textInImage === 'string' && p.textInImage.trim().length > 0
+              ? p.textInImage.trim().slice(0, 400)
+              : null,
+          confidence: Number.isFinite(p.confidence)
+            ? Math.max(0, Math.min(1, p.confidence))
+            : 0,
+        })),
+        caseSummary:
+          (rawOutput.caseSummary || 'Visual inspection completed.').trim().slice(0, 600) ||
+          'Visual inspection completed.',
+      };
+      const parsed = CaseBatchVisionAnalysis.parse(normalized);
 
       // Map observations deterministically by photoIndex (fallback to positional order)
       const byAttachmentId = new Map<string, PhotoVisionObservation>();

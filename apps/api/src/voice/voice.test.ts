@@ -7,6 +7,9 @@ import { EventEmitter } from 'node:events';
 import { createServer, type Server } from 'node:http';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import WebSocket from 'ws';
+import { createApp } from '../app.js';
+import type { AuthClient } from '../auth/supabase-auth.js';
+import type { DatabaseSql } from '../db.js';
 import { loadEnv } from '../env.js';
 import { createLogger } from '../logger.js';
 import {
@@ -351,6 +354,12 @@ describe('Voice WebSocket Proxy Lifecycle (auth, barge-in, mute, takeover, hang-
     pipeline?: Partial<VoicePipeline>;
     provider?: Partial<VoiceProvider>;
     slowTtsChunkDelayMs?: number;
+    idleTimeoutMs?: number;
+    maxCallDurationMs?: number;
+    maxConcurrentCallsPerUser?: number;
+    maxConcurrentCallsGlobal?: number;
+    maxFallbackBufferBytes?: number;
+    maxTranscriptChars?: number;
   }) {
     const statusUpdates: Array<{ status: string; endReason?: string | null }> = [];
     const utterancesReceived: string[] = [];
@@ -482,6 +491,22 @@ describe('Voice WebSocket Proxy Lifecycle (auth, barge-in, mute, takeover, hang-
       bargeInFramesRequired: 2,
       bargeInRmsThreshold: 0.05,
       takeoverPollMs: 60_000,
+      ...(overrides?.idleTimeoutMs !== undefined ? { idleTimeoutMs: overrides.idleTimeoutMs } : {}),
+      ...(overrides?.maxCallDurationMs !== undefined
+        ? { maxCallDurationMs: overrides.maxCallDurationMs }
+        : {}),
+      ...(overrides?.maxConcurrentCallsPerUser !== undefined
+        ? { maxConcurrentCallsPerUser: overrides.maxConcurrentCallsPerUser }
+        : {}),
+      ...(overrides?.maxConcurrentCallsGlobal !== undefined
+        ? { maxConcurrentCallsGlobal: overrides.maxConcurrentCallsGlobal }
+        : {}),
+      ...(overrides?.maxFallbackBufferBytes !== undefined
+        ? { maxFallbackBufferBytes: overrides.maxFallbackBufferBytes }
+        : {}),
+      ...(overrides?.maxTranscriptChars !== undefined
+        ? { maxTranscriptChars: overrides.maxTranscriptChars }
+        : {}),
     });
     wsClose = () => handle.close();
 
@@ -649,5 +674,286 @@ describe('Voice WebSocket Proxy Lifecycle (auth, barge-in, mute, takeover, hang-
       expect(messages.some((m) => m.type === 'ended' && m.reason === 'takeover')).toBe(true);
       expect(statusUpdates.some((u) => u.status === 'ended' && u.endReason === 'takeover')).toBe(true);
     });
+  });
+
+  it('does not reset the idle timer on ping frames', async () => {
+    const { port, store } = await startTestVoiceServer({ idleTimeoutMs: 120 });
+    const ticket = store.issue({
+      callSessionId: '00000000-0000-4000-a000-000000000040',
+      conversationId: '00000000-0000-4000-a000-000000000041',
+      organizationId: '00000000-0000-4000-a000-000000000001',
+      userId: '00000000-0000-4000-a000-000000000099',
+      language: 'en',
+      provider: 'gradium',
+    });
+
+    const messages: ServerVoiceMessage[] = [];
+    const ws = new WebSocket(`ws://127.0.0.1:${port}/api/voice/ws?token=${ticket.token}`, {
+      headers: { Origin: 'http://localhost:5173' },
+    });
+    ws.on('message', (data, isBinary) => {
+      if (!isBinary) messages.push(JSON.parse(data.toString()) as ServerVoiceMessage);
+    });
+
+    await vi.waitFor(() => expect(messages.some((m) => m.type === 'ready')).toBe(true));
+
+    // Send pings every 30ms — if pings reset the 120ms idle timer, the call would stay open past 400ms.
+    const pingInterval = setInterval(() => {
+      if (ws.readyState === WebSocket.OPEN) {
+        ws.send(JSON.stringify({ type: 'ping' }));
+      }
+    }, 30);
+
+    try {
+      await vi.waitFor(
+        () => {
+          expect(messages.some((m) => m.type === 'ended' && m.reason === 'timeout')).toBe(true);
+        },
+        { timeout: 600 },
+      );
+    } finally {
+      clearInterval(pingInterval);
+      ws.close();
+    }
+  });
+
+  it('enforces hard maximum call duration even while audio frames keep arriving', async () => {
+    const { port, store, statusUpdates } = await startTestVoiceServer({
+      idleTimeoutMs: 5_000,
+      maxCallDurationMs: 150,
+    });
+    const ticket = store.issue({
+      callSessionId: '00000000-0000-4000-a000-000000000050',
+      conversationId: '00000000-0000-4000-a000-000000000051',
+      organizationId: '00000000-0000-4000-a000-000000000001',
+      userId: '00000000-0000-4000-a000-000000000099',
+      language: 'en',
+      provider: 'gradium',
+    });
+
+    const messages: ServerVoiceMessage[] = [];
+    let closeCode: number | null = null;
+    let closeReason = '';
+    const ws = new WebSocket(`ws://127.0.0.1:${port}/api/voice/ws?token=${ticket.token}`, {
+      headers: { Origin: 'http://localhost:5173' },
+    });
+    ws.on('message', (data, isBinary) => {
+      if (!isBinary) messages.push(JSON.parse(data.toString()) as ServerVoiceMessage);
+    });
+    ws.on('close', (code, reason) => {
+      closeCode = code;
+      closeReason = reason.toString('utf8');
+    });
+
+    await vi.waitFor(() => expect(messages.some((m) => m.type === 'ready')).toBe(true));
+
+    const audioInterval = setInterval(() => {
+      if (ws.readyState === WebSocket.OPEN) {
+        ws.send(createSilencePcm16(40, 24000), { binary: true });
+      }
+    }, 30);
+
+    try {
+      await vi.waitFor(
+        () => {
+          expect(messages.some((m) => m.type === 'ended' && m.reason === 'max_duration')).toBe(true);
+          expect(closeCode).toBe(4008);
+          expect(closeReason).toBe('max_duration');
+          // DB check constraint maps max_duration to 'timeout'
+          expect(statusUpdates.some((u) => u.status === 'ended' && u.endReason === 'timeout')).toBe(true);
+        },
+        { timeout: 1_500 },
+      );
+    } finally {
+      clearInterval(audioInterval);
+      ws.close();
+    }
+  });
+
+  it('enforces per-user and global concurrency caps with typed 429 upgrade errors', async () => {
+    const { port, store } = await startTestVoiceServer({
+      maxConcurrentCallsPerUser: 2,
+      maxConcurrentCallsGlobal: 3,
+      idleTimeoutMs: 10_000,
+    });
+
+    const issueFor = (userId: string, idx: number) =>
+      store.issue({
+        callSessionId: `00000000-0000-4000-a000-00000000006${idx}`,
+        conversationId: `00000000-0000-4000-a000-00000000007${idx}`,
+        organizationId: '00000000-0000-4000-a000-000000000001',
+        userId,
+        language: 'en',
+        provider: 'gradium',
+      });
+
+    const openSocket = (token: string) =>
+      new Promise<WebSocket>((resolve, reject) => {
+        const ws = new WebSocket(`ws://127.0.0.1:${port}/api/voice/ws?token=${token}`, {
+          headers: { Origin: 'http://localhost:5173' },
+        });
+        ws.once('open', () => resolve(ws));
+        ws.once('unexpected-response', (_req, res) => reject(new Error(`Unexpected ${res.statusCode}`)));
+      });
+
+    const expectRejected = (token: string) =>
+      new Promise<{ statusCode: number; body: Record<string, unknown> }>((resolve, reject) => {
+        const ws = new WebSocket(`ws://127.0.0.1:${port}/api/voice/ws?token=${token}`, {
+          headers: { Origin: 'http://localhost:5173' },
+        });
+        ws.once('open', () => {
+          ws.close();
+          reject(new Error('Expected upgrade rejection but socket opened'));
+        });
+        ws.once('unexpected-response', (_req, res) => {
+          const chunks: Buffer[] = [];
+          res.on('data', (d) => chunks.push(Buffer.from(d)));
+          res.on('end', () => {
+            resolve({
+              statusCode: res.statusCode ?? 0,
+              body: JSON.parse(Buffer.concat(chunks).toString('utf8')) as Record<string, unknown>,
+            });
+          });
+        });
+      });
+
+    const userA = '00000000-0000-4000-a000-0000000000a1';
+    const userB = '00000000-0000-4000-a000-0000000000b1';
+    const sockets: WebSocket[] = [];
+    try {
+      sockets.push(await openSocket(issueFor(userA, 1).token));
+      sockets.push(await openSocket(issueFor(userA, 2).token));
+
+      // 3rd concurrent call for User A -> refused with typed 429 error
+      const userCapReject = await expectRejected(issueFor(userA, 3).token);
+      expect(userCapReject.statusCode).toBe(429);
+      expect((userCapReject.body['error'] as { code: string; messageKey: string }).code).toBe(
+        'rate_limited',
+      );
+      expect((userCapReject.body['error'] as { messageKey: string }).messageKey).toBe(
+        'errors.voice_concurrency_limit',
+      );
+
+      // User B takes the 3rd global slot -> allowed
+      sockets.push(await openSocket(issueFor(userB, 4).token));
+
+      // 4th global call (even for User B who only has 1) -> refused by global cap
+      const globalCapReject = await expectRejected(issueFor(userB, 5).token);
+      expect(globalCapReject.statusCode).toBe(429);
+      expect((globalCapReject.body['error'] as { code: string; messageKey: string }).code).toBe(
+        'rate_limited',
+      );
+      expect((globalCapReject.body['error'] as { messageKey: string }).messageKey).toBe(
+        'errors.voice_capacity_exceeded',
+      );
+    } finally {
+      for (const s of sockets) s.close();
+    }
+  });
+
+  it('bounds the fallback audio buffer and caps transcript length before the case pipeline', async () => {
+    const transcribedSizes: number[] = [];
+    const hugeTranscript = 'A'.repeat(2_000);
+    const { port, store, utterancesReceived } = await startTestVoiceServer({
+      maxFallbackBufferBytes: 1_024,
+      maxTranscriptChars: 120,
+      provider: {
+        async transcribe(audio) {
+          const buf = Buffer.isBuffer(audio) ? audio : Buffer.alloc(0);
+          transcribedSizes.push(buf.length);
+          return {
+            text: hugeTranscript,
+            language: 'en',
+            latencyMs: 10,
+            tailLatencyMs: 5,
+            firstTokenMs: 5,
+            provider: 'gradium',
+          };
+        },
+      },
+    });
+
+    const ticket = store.issue({
+      callSessionId: '00000000-0000-4000-a000-000000000080',
+      conversationId: '00000000-0000-4000-a000-000000000081',
+      organizationId: '00000000-0000-4000-a000-000000000001',
+      userId: '00000000-0000-4000-a000-000000000099',
+      language: 'en',
+      provider: 'gradium',
+    });
+
+    const messages: ServerVoiceMessage[] = [];
+    const ws = new WebSocket(`ws://127.0.0.1:${port}/api/voice/ws?token=${ticket.token}`, {
+      headers: { Origin: 'http://localhost:5173' },
+    });
+    ws.on('message', (data, isBinary) => {
+      if (!isBinary) messages.push(JSON.parse(data.toString()) as ServerVoiceMessage);
+    });
+
+    try {
+      await vi.waitFor(() => expect(messages.some((m) => m.type === 'ready')).toBe(true));
+
+      // Send 3 x 600-byte frames (1800 > 1024 cap) without end_of_speech
+      for (let i = 0; i < 3; i += 1) {
+        ws.send(Buffer.alloc(600, 0x11), { binary: true });
+      }
+
+      await vi.waitFor(() => {
+        expect(messages.some((m) => m.type === 'error' && m.code === 'audio_buffer_limit')).toBe(true);
+        expect(utterancesReceived.length).toBeGreaterThanOrEqual(1);
+      });
+
+      expect(transcribedSizes.length).toBeGreaterThanOrEqual(1);
+      for (const size of transcribedSizes) {
+        expect(size).toBeLessThanOrEqual(1_024);
+      }
+      expect(utterancesReceived[0]!.length).toBeLessThanOrEqual(120);
+    } finally {
+      ws.close();
+    }
+  });
+
+  it('does not expose missing environment variable names in 503 voice route detail', async () => {
+    const guestAuth: AuthClient = {
+      async verifyToken() {
+        return { userId: '00000000-0000-4000-a000-000000000099' };
+      },
+      async requestEmailOtp() {
+        return { kind: 'ok' };
+      },
+      async verifyEmailOtp() {
+        return { kind: 'invalid' };
+      },
+    };
+    const app = createApp({
+      webOrigin: 'http://localhost:5173',
+      getClientIp: () => '203.0.113.10',
+      authClient: guestAuth,
+      loadProfile: async () => ({
+        userId: '00000000-0000-4000-a000-000000000099',
+        organizationId: '00000000-0000-4000-a000-000000000001',
+        role: 'guest',
+        displayName: 'Test Guest',
+        uiLocale: 'en',
+      }),
+      logger: createLogger(() => undefined),
+      voice: {
+        sql: {} as DatabaseSql,
+        sessionStore: createVoiceSessionStore(),
+        provider: null,
+      },
+    });
+
+    const res = await app.request(
+      '/api/guest/conversations/00000000-0000-4000-a000-000000000011/voice-session',
+      {
+        method: 'POST',
+        headers: { Authorization: 'Bearer guest-token' },
+      },
+    );
+    expect(res.status).toBe(503);
+    const body = (await res.json()) as { error: { code: string; detail: string | null } };
+    expect(body.error.code).toBe('config_missing');
+    expect(body.error.detail ?? '').not.toMatch(/GRADIUM_API_KEY|API_KEY|ENV/i);
   });
 });

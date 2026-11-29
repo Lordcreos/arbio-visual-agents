@@ -23,6 +23,7 @@ import {
   classifyIncomingMessageAgainstOpenCases,
   type OpenCaseSummary,
 } from '../triage/incoming-intent.js';
+import { DEFAULT_VOICE_MAX_TRANSCRIPT_CHARS } from './types.js';
 
 export interface VoiceCallContext {
   callSessionId: string;
@@ -63,6 +64,8 @@ export interface VoicePipelineDeps {
   replyTimeoutMs?: number;
   /** Poll interval while waiting for the Concierge message (default 40 ms). */
   replyPollIntervalMs?: number;
+  /** Maximum guest transcript characters accepted into the case pipeline (default 4000). */
+  maxTranscriptChars?: number;
 }
 
 export interface VoicePipeline {
@@ -163,6 +166,7 @@ export function createVoicePipeline(deps: VoicePipelineDeps): VoicePipeline {
   const { sql, logger } = deps;
   const replyTimeoutMs = deps.replyTimeoutMs ?? 15_000;
   const replyPollIntervalMs = deps.replyPollIntervalMs ?? 40;
+  const maxTranscriptChars = Math.max(1, deps.maxTranscriptChars ?? DEFAULT_VOICE_MAX_TRANSCRIPT_CHARS);
 
   async function isConversationUnderTakeover(params: {
     conversationId: string;
@@ -324,7 +328,11 @@ export function createVoicePipeline(deps: VoicePipelineDeps): VoicePipeline {
     signal?: AbortSignal;
   }): Promise<VoiceUtteranceResult> {
     const startedAt = performance.now();
-    const cleanText = params.transcript.trim();
+    const rawTrimmed = params.transcript.trim();
+    const cleanText =
+      rawTrimmed.length > maxTranscriptChars
+        ? rawTrimmed.slice(0, maxTranscriptChars).trim()
+        : rawTrimmed;
     const clientMessageId =
       params.clientMessageId ?? `voice:${params.callSessionId}:${randomUUID().slice(0, 12)}`;
 

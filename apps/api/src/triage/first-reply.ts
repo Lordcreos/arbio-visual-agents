@@ -463,13 +463,13 @@ function interpolatePlaceholders(
 }
 
 const INTERNAL_OPS_KB_PATTERN =
-  /\b(?:has\s+no\s+key|boiler\s+room|nobody\s+from|cleaning\s+partners|do\s+not\s+share|dispatch\s+technician|contact\s+owner|owner\s+lease|field\s+ops|job\s+\d+|flats?\s+\d+\s*,\s*\d+|units?\s+\d+\s*,\s*\d+|call\s+before\s+any\s+repair|route\s+to)\b/i;
+  /\b(?:has\s+no\s+key|boiler\s+room|nobody\s+from|cleaning\s+partners|do\s+not\s+share|dispatch\s+technician|contact\s+owner|owner\s+lease|field\s+ops|job\s+\d+|flats?\s+\d+\s*,\s*\d+|units?\s+\d+\s*,\s*\d+|call\s+before\s+any\s+repair|route\s+to|via\s+pm\b|owner\s+via\s+pm|manual\s+handover|unreachable\s+on\s+weekends|contract\s+addendum|accessinfo\.|is\s+null\b|state\s+honestly|never\s+invent|hv\s+[A-Z]|spare\s+remote|weekdays\s+only)\b|->/i;
 
 /**
  * Matches internal KB caveats / operator-only annotations that must NEVER be shown verbatim to guests (F-06).
  */
 export const INTERNAL_KB_CAVEAT_PATTERN =
-  /\b(?:not\s+applicable\s+(?:during|when|if|for)\b|only\s+applicable\s+(?:during|when|if|for)\b|do\s+not\s+(?:tell|advise|share|send|mention|offer|promise)\b|internal\s+(?:note|only|caveat|use|guidance)\b|for\s+internal\s+use\b|staff\s+only\b|agent\s+note\b|note\s+to\s+(?:agent|staff|ops)\b|escalate\s+directly\s+to\b|do\s+not\s+contact\b)\b/i;
+  /\b(?:not\s+applicable\s+(?:during|when|if|for)\b|only\s+applicable\s+(?:during|when|if|for)\b|do\s+not\s+(?:tell|advise|share|send|mention|offer|promise)\b|internal\s+(?:note|only|caveat|use|guidance)\b|for\s+internal\s+use\b|staff\s+only\b|agent\s+note\b|note\s+to\s+(?:agent|staff|ops)\b|escalate\s+directly\s+to\b|do\s+not\s+contact\b|state\s+honestly\s+that\b|never\s+invent\b|accessinfo\.[a-z_]+|via\s+pm\b|owner\s+via\s+pm)\b/i;
 
 const OUTAGE_EXCLUSION_CAVEAT_PATTERN =
   /\bnot\s+applicable\s+during\b[^.!?\n]{0,80}\b(?:outage|heating|hot[\s-]?water|boiler|central)\b/i;
@@ -1086,8 +1086,10 @@ export function sanitizeGuestIssueText(
 ): string {
   if (!raw || typeof raw !== 'string') return '';
 
-  // 1. Remove metadata tags, XML/HTML/role tags, template braces, code fences
+  // 1. Remove metadata tags, internal resource IDs, XML/HTML/role tags, template braces, code fences
   let cleaned = stripMetadataTags(raw)
+    .replace(/\b(?:sml|rsv|unt|prp|bld|cty|kne|cis)-[0-9a-f]{8,16}\b/gi, '')
+    .replace(/\b(?:unread\s+)?email\s+[0-9a-f]{6,16}\b/gi, 'email notice')
     .replace(/```[\s\S]*?```/g, ' ')
     .replace(/<\/?[a-z][a-z0-9_:-]{0,40}(?:\s[^>]*)?>/gi, ' ')
     .replace(/\{\{[\s\S]*?\}\}/g, ' ')
@@ -1278,7 +1280,7 @@ function extractSpecificIssue(
 }
 
 const COURTESY_ONLY_PATTERN =
-  /^\s*(?:(?:hi|hello|hey|hallo|hola|ciao|bonjour)[,!.\s-]*)?(?:we(?:'re| are)\s+(?:in|here|arrived)|just\s+arrived|all\s+good|everything\s+(?:is\s+)?(?:great|good|fine|lovely)|lovely\s+place|great\s+place|thanks?|thank\s+you|danke(?:\s+sch[öo]n|\s+sehr)?|vielen\s+dank|war\s+super|alles\s+(?:super|gut|bestens)|gracias|todo\s+(?:genial|bien)|grazie|tutto\s+(?:bene|perfetto)|merci|tout\s+est\s+parfait)(?:[\s,!.-]+(?:lovely\s+place|great\s+place|war\s+super|alles\s+super|thanks?|thank\s+you|danke|gracias|grazie|merci|see\s+you|bis\s+bald))*[\s!.]*$/iu;
+  /^\s*(?:(?:hi|hello|hey|hallo|hola|ciao|bonjour)[,!.\s-]*)?(?:we(?:'re| are)\s+(?:in|here|arrived)|just\s+arrived|cleaner\s+came(?:,?\s*(?:all\s+)?ok(?:\s+now)?)?|all\s+(?:good|ok|fixed)|ok\s+now|everything\s+(?:is\s+)?(?:great|good|fine|lovely)|lovely\s+place|great\s+place|thanks?|thank\s+you|danke(?:\s+sch[öo]n|\s+sehr)?|vielen\s+dank|war\s+super|alles\s+(?:super|gut|bestens)|gracias|todo\s+(?:genial|bien)|grazie|tutto\s+(?:bene|perfetto)|merci|tout\s+est\s+parfait)(?:[\s,!.-]+(?:lovely\s+place|great\s+place|war\s+super|alles\s+super|ok\s+now|thanks?|thank\s+you|danke|gracias|grazie|merci|see\s+you|bis\s+bald))*[\s!.]*$/iu;
 
 export function isCourtesyOnlyGuestMessage(text: string | null | undefined): boolean {
   if (!text) return false;

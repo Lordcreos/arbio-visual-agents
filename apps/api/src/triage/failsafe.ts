@@ -127,6 +127,7 @@ export async function sweepExpiredTriageJobs(params: {
       matchedRuleIds: [],
       confidence: 0,
       decidedBy: 'timeout_failsafe',
+      decisionPath: 'timeout_failsafe',
       startedAt,
       decidedAt: now,
       latencyMs,

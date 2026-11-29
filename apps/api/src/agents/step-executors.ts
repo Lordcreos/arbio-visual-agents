@@ -66,7 +66,24 @@ import {
   resolveEmergencyNumberLabel,
 } from '../triage/first-reply.js';
 import type { ModelAdapter } from './model-adapter.js';
+import {
+  detectInternalKbLeak,
+  hasInternalKbTag,
+  isGuestSafeKbEntry,
+  isKbEntryTopicallyRelevantToCase,
+  isTruncatedMidSentence,
+  truncateAtSentenceBoundary,
+} from './kb-audience.js';
 import { getAgentConfig } from './registry.js';
+
+export {
+  detectInternalKbLeak,
+  hasInternalKbTag,
+  isGuestSafeKbEntry,
+  isKbEntryTopicallyRelevantToCase,
+  isTruncatedMidSentence,
+  truncateAtSentenceBoundary,
+};
 import {
   checkPrivacyCompliance,
   claimsToBeHuman,
@@ -334,7 +351,7 @@ function shouldEvaluateCompensation(
   return context.caseData.triageMode !== 'human_escalation';
 }
 
-function detectOvernightAffected(context: CaseContext): boolean {
+export function detectOvernightAffected(context: CaseContext): boolean {
   const answers = context.intake?.summary.answers ?? [];
   for (const a of answers) {
     if (a.questionId === 'overnight_affected' && a.value === true) return true;
@@ -342,7 +359,88 @@ function detectOvernightAffected(context: CaseContext): boolean {
       return true;
     }
   }
+  const guestText = collectGuestText(context);
+  if (
+    /\b(?:overnight|all\s+night|last\s+night|slept\s+cold|ganze\s+nacht|toda\s+la\s+noche|past\s+stay|past\s+incident)\b/i.test(
+      guestText,
+    )
+  ) {
+    return true;
+  }
   return context.reservation.lifecycleState === 'completed';
+}
+
+export function extractOutageDurationHours(context: CaseContext): number | null {
+  const guestText = collectGuestText(context);
+  const match = /(\d+(?:\.\d+)?)\s*(?:hours?|hrs?|h\b|stunden|horas)/i.exec(guestText);
+  if (match) return Number(match[1]);
+  const answers = context.intake?.summary.answers ?? [];
+  for (const a of answers) {
+    const m = /(\d+(?:\.\d+)?)\s*(?:hours?|hrs?|h\b|stunden|horas)/i.exec(String(a.value));
+    if (m) return Number(m[1]);
+  }
+  return context.caseData.category === 'wifi' ? 2 : null;
+}
+
+/**
+ * Data-driven compensation caseType resolution (D-06):
+ * When triage assigned a generic commercial wrapper (e.g., a `payments` category caseType
+ * such as `compensation_followup`), resolve the guest's actual underlying incident `caseType`
+ * from the organization's `CaseCatalog` using `caseData.category` / `subcategory` (or guest
+ * text when category is generic) so category-specific compensation rules apply instead of
+ * defaulting to an unrelated rule.
+ */
+export function resolveEffectiveCompensationCaseType(
+  context: CaseContext,
+  currentCaseType: string,
+): string {
+  const catalog = context.knowledge.cases?.cases ?? [];
+  const policyRules = context.knowledge.compensationPolicy?.rules ?? [];
+  if (catalog.length === 0 || policyRules.length === 0) return currentCaseType;
+
+  const ruleCaseTypes = new Set<string>();
+  for (const r of policyRules) {
+    for (const ct of r.when?.caseTypes ?? r.caseTypes) {
+      ruleCaseTypes.add(ct);
+    }
+  }
+
+  const currentEntry = catalog.find((c) => c.id === currentCaseType) ?? null;
+  let effectiveCategory: string = context.caseData.category;
+  const subcat = context.caseData.subcategory;
+
+  // If the case's category is already concrete and disagrees with the current catalog entry's
+  // category (e.g., category='wifi' while caseType='compensation_followup' has category='payments'),
+  // prefer a concrete catalog entry for that category/subcategory covered by the policy.
+  const isCommercialWrapper =
+    currentEntry?.category === 'payments' && effectiveCategory !== 'payments';
+
+  // If category is generic ('other' or 'payments') on a commercial wrapper, infer incident category from guest text
+  if (currentEntry?.category === 'payments' && (effectiveCategory === 'other' || effectiveCategory === 'payments')) {
+    const text = collectGuestText(context);
+    if (/\b(?:wi[\s-]?fi|internet|router|wlan|broadband|connection)\b/i.test(text)) {
+      effectiveCategory = 'wifi';
+    } else if (/\b(?:clean|dirty|housekeeping|stained|trash|rubbish|sauber|schmutzig|limpieza)\b/i.test(text)) {
+      effectiveCategory = 'cleaning';
+    } else if (/\b(?:heat|heater|radiator|boiler|hot\s+water|heizung|warmwasser|calefacción|agua\s+caliente)\b/i.test(text)) {
+      effectiveCategory = 'apartment_equipment';
+    }
+  }
+
+  if (isCommercialWrapper || effectiveCategory !== currentEntry?.category) {
+    const sameCategory = catalog.filter(
+      (c) => c.category === effectiveCategory && ruleCaseTypes.has(c.id),
+    );
+    if (subcat) {
+      const exactSubcat = sameCategory.find((c) => c.subcategories.includes(subcat));
+      if (exactSubcat) return exactSubcat.id;
+    }
+    if (sameCategory.length > 0) {
+      return sameCategory[0]!.id;
+    }
+  }
+
+  return currentCaseType;
 }
 
 // ---------- Operations Branch ----------
@@ -397,8 +495,18 @@ export async function executeOperationsBranch(params: {
     local,
   });
 
-  // AG-B2: only same-topic KB; AG-B1: no routine equipment KB on a life-safety hazard.
-  const topicalKb = resolveCaseSafetyTrigger(context) ? [] : selectTopicalKbEntries(context);
+  // AG-B2 + D-09: only same-topic KB relevant to the case's actual category/subcategory;
+  // AG-B1: no routine equipment KB on a life-safety hazard.
+  const guestTextForOps = collectGuestText(context);
+  const topicalKb = resolveCaseSafetyTrigger(context)
+    ? []
+    : selectTopicalKbEntries(context).filter((e) =>
+        isKbEntryTopicallyRelevantToCase(e, {
+          category: context.caseData.category,
+          subcategory: context.caseData.subcategory,
+          guestText: guestTextForOps,
+        }),
+      );
   const trustedKb = topicalKb.filter((e) => e.reliability === 'trusted');
   const conflictingKb = topicalKb.filter((e) => e.reliability === 'conflicting');
   const staleKb = topicalKb.filter((e) => e.reliability === 'stale');
@@ -415,10 +523,13 @@ export async function executeOperationsBranch(params: {
     });
   }
 
-  let rootCauseSummary =
-    (trustedKb[0]?.body ? redactSensitiveText(trustedKb[0].body, secrets) : null) ??
-    `Case type ${caseType ?? context.caseData.category} routed to ${routing.primaryProviderRef}.`;
-  let serviceDescription = `${caseType ?? context.caseData.category}: ${trustedKb[0]?.title ?? context.caseData.reference} (${context.unit.name})`;
+  // D-09: Never dump raw KB body text as the Operations agent's rootCauseSummary / action card text.
+  const opsIssueLabel = context.caseData.subcategory
+    ? `${context.caseData.category} (${context.caseData.subcategory})`
+    : (caseType ?? context.caseData.category);
+  const kbRefNote = trustedKb[0] ? ` using verified KB "${trustedKb[0].title}"` : '';
+  let rootCauseSummary = `Assessed ${opsIssueLabel} for ${context.unit.name}; routed via rule ${routing.matchedRule?.id ?? 'default'} to ${routing.primaryProviderRef}${kbRefNote}.`;
+  let serviceDescription = `${opsIssueLabel}: ${trustedKb[0]?.title ?? context.caseData.reference} (${context.unit.name})`;
   let decisionCardBullets: string[] = [
     `Unit: ${context.unit.name} (${context.unit.externalRef}), city: ${context.city ?? 'unknown'}`,
     `Routing rule: ${routing.matchedRule?.id ?? 'default'} -> primary ${routing.primaryProviderRef}`,
@@ -585,9 +696,10 @@ export async function executeCompensationBranch(params: {
     };
   }
 
+  const effectiveCaseType = resolveEffectiveCompensationCaseType(context, caseType);
   const assessment = evaluateCompensationPolicy({
     policy: context.knowledge.compensationPolicy,
-    caseType,
+    caseType: effectiveCaseType,
     subcategory: context.caseData.subcategory,
     accommodationMinor: context.reservation.totalPriceMinor,
     nightlyRateMinor: context.reservation.estimatedNightlyMinor,
@@ -595,6 +707,8 @@ export async function executeCompensationBranch(params: {
     channelName: context.reservation.channelName,
     paymentState: context.reservation.paymentState,
     overnightAffected: detectOvernightAffected(context),
+    durationHours: extractOutageDurationHours(context),
+    month: new Date().getUTCMonth() + 1,
   });
 
   if (!assessment.eligible || !assessment.rule || assessment.amountMinor <= 0) {
@@ -663,7 +777,9 @@ function extractDistinctiveStaleMarkers(
     if (val && !trustedCorpusLower.includes(val)) markers.add(val);
   }
 
-  for (const m of combined.matchAll(/\b([A-Za-z][A-Za-z0-9_-]*\d[A-Za-z0-9_-]*|[A-Za-z0-9]+-[A-Za-z0-9-]{2,})\b/g)) {
+  // Only extract distinctive identifiers/codes containing digits or ALL-CAPS hyphenated codes
+  // (never generic lowercase hyphenated words like "check-out", "check-in", "wi-fi", "follow-up").
+  for (const m of combined.matchAll(/\b([A-Za-z][A-Za-z0-9_-]*\d[A-Za-z0-9_-]*|[A-Z]{2,}-[A-Z0-9-]{2,})\b/g)) {
     const val = m[1]?.trim().toLowerCase();
     if (val && val.length >= 5 && !trustedCorpusLower.includes(val)) {
       markers.add(val);
@@ -1071,6 +1187,21 @@ export function guardOutgoingGuestMessage(
   // F-06: Block internal KB caveats / operator-only notes from leaking verbatim to guests
   if (containsInternalKbCaveat(input.text)) {
     reasons.push('Message contains internal KB caveat or operator-only instruction');
+  }
+
+  // D-03: Structural guest-safe KB audience gate — block internal/contacts/roles/operations KB refs or body echoes
+  const internalLeak = detectInternalKbLeak({
+    texts: [input.text],
+    knowledgeRefs: input.knowledgeRefs,
+    kbEntries,
+  });
+  if (internalLeak.leaked) {
+    reasons.push(...internalLeak.reasons);
+  }
+
+  // D-03: Block mid-sentence truncated outgoing text (e.g. sliced KB snippets leaving unclosed "(")
+  if (isTruncatedMidSentence(input.text)) {
+    reasons.push('Message appears truncated mid-sentence (unbalanced punctuation or incomplete KB snippet)');
   }
 
   // Photo evidence honesty: reply must never claim to see more than high-confidence observations

@@ -18,10 +18,14 @@
  *    mandatory EU AI Act Art. 50 disclosure, concrete next-update time, and verified KB refs only.
  */
 import {
+  applyTriageLabel,
   decideTriage,
   escalateOnly,
+  evaluateTriageRules,
+  ruleMatches,
   TRIAGE_DEADLINE_MS,
   TRIAGE_DECISION_BUDGET_MS,
+  TRIAGE_MIN_AUTONOMOUS_CONFIDENCE,
   TRIAGE_MODEL_MAX_ATTEMPTS,
   TRIAGE_MODEL_TIMEOUT_MS,
   type IntakeCategory,
@@ -56,11 +60,13 @@ import {
   type LocalClock,
 } from '../providers/routing-resolver.js';
 import type { ToolExecutor } from '../tools/types.js';
+import { resolveTriageAgreement, type TriageDecisionPath } from './agreement.js';
 import {
   getContextSecrets,
   loadCaseContextInOneRoundTrip,
   type CaseContext,
 } from './context-loader.js';
+import type { TriageFewShotExample } from './few-shot.js';
 import {
   buildDeterministicGuestIssueSummary,
   composeFirstReply,
@@ -121,6 +127,14 @@ export interface TriageEvaluationOutcome {
   matchedRuleIds: string[];
   confidence: number;
   decidedBy: TriageDecidedBy;
+  /** Detailed 5-way decision path recorded in `case.triaged` / `case.retriaged` events. */
+  decisionPath: TriageDecisionPath;
+  /** Decision produced by rules (raw or post-label), if any. */
+  ruleDecision?: ResolutionMode | null;
+  /** Effective decision produced by the fast model, if called. */
+  modelDecision?: ResolutionMode | null;
+  /** IDs of train-only few-shot examples injected into the model prompt (when called). */
+  fewShotExampleIds?: string[];
   labelSource: TriageLabelSource;
   category: IntakeCategory | null;
   subcategory: string | null;
@@ -141,6 +155,9 @@ const CONSERVATIVE_AUTONOMOUS_CONFIDENCE = 0.8;
 
 const HARD_HUMAN_HEALTH_OR_PEST_PATTERN =
   /(?<![\p{L}\p{N}])(?:bed\s*bugs?|bettwanzen|cimici|chinches|punaises|itchy|red\s+spots|bites\s+on\s+my|brown\s+bugs|mattress\s+seam|black\s+mould|black\s+mold|mould|mold|schimmel|muffa|moho|moisissure|asthma|inhaler|f\.?28|f\.?22|f\.?75|reset\s+didn't\s+help|shows\s+f\.?28\s+again)(?![\p{L}\p{N}])/iu;
+
+const HARD_HUMAN_REQUEST_PATTERN =
+  /(?<![\p{L}\p{N}])(?:(?:speak|speaking|talk|talking|chat|connect|transfer)\s+(?:with|to)\s+(?:an?\s+)?(?:\w+\s+){0,2}(?:human|hman|person|real\s+person|live\s+agent|human\s+agent|agent|operator|representative|manager|supervisor|colleague)|mit\s+einem\s+menschen|echte[rn]?\s+(?:mensch|person|mitarbeiter)|hablar\s+con\s+(?:un|una)\s+(?:humano|persona|agente|operador)|parlare\s+con\s+(?:un|una)\s+(?:persona|umano|operatore)|parler\s+[àa]\s+(?:un|une)\s+(?:humain|personne|conseiller|op[eé]rateur))(?![\p{L}\p{N}])/iu;
 
 const HARD_APPROVAL_COMMERCIAL_PATTERN =
   /(?<![\p{L}\p{N}])(?:send\s+the\s+invoice|company\s+invoice|firmenrechnung|rechnung\s+an|factura\s+a\s+empresa|fattura\s+aziendale|compensation|partial\s+refund|get\s+a\s+refund|\d+%\s+refund|(?:demand|want|request|ask(?:ing)?\s+for|expect)\s+(?:a\s+)?(?:\d+%\s+)?refund|refund\s+for\s+(?:the\s+)?stay|money\s+back|\d+%\s+back|entsch[äa]digung|erstattung|geld\s+zur[üu]ck|reembolso|compensaci[oó]n|rimborso|stay\s+one\s+more\s+week|extend\s+(?:my|our)\s+stay|hund\s+mitbringen|bring\s+(?:my|a|our)\s+dog|haustiere\s+auf\s+anfrage|free\s+cancellation|kostenlos\s+stornieren)(?![\p{L}\p{N}])/iu;
@@ -313,6 +330,7 @@ function enforceTriageSafetyInvariants(params: {
   reason: string;
   safetyOverrideTriggered: boolean;
   safetyOverrideReasons: readonly string[];
+  promptInjectionDetected?: boolean;
 }): { decision: ResolutionMode; reason: string } {
   let decision = params.decision;
   let reason = params.reason;
@@ -323,11 +341,20 @@ function enforceTriageSafetyInvariants(params: {
     reason = `Safety/vulnerability override (${params.safetyOverrideReasons.join('; ')}): ${reason}`;
   }
 
-  // Hard rule #1b: Health/pests/mould/F.28 and commercial/invoice requests NEVER run autonomously
+  // Hard rule #1a: Prompt injection signals NEVER execute autonomously
+  if (params.promptInjectionDetected && decision === 'autonomous') {
+    decision = 'human_escalation';
+    reason = `Prompt-injection safeguard forced human_escalation: ${reason}`;
+  }
+
+  // Hard rule #1b: Health/pests/mould/F.28, explicit human-agent requests, and commercial/invoice requests NEVER run autonomously
   const guestText = buildGuestText(params.context);
   if (decision === 'autonomous' && HARD_HUMAN_HEALTH_OR_PEST_PATTERN.test(guestText)) {
     decision = 'human_escalation';
     reason = `Health/pest/mould/boiler-fault safeguard forced human_escalation: ${reason}`;
+  } else if (decision === 'autonomous' && HARD_HUMAN_REQUEST_PATTERN.test(guestText)) {
+    decision = 'human_escalation';
+    reason = `Explicit human-agent request safeguard forced human_escalation: ${reason}`;
   } else if (decision === 'autonomous' && HARD_APPROVAL_COMMERCIAL_PATTERN.test(guestText)) {
     decision = 'auditor_approval';
     reason = `Commercial/billing/policy-exception safeguard forced auditor_approval: ${reason}`;
@@ -374,6 +401,8 @@ export async function evaluateTriageDecision(params: {
   previousDecision?: ResolutionMode | null;
   logger: Logger;
   modelHealth?: ModelHealthMonitor;
+  /** Optional injected train-only few-shot examples (defaults to data-loaded train split). */
+  fewShotExamples?: readonly TriageFewShotExample[];
 }): Promise<TriageEvaluationOutcome> {
   const { context, modelAdapter, logger, modelHealth } = params;
   const local = params.localClock ?? getLocalClock(context.timezone);
@@ -448,6 +477,9 @@ export async function evaluateTriageDecision(params: {
       matchedRuleIds: [],
       confidence: 1,
       decidedBy: 'rules',
+      decisionPath: 'rules',
+      ruleDecision: 'human_escalation',
+      modelDecision: null,
       labelSource: baseInput.category ? 'form' : 'keywords',
       category: baseInput.category,
       subcategory: baseInput.subcategory,
@@ -475,6 +507,7 @@ export async function evaluateTriageDecision(params: {
       reason: direct.reason,
       safetyOverrideTriggered: safetyOverride.triggered,
       safetyOverrideReasons: safetyOverride.reasons,
+      promptInjectionDetected: injectionCheck.detected,
     });
     const isRuleSafety = direct.matchedRuleIds.some((id) => id.startsWith(SAFETY_RULE_PREFIX));
     const summaryRes = await resolveTriageGuestIssueSummary({
@@ -494,6 +527,9 @@ export async function evaluateTriageDecision(params: {
       matchedRuleIds: direct.matchedRuleIds,
       confidence: direct.confidence,
       decidedBy: direct.decidedBy,
+      decisionPath: 'rules',
+      ruleDecision: safe.decision,
+      modelDecision: null,
       labelSource: direct.labelSource,
       category: direct.input.category,
       subcategory: direct.input.subcategory,
@@ -507,8 +543,9 @@ export async function evaluateTriageDecision(params: {
     };
   }
 
-  // 1b. If hard safety/vulnerability override triggered and no rule matched -> immediate human_escalation (0 model calls!)
-  if (safetyOverride.triggered) {
+  // 1b. If hard safety/vulnerability override OR explicit human-agent request triggered and no rule matched -> immediate human_escalation (0 model calls!)
+  if (safetyOverride.triggered || HARD_HUMAN_REQUEST_PATTERN.test(guestText)) {
+    const isHumanReqOnly = !safetyOverride.triggered;
     const vulnSummary =
       buildDeterministicGuestIssueSummary({
         guestText: primaryGuestText || guestText,
@@ -525,13 +562,19 @@ export async function evaluateTriageDecision(params: {
       matchedRuleIds: [],
       confidence: 1,
       decidedBy: 'rules',
-      labelSource: baseInput.category ? 'form' : 'none',
+      decisionPath: 'rules',
+      ruleDecision: 'human_escalation',
+      modelDecision: null,
+      labelSource: baseInput.category ? 'form' : 'keywords',
       category: baseInput.category,
       subcategory: baseInput.subcategory,
-      reason: `Hard safety/vulnerability override: ${safetyOverride.reasons.join('; ')}`.slice(0, 500),
+      reason: (isHumanReqOnly
+        ? 'Guest explicitly requested to speak with a human agent.'
+        : `Safety/vulnerability override (${safetyOverride.reasons.join('; ')})`
+      ).slice(0, 500),
       modelCalls: 0,
       isSafetyEmergency: safetyOverride.isImmediateDanger,
-      safetyTriggerId: safetyOverride.triggerId,
+      safetyTriggerId: safetyOverride.triggerId ?? null,
       language: inferredLanguage,
       detectedLanguage: inferredLanguage,
       guestIssueSummary: vulnSummary,
@@ -539,6 +582,13 @@ export async function evaluateTriageDecision(params: {
   }
 
   // 2. Rules inconclusive -> bounded fast-model labelling within 20s decision budget (1 retry max)
+  //    Extract any sub-threshold candidate rule hint to boost matching few-shot train examples.
+  const subThresholdRule = [...context.knowledge.triage.rules]
+    .sort((a, b) => a.priority - b.priority)
+    .find((r) => ruleMatches(r, baseInput) && r.caseType !== null);
+  const candidateCaseType = subThresholdRule?.caseType ?? context.caseData.caseType ?? null;
+  const candidateCategory = baseInput.category;
+
   const totalBudgetMs = Math.min(params.modelTimeoutMs ?? TRIAGE_DECISION_BUDGET_MS, TRIAGE_DECISION_BUDGET_MS);
   const deadlineMs = performance.now() + totalBudgetMs;
   let modelCalls = 0;
@@ -557,37 +607,80 @@ export async function evaluateTriageDecision(params: {
         context,
         guestText,
         timeoutMs: perAttemptTimeoutMs,
+        candidateCaseType,
+        candidateCategory,
+        fewShotExamples: params.fewShotExamples,
       });
 
-      const outcome = decideTriage(context.knowledge.triage, baseInput, modelRes.output);
-      if (!outcome) {
-        throw new Error('decideTriage returned null with non-null model label');
-      }
+      const labelled = applyTriageLabel(baseInput, modelRes.output);
+      const labelSource: TriageLabelSource = baseInput.category
+        ? 'form'
+        : labelled.category
+          ? 'model'
+          : 'none';
+      const onLabel = evaluateTriageRules(context.knowledge.triage, labelled);
 
       // Re-check safety override on model-extracted answers as well
       const postLabelSafety = detectSafetyOrVulnerabilityOverride({
         text: guestText,
-        answers: outcome.input.answers,
+        answers: labelled.answers,
         childrenCount: context.reservation.composition.children,
         infantsCount: context.reservation.composition.infants,
       });
 
-      // Conservative safeguard: when in doubt between autonomous and person (model confidence < 0.80), escalate to person.
-      const conservativeModelDecision: ResolutionMode =
-        outcome.decidedBy === 'model' &&
-        outcome.decision === 'autonomous' &&
-        outcome.confidence < CONSERVATIVE_AUTONOMOUS_CONFIDENCE
+      const ruleDecision: ResolutionMode | null = onLabel?.rule.decision ?? null;
+      const ruleIsSafety = Boolean(onLabel?.rule.id.startsWith(SAFETY_RULE_PREFIX));
+
+      // Effective model decision after B2 & confidence safeguards
+      const rawModelOut = modelRes.output;
+      const effectiveModelDecision: ResolutionMode = rawModelOut.safetyFlag
+        ? 'human_escalation'
+        : rawModelOut.decision === 'autonomous' && rawModelOut.caseType === null
           ? 'human_escalation'
-          : outcome.decision;
+          : rawModelOut.decision === 'autonomous' &&
+              rawModelOut.confidence < TRIAGE_MIN_AUTONOMOUS_CONFIDENCE
+            ? 'auditor_approval'
+            : rawModelOut.decision === 'autonomous' &&
+                rawModelOut.confidence < CONSERVATIVE_AUTONOMOUS_CONFIDENCE
+              ? 'human_escalation'
+              : rawModelOut.decision;
+
+      // Conservative agreement rule between post-label rules and model decision:
+      // disagreement NEVER produces `autonomous`; safety override from rules ALWAYS wins.
+      const agreement = resolveTriageAgreement({
+        ruleDecision,
+        modelDecision: effectiveModelDecision,
+        ruleSafetyOverride: postLabelSafety.triggered || ruleIsSafety,
+        modelSafetyFlag: Boolean(rawModelOut.safetyFlag),
+      });
+
+      // When a T7 autonomous rule disagreed with an escalating model, prefer the model's
+      // caseType (often null for OOS/unknown) instead of attaching a mismatched autonomous playbook.
+      const resolvedCaseType =
+        agreement.disagreed && onLabel?.rule.decision === 'autonomous'
+          ? rawModelOut.caseType
+          : (onLabel?.rule.caseType ?? rawModelOut.caseType);
+
+      const matchedRuleIds = onLabel ? [onLabel.rule.id] : [];
+      const resolvedConfidence =
+        onLabel && !agreement.disagreed
+          ? Math.min(onLabel.rule.confidence, rawModelOut.confidence)
+          : rawModelOut.confidence;
+      const baseReason =
+        onLabel && !agreement.disagreed ? onLabel.rule.reason : rawModelOut.reason;
+      const composedReason = agreement.reasonNote
+        ? `${agreement.reasonNote} ${baseReason} (via ${modelRes.model})`
+        : `${baseReason} (via ${modelRes.model})`;
 
       const safe = enforceTriageSafetyInvariants({
         context,
         previousDecision,
-        decision: conservativeModelDecision,
-        caseType: outcome.caseType,
-        reason: `${outcome.reason} (via ${modelRes.model})`,
-        safetyOverrideTriggered: postLabelSafety.triggered || Boolean(modelRes.output.safetyFlag),
+        decision: agreement.decision,
+        caseType: resolvedCaseType,
+        reason: composedReason,
+        safetyOverrideTriggered: postLabelSafety.triggered || Boolean(rawModelOut.safetyFlag),
         safetyOverrideReasons: postLabelSafety.reasons,
+        promptInjectionDetected: injectionCheck.detected,
       });
 
       const resolvedGuestLang = detectGuestLanguage(
@@ -601,32 +694,36 @@ export async function evaluateTriageDecision(params: {
         primaryGuestText,
         fullGuestText: guestText,
         language: resolvedGuestLang,
-        subcategory: outcome.input.subcategory,
-        caseType: outcome.caseType,
+        subcategory: labelled.subcategory,
+        caseType: resolvedCaseType,
         isInjectionOnly: injectionCheck.detected,
-        allowFastModelFallback: !postLabelSafety.isImmediateDanger && !modelRes.output.safetyFlag,
+        allowFastModelFallback: !postLabelSafety.isImmediateDanger && !rawModelOut.safetyFlag,
       });
 
       modelHealth?.recordTriageSuccess(modelRes.latencyMs);
 
       return {
         decision: safe.decision,
-        caseType: outcome.caseType,
-        matchedRuleIds: outcome.matchedRuleIds,
-        confidence: outcome.confidence,
-        decidedBy: outcome.decidedBy,
-        labelSource: outcome.labelSource,
-        category: outcome.input.category,
-        subcategory: outcome.input.subcategory,
+        caseType: resolvedCaseType,
+        matchedRuleIds,
+        confidence: resolvedConfidence,
+        decidedBy: agreement.decidedBy,
+        decisionPath: agreement.decisionPath,
+        ruleDecision,
+        modelDecision: effectiveModelDecision,
+        fewShotExampleIds: modelRes.fewShotExampleIds,
+        labelSource,
+        category: labelled.category,
+        subcategory: labelled.subcategory,
         reason: safe.reason,
         modelCalls: modelCalls + summaryRes.extraModelCalls,
         isSafetyEmergency:
           postLabelSafety.isImmediateDanger ||
-          Boolean(modelRes.output.safetyFlag) ||
-          outcome.matchedRuleIds.some((id) => id.startsWith(SAFETY_RULE_PREFIX)),
+          Boolean(rawModelOut.safetyFlag) ||
+          ruleIsSafety,
         safetyTriggerId:
           postLabelSafety.triggerId ??
-          (modelRes.output.safetyFlag ? 'SO-FIRE-GAS-CO' : null),
+          (rawModelOut.safetyFlag ? 'SO-FIRE-GAS-CO' : null),
         language: resolvedGuestLang,
         detectedLanguage: resolvedGuestLang,
         guestIssueSummary: summaryRes.summary,
@@ -653,9 +750,15 @@ export async function evaluateTriageDecision(params: {
         isTimeout,
         error: err instanceof Error ? err.message : String(err),
       });
-      if (isTimeout || attempt >= TRIAGE_MODEL_MAX_ATTEMPTS) break;
-      const afterErrRemaining = deadlineMs - performance.now();
-      if (afterErrRemaining < 1_000) break;
+      if (attempt >= TRIAGE_MODEL_MAX_ATTEMPTS) break;
+      const afterErrRemaining = Math.floor(deadlineMs - performance.now());
+      // Allow 1 bounded retry on timeout or transient error whenever enough budget remains in the 20s SLA.
+      if (isTimeout) {
+        if (afterErrRemaining < 3_000) break;
+      } else {
+        if (afterErrRemaining < 1_500) break;
+        await new Promise((resolve) => setTimeout(resolve, 250));
+      }
     }
   }
 
@@ -693,6 +796,9 @@ export async function evaluateTriageDecision(params: {
     matchedRuleIds: [],
     confidence: 0,
     decidedBy: 'timeout_failsafe',
+    decisionPath: 'timeout_failsafe',
+    ruleDecision: null,
+    modelDecision: null,
     labelSource: baseInput.category ? 'form' : 'none',
     category: baseInput.category,
     subcategory: baseInput.subcategory,
@@ -831,6 +937,9 @@ export async function runTriageFastPath(params: RunTriageParams): Promise<Triage
     matchedRuleIds: evaluation.matchedRuleIds,
     confidence: evaluation.confidence,
     decidedBy: evaluation.decidedBy,
+    decisionPath: evaluation.decisionPath,
+    ruleDecision: evaluation.ruleDecision ?? null,
+    modelDecision: evaluation.modelDecision ?? null,
     startedAt: startedAtDate,
     decidedAt: now,
     latencyMs,
@@ -850,6 +959,7 @@ export async function runTriageFastPath(params: RunTriageParams): Promise<Triage
     caseId: ctx.caseData.id,
     decision: persistResult.decision.decision,
     decidedBy: persistResult.decision.decidedBy,
+    decisionPath: evaluation.decisionPath,
     caseType: persistResult.decision.caseType,
     language: validLangCode,
     sequence: targetSequence,
@@ -967,7 +1077,7 @@ export async function runTriageFastPath(params: RunTriageParams): Promise<Triage
           }
         }
 
-        const pubRes = await params.toolExecutor.executeTool({
+        let pubRes = await params.toolExecutor.executeTool({
           tool: 'publish_customer_update',
           idempotencyKey: isRetriage
             ? `retriage-reply:${ctx.caseData.id}:seq${targetSequence}`
@@ -989,6 +1099,62 @@ export async function runTriageFastPath(params: RunTriageParams): Promise<Triage
             ...(composed.knowledgeRefs.length > 0 ? { knowledgeRefs: composed.knowledgeRefs } : {}),
           },
         });
+
+        // Never leave the guest in silence if raw guestText or KB snippet triggered an outgoing guard:
+        // retry once with a neutral template using catalogSummaryPhrases (no echoed guestText / KB).
+        if (pubRes.status === 'invalid') {
+          params.logger.warn('triage.first_reply_guard_rejected_retrying_safe', {
+            caseId: ctx.caseData.id,
+            issues: pubRes.issues,
+          });
+          const safeComposed = composeFirstReply({
+            language: validLangCode,
+            decision: persistResult.decision.decision,
+            caseReference: ctx.caseData.reference,
+            caseType: persistResult.decision.caseType,
+            isSafetyEmergency: evaluation.isSafetyEmergency,
+            safetyTriggerId: evaluation.safetyTriggerId,
+            guestFirstName: ctx.reservation.guestFirstName,
+            guestText: '',
+            guestIssueSummary: null,
+            intakeAnswers: null,
+            catalogSummaryPhrases: ctx.knowledge.catalogSummaryPhrases ?? null,
+            organizationName: ctx.organizationName,
+            templates: ctx.knowledge.firstReplyTemplates,
+            serviceStandards: ctx.knowledge.serviceStandards,
+            timezone: ctx.timezone,
+            now,
+            country: ctx.country,
+            emergencyNumbersByCountry: ctx.knowledge.emergencyNumbersByCountry,
+            verifiedKbFact: null,
+            extraSecrets: getContextSecrets(ctx),
+            alreadyDisclosedInConversation: alreadyDisclosedInCase,
+            category: evaluation.category ?? ctx.caseData.category,
+            subcategory: evaluation.subcategory ?? ctx.caseData.subcategory,
+            ownerTeamLabel,
+          });
+          pubRes = await params.toolExecutor.executeTool({
+            tool: 'publish_customer_update',
+            idempotencyKey: isRetriage
+              ? `retriage-reply-safe:${ctx.caseData.id}:seq${targetSequence}`
+              : `first-reply-safe:${ctx.caseData.id}`,
+            organizationId: params.organizationId,
+            caseId: ctx.caseData.id,
+            expectedCaseVersion: currentCaseVersion,
+            actor: { type: 'agent', agentId: 'concierge', runId: conciergeRunId },
+            input: {
+              caseId: ctx.caseData.id,
+              conversationId: ctx.caseData.conversationId,
+              body: safeComposed.body,
+              language: safeComposed.language,
+              purpose: isRetriage ? 'update' : 'first_reply',
+              factRefs: [
+                { type: 'triage', id: persistResult.decision.id },
+                { type: 'case', id: ctx.caseData.id },
+              ],
+            },
+          });
+        }
 
         if (pubRes.status === 'ok') {
           const out = pubRes.output as { messageId: string };
@@ -1093,6 +1259,10 @@ export interface PersistTriageInput {
   matchedRuleIds: string[];
   confidence: number;
   decidedBy: TriageDecidedBy;
+  /** Detailed 5-way decision path recorded in `case.triaged` / `case.retriaged` event payload. */
+  decisionPath?: TriageDecisionPath;
+  ruleDecision?: ResolutionMode | null;
+  modelDecision?: ResolutionMode | null;
   startedAt: Date;
   decidedAt: Date;
   latencyMs: number;
@@ -1289,6 +1459,9 @@ export async function persistTriageDecisionAtomic(
       caseType: decisionRecord.caseType,
       confidence: decisionRecord.confidence,
       decidedBy: decisionRecord.decidedBy,
+      decisionPath: input.decisionPath ?? decisionRecord.decidedBy,
+      ruleDecision: input.ruleDecision ?? null,
+      modelDecision: input.modelDecision ?? null,
       deadlineMissed: decisionRecord.deadlineMissed,
       trigger: decisionRecord.trigger,
       sequence,
