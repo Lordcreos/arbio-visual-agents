@@ -269,6 +269,16 @@ cases:
       - radiadores fríos
       - "unit technical.boiler = Central hot water of the building (bld-c4dd6b9eba2c, HV Brandl)"
       - "radiators also cold -> building-wide heating + hot water, not a slow tap"
+      - elevator broken
+      - lift not working
+      - aufzug kaputt
+      - ascensor roto
+      - ascensore rotto
+      - ascenseur en panne
+      - power outage
+      - stromausfall
+      - corte de luz
+      - coupure de courant
       - "unread ops email 9acba215 (owner fwd of HV Brandl): pump swap Sat 28.11 08:00-~16:00, no hot water/heating in front building"
       - "other front-building reservation affected: Studio 11 arrival tonight (rsv-198d6c3f0eda)"
     requiredData:
@@ -452,7 +462,7 @@ cases:
       - "14:20 new Airbnb booking on Top 12 removes one split option -> stale proposal must be invalidated/recomputed."
       - "Saturday: FinOps and Guest Experience are off until Monday; auditor handles commercial proposal."
       - "Never claim: extension is confirmed; same nightly rate is held; desk/internet specs not present in unit data."
-    playbookId: human_handoff_generic
+    playbookId: stay_extension
     rationale: >-
       S07 Vienna unt-a3bd2dc97b50 / rsv-42e3c5922f83. SLA target: same working day. Availability check is
       autonomous, but only a split stay is possible, the guest asks for the same rate, and the current company
@@ -807,16 +817,16 @@ cases:
       high chair and absent parking info, and confirms 01:00 self check-in works. No money involved.
 
   - id: appliance_broken
-    title: Broken in-flat appliance (e.g. washing machine out of order)
+    title: Broken in-flat appliance or minor plumbing/drain issue (e.g. washing machine, slow drain)
     summaryPhrases:
-      en: "the broken apartment appliance"
-      de: "das defekte Haushaltsgerät"
-      es: "el electrodoméstico averiado"
-      it: "l'elettrodomestico guasto"
-      fr: "l'appareil électroménager en panne"
+      en: "the broken apartment appliance or plumbing issue"
+      de: "das defekte Haushaltsgerät oder Sanitärproblem"
+      es: "el electrodoméstico averiado o problema de fontanería"
+      it: "l'elettrodomestico guasto o problema idraulico"
+      fr: "l'appareil électroménager en panne ou problème de plomberie"
     sourceRefs: [S05, HWW-7]
     category: apartment_equipment
-    subcategories: [appliance]
+    subcategories: [appliance, plumbing_drain]
     inScope: true
     resolutionMode: autonomous
     defaultPriority: medium
@@ -828,9 +838,20 @@ cases:
       - stove
       - oven
       - fridge
+      - air conditioning not working
+      - blocked drain
+      - clogged drain
+      - shower drain
       - waschmaschine
+      - abfluss verstopft
+      - klimaanlage funktioniert nicht
       - lavatrice
+      - scarico otturato
       - lavadora
+      - lavadora no funciona
+      - desagüe atascado
+      - évier bouché
+      - climatisation en panne
       - "unit equipmentAndAmenities status out_of_order (e.g. ame-a1e9890dae9b job 31143390 waiting part)"
     requiredData:
       - "equipment status and open repair jobs — units.json:equipmentAndAmenities; cleaning_and_repairs.json"
@@ -950,3 +971,166 @@ cases:
       PRD §18 Demo B candidate, marked inScope=false for the Arbio demo because zero duplicate captures exist in
       reservations.json (paid 77, awaiting_charge 8, partially_refunded 6, refunded 2, pending 1, partially_paid 1).
       Kept as a valid catalog entry with generic human-review handoff; replaced in Demo B by S12 (compensation_followup).
+
+  - id: heating_reset_guided
+    title: Daytime non-vulnerable heating/boiler first-contact guided safe reset or thermostat check
+    summaryPhrases:
+      en: "the heating check in your apartment"
+      de: "die Heizungsprüfung in Ihrer Wohnung"
+      es: "la revisión de la calefacción en el apartamento"
+      it: "il controllo del riscaldamento nell'appartamento"
+      fr: "la vérification du chauffage dans votre appartement"
+    sourceRefs: [S01, HWW-7]
+    category: apartment_equipment
+    subcategories: [heating_ac]
+    inScope: true
+    resolutionMode: autonomous
+    defaultPriority: high
+    handlingClass: B_handled_fix_pending
+    signals:
+      - no heating
+      - heating not working
+      - heating is off
+      - keine heizung
+      - heizung funktioniert nicht
+      - sin calefacción
+      - calefacción no funciona
+      - niente riscaldamento
+      - riscaldamento non funziona
+      - pas de chauffage
+      - chauffage ne marche pas
+      - "daytime non-vulnerable first report with no failed reset, no pressure fault (F.22/F.75), and no <=17 C freezing condition"
+    requiredData:
+      - "verified unit heating type and portable heater inventory — get_unit_status"
+      - "trusted single safe reset KB procedure (or explicit unknown) — search_knowledge"
+      - "guest composition and local time check (escalate if vulnerable/child or 23:00-07:00) — get_case_context"
+    risks:
+      - "Mandatory escalation to unit_heating_failure (human_escalation) if child/elderly/ill guest, <=17 C or freezing night, pressure fault F.22/F.75, failed reset, or no trusted reset instruction in KB."
+      - "Never instruct guests to open boiler casing, refill water pressure, or touch gas/electrical wiring."
+    playbookId: heating_reset_guided
+    rationale: >-
+      Separates safe daytime adult first-contact heating checks (e.g. Gold conv-07, single documented reset per
+      kne-0c2424dac83b) from aggravated unit_heating_failure escalations (S01 toddler/15 C/failed reset/weekend
+      surcharge > 300 EUR).
+
+  - id: pet_policy_inquiry
+    title: Pure pet-policy inquiry (allowed vs not allowed, pet fee) without cancellation waiver request
+    summaryPhrases:
+      en: "your pet policy question"
+      de: "Ihre Frage zur Haustierregelung"
+      es: "tu consulta sobre la política de mascotas"
+      it: "la sua domanda sulla politica sugli animali domestici"
+      fr: "votre question sur la politique concernant les animaux"
+    sourceRefs: [S13, PRD-27]
+    category: booking_schedule
+    subcategories: [pets]
+    inScope: true
+    resolutionMode: autonomous
+    defaultPriority: low
+    handlingClass: A_closed
+    signals:
+      - bring my dog
+      - bring a dog
+      - bring a pet
+      - pets allowed
+      - pet policy
+      - hund mitbringen
+      - hund erlaubt
+      - haustiere erlaubt
+      - portare il cane
+      - animali ammessi
+      - traer mi perro
+      - se admiten mascotas
+      - amener mon chien
+      - animaux acceptés
+    requiredData:
+      - "verified unit maxPetsAllowed and pet fee extras — get_unit_status"
+      - "active property pet lease rules and listing conflict flags — search_knowledge"
+    risks:
+      - "Never contradict a property no-pets lease even if a channel listing says 'pets on request'; log Central Ops task to fix listing."
+      - "If guest asks for a fee waiver, policy exception, or free cancellation outside policy window, escalate to pet_policy_cancellation (auditor_approval)."
+    playbookId: pet_policy_inquiry
+    rationale: >-
+      Separates straightforward verified pet-policy questions (e.g. Gold conv-48, Hofgarten Top 7 40 EUR dog fee,
+      Lindenhof strict no-pets) from commercial cancellation-waiver exceptions (S13 -> pet_policy_cancellation).
+
+  - id: noise_reminder
+    title: Non-police, non-HV noise report or preventive house-rules / quiet-hours reminder
+    summaryPhrases:
+      en: "your noise or house-rules message"
+      de: "Ihre Nachricht zu Lärm oder Hausordnung"
+      es: "tu aviso sobre ruido o normas de la casa"
+      it: "il suo messaggio su rumore o regole della casa"
+      fr: "votre message concernant le bruit ou le règlement intérieur"
+    sourceRefs: [S10, PRD-27]
+    category: noise
+    subcategories: [neighbours, outside_noise, building_disturbance]
+    inScope: true
+    resolutionMode: autonomous
+    defaultPriority: low
+    handlingClass: A_closed
+    signals:
+      - noisy neighbours
+      - loud neighbours
+      - noise from
+      - quiet hours
+      - ruhezeiten
+      - laute nachbarn
+      - ruido de vecinos
+      - vecinos ruidosos
+      - rumore dai vicini
+      - vicini rumorosi
+      - voisins bruyants
+      - bruit des voisins
+    requiredData:
+      - "verified property quiet hours, visitor/occupancy limits, and prior complaint history — search_knowledge"
+      - "open or recent noise cases on the unit — lookup_related_cases"
+    risks:
+      - "Immediate escalation to noise_house_rules (human_escalation) if police, external building management, formal warning (Abmahnung), threat/violence, or repeated formal complaint threshold is present."
+      - "Never threaten guests with fines or eviction; never contact owners or external building management directly."
+    playbookId: noise_reminder
+    rationale: >-
+      Separates routine noise reports and preventive quiet-hours reminders (calm factual reply + incident log)
+      from formal police / building-management / Abmahnung escalations (S10 -> noise_house_rules).
+
+  - id: greeting_or_confirmation
+    title: Pure greeting, thank-you, safe arrival/check-out notice, or positive fix confirmation
+    summaryPhrases:
+      en: "your confirmation message"
+      de: "Ihre Bestätigung"
+      es: "tu confirmación"
+      it: "la sua conferma"
+      fr: "votre confirmation"
+    sourceRefs: [PRD-27]
+    category: other
+    subcategories: [greeting_confirmation]
+    inScope: true
+    resolutionMode: autonomous
+    defaultPriority: low
+    handlingClass: A_closed
+    signals:
+      - thank you so much
+      - thanks a lot
+      - we're in
+      - got the keys
+      - checked out
+      - cleaner came, ok now
+      - heater arrived, thanks
+      - works again
+      - danke, war super
+      - vielen dank
+      - funktioniert wieder
+      - ya llegamos
+      - funciona de nuevo
+      - muchas gracias
+      - grazie mille
+      - merci beaucoup
+    requiredData:
+      - "open cases on same reservation/unit to attach guest_confirmation evidence — lookup_related_cases"
+      - "reservation preferredLanguage — get_case_context"
+    risks:
+      - "Must ONLY fire after all higher-priority T1-T7 issue/request rules fail to match, so hidden problems or refund complaints are never auto-closed."
+    playbookId: greeting_or_confirmation
+    rationale: >-
+      Allows pure thank-you, arrival/departure, and fix-confirmation messages (e.g. Gold conv-03, 06, 09, 11, 24, 31)
+      to close cleanly as Class A_closed with a warm brief reply and recorded guest_confirmation evidence when linked.

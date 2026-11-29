@@ -3,7 +3,7 @@
 
 id: hot_water_building_outage
 version: 3
-title: Building-wide central hot water and heating outage
+title: Building-wide central hot water, heating, elevator, or utility outage
 caseTypes: [building_outage]
 sourceRefs: [S04, HWW-11]
 handlingClass: B_handled_fix_pending
@@ -13,7 +13,8 @@ dispatchPolicy: auto
 checkRelocation: false
 compensationEnabled: true
 safety:
-  - "Applies when the unit uses central/building-wide heating or hot water (managed by external building management) and a guest reports no hot water and/or cold radiators."
+  - "T1 safety first: if anyone is trapped/stuck inside an elevator/lift, smells gas, sees ceiling flooding, or is in immediate danger, instruct the guest to call local emergency services (from emergencyNumbersByCountry) FIRST and escalate immediately."
+  - "Applies when the unit is affected by a building-wide common system managed by external building management (central heating/hot water, building elevator/lift, building water/power supply)."
   - "Nobody from organization staff or cleaning partners touches central building heating, hot water, lifts, or building wiring. NEVER dispatch an in-unit technician, electrician, or cleaner on central building systems (respect routing.yaml doNotContact)."
   - "Never contact the unit owner directly; all owner matters go strictly via Property Management."
   - "Never state an announced restoration time as a guaranteed fact — always phrase it as the building management's announced window or estimate."
