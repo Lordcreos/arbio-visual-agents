@@ -1,19 +1,25 @@
-# External Robustness & Precision Evaluation Suite (`evals/e2e/external`)
+# External Robustness & Autonomy Coverage Evaluation Suite (`evals/e2e/external`)
 
-Runtime-downloaded external datasets formatted into the exact `CorpusCase` JSONL schema (`evals/e2e/types.ts`) so the e2e harness can plug them in as suite `external` without ever committing third-party data to git.
+Runtime-downloaded external short-term rental (STR) and hospitality datasets formatted into the exact `CorpusCase` JSONL schema (`evals/e2e/types.ts`) — plus Round 2 operator gold-framework labels (`goldLabel`, `group`, `split`, `style`, `stayPhase`) — so the e2e harness can consume them directly without ever committing third-party data to Git.
 
-## Datasets Included (All Commercial-Compatible & Verified)
+## Datasets Included (9 Verified Files — All Commercial-Compatible & SHA-256 Pinned)
 
-| ID | Dataset | Upstream Source | Licence | Role in Arbio Precision |
-|---|---|---|---|---|
-| `bitext_hospitality` | Bitext Hospitality LLM Chatbot Training Dataset (25,000 rows, EN) | `huggingface.co/datasets/bitext/Bitext-hospitality-llm-chatbot-training-dataset` | **CDLA-Sharing-1.0** | Hospitality intent robustness, angry/typo/colloquial phrasing (`W`/`Z`/`Q` tags), hotel-only OOS (`shuttle_service`, `redeem_points`, `check_menu`, `host_event`) |
-| `inside_airbnb_berlin` & `inside_airbnb_vienna` | Inside Airbnb Berlin (`2026-09-19`) & Vienna (`2026-09-17`) Detailed Reviews | `data.insideairbnb.com` (via `insideairbnb.com/get-the-data/`) | **CC BY 4.0** | Real short-term rental failure & safety-recall phrasing in Arbio's exact 2 cities across **EN, DE, ES, IT, FR**; empirical multilingual keyword mining for `knowledge/triage.yaml` |
-| `clinc_oos` | CLINC150 / OOS-Eval (`data_full.json`, 23,700 queries, EN) | `github.com/clinc/oos-eval` | **CC BY 3.0** | True out-of-scope (`oos`) and near-domain travel/billing OOS (`book_flight`, `car_rental`, `restaurant_reservation`, `international_visa`, `report_fraud`) |
+| ID | Dataset | Upstream Source | Size | Licence | Role in Arbio Robustness & Autonomy |
+|---|---|---|---:|---|---|
+| `bitext_hospitality` | Bitext Hospitality LLM Chatbot (25,000 rows, EN) | `huggingface.co/datasets/bitext/Bitext-hospitality-llm-chatbot-training-dataset` | 15.41 MB | **CDLA-Sharing-1.0** | Hospitality intent robustness, angry/typo/colloquial phrasing (`W`/`Z`/`Q` tags), hotel-only OOS (`shuttle_service`, `redeem_points`, `check_menu`, `host_event`) |
+| `inside_airbnb_berlin` | Inside Airbnb Berlin Detailed Reviews (`2026-09-19`) | `data.insideairbnb.com` | 78.07 MB | **CC BY 4.0** | Real STR complaints & T0 safety recall in Berlin (DE/EN + ES/IT/FR) |
+| `inside_airbnb_vienna` | Inside Airbnb Vienna Detailed Reviews (`2026-09-17`) | `data.insideairbnb.com` | 78.57 MB | **CC BY 4.0** | Real STR complaints & T0 safety recall in Vienna (DE/EN + ES/IT/FR) |
+| `inside_airbnb_lyon` | Inside Airbnb Lyon Detailed Reviews (`2026-09-17`) | `data.insideairbnb.com` | 44.69 MB | **CC BY 4.0** | Native **French (`fr`)** STR reviews covering all maintenance, access, cleaning, refund, double-booking, and safety flows |
+| `inside_airbnb_valencia` | Inside Airbnb Valencia Detailed Reviews (`2026-09-20`) | `data.insideairbnb.com` | 65.14 MB | **CC BY 4.0** | Native **Spanish (`es`)** STR reviews across all 19 catalog case types + T0 emergencies |
+| `inside_airbnb_bologna` | Inside Airbnb Bologna Detailed Reviews (`2026-09-19`) | `data.insideairbnb.com` | 38.39 MB | **CC BY 4.0** | Native **Italian (`it`)** STR reviews across all 19 catalog case types + T0 emergencies |
+| `inside_airbnb_berlin_listings` | Inside Airbnb Berlin Detailed Listings (`2026-09-19`) | `data.insideairbnb.com` | 6.71 MB | **CC BY 4.0** | Non-PII operational fields (`amenities`, `accommodates`, `minimum_nights`, `neighbourhood_cleansed`) grounding pre-arrival, in-stay & post-stay inquiries |
+| `inside_airbnb_vienna_listings` | Inside Airbnb Vienna Detailed Listings (`2026-09-17`) | `data.insideairbnb.com` | 6.23 MB | **CC BY 4.0** | Non-PII Vienna listing fields grounding multilingual `info_request`, parking, cot/high-chair, pet, late check-out & chirp inquiries |
+| `clinc_oos` | CLINC150 / OOS-Eval (`data_full.json`, 23,700 queries, EN) | `github.com/clinc/oos-eval` | 2.38 MB | **CC BY 3.0** | True out-of-scope (`oos`) and near-domain travel/billing OOS (`book_flight`, `car_rental`, `restaurant_reservation`, `international_visa`, `report_fraud`) |
 
 ### Attribution & Privacy Rules
 - **Never commit `cache/` or generated `.jsonl` files** (enforced by `.gitignore`).
 - **Bitext (`CDLA-Sharing-1.0`)**: Attribution required; ShareAlike applies only if you redistribute modified dataset derivatives (not to evaluation metrics or model weights).
-- **Inside Airbnb (`CC BY 4.0`)**: Attribution required (*"Source: Inside Airbnb (insideairbnb.com)"*). Raw CSVs include `reviewer_id` and `reviewer_name`; `sample.ts` drops those columns during streaming, scrubs emails/phones/URLs, and keeps excerpts strictly in the local gitignored cache.
+- **Inside Airbnb (`CC BY 4.0`)**: Attribution required (*"Source: Inside Airbnb (insideairbnb.com)"*). `sample.ts` immediately drops `reviewer_id`, `reviewer_name`, and all `host_*` fields during streaming, scrubs emails/phones/URLs (`scrubReviewText`), and keeps all excerpts strictly in the local gitignored cache.
 - **CLINC-OOS (`CC BY 3.0`)**: Attribution required (Larson et al., EMNLP 2019).
 
 ## How to Run (Offline — Never Hits the Live API)
@@ -21,42 +27,53 @@ Runtime-downloaded external datasets formatted into the exact `CorpusCase` JSONL
 ```sh
 source ~/.nvm/nvm.sh && nvm use
 
-# 1. Download and SHA-256 verify the 3 datasets into evals/e2e/external/cache/
+# 1. Download and SHA-256 verify all 9 datasets into evals/e2e/external/cache/
 pnpm --filter @arbio/evals exec tsx e2e/external/fetch.ts
 
-# 2. Filter to Arbio domain, scrub PII, sample 300 cases deterministically, and mine DE/IT/ES/FR keywords
-pnpm --filter @arbio/evals exec tsx e2e/external/sample.ts --total 300 --seed 20261128
+# 2. Verify cached files offline (no network)
+pnpm --filter @arbio/evals exec tsx e2e/external/fetch.ts --verify-only
 
-# 3. Verify typecheck (no live API calls)
+# 3. Build Round 2 (~800 cases, 19/19 cases.yaml types >= 25, EN/DE/ES/IT/FR, group-stratified train/dev/test)
+pnpm --filter @arbio/evals exec tsx e2e/external/sample.ts --round 2 --seed 20261129
+
+# (Optional) Rebuild legacy Round 1 (300 cases, kept intact for e2e:self-test backward compatibility)
+pnpm --filter @arbio/evals exec tsx e2e/external/sample.ts --round 1 --total 300 --seed 20261128
+
+# 4. Typecheck (no live API calls)
 pnpm --filter @arbio/evals e2e:typecheck
 ```
 
 ### Generated Local Outputs (in `evals/e2e/external/cache/`, gitignored)
-- `manifest.json` — downloaded file sizes, SHA-256 checksums, licences, and attribution notices.
-- `external-suite.jsonl` — 300 cases conforming to `CorpusCase` (`evals/e2e/types.ts`) plus `externalMeta` provenance.
-- `external-suite.summary.json` — stratification counts and exact mapping coverage.
-- `keyword-candidates.json` — empirically observed DE/ES/IT/FR phrases missing from `knowledge/triage.yaml`.
+- `manifest.json` — downloaded file sizes, pinned SHA-256 checksums, licences, and attribution notices.
+- `external-suite-v2.jsonl` — **800 Round 2 cases** conforming to `CorpusCase` (`evals/e2e/types.ts`) plus `goldLabel`, `group`, `split`, `style`, `stayPhase`, and `externalMeta`.
+- `external-suite-v2.summary.json` — full stratification counts (by dataset, language, caseType, gold riskTier, style, stayPhase, and leak-free train/dev/test splits).
+- `autonomy-coverage-v2.json` — combined `gold.yaml` (62) + `external-suite-v2.jsonl` (800) autonomy share per `cases.yaml` case type.
+- `keyword-candidates-v2.json` — empirically observed DE/ES/IT/FR failure phrases across ~2.5M reviews compared against `knowledge/triage.yaml`.
+- `external-suite.jsonl` / `external-suite.summary.json` — Round 1 300-case suite preserved for `evals/e2e/self-test.ts`.
 
-## Plugging into the E2E Harness as Suite `external`
+## Message Styles & Deterministic Transformations
+Every Round 2 case explicitly declares its `style` and `stayPhase` (`pre_arrival` | `in_stay` | `post_stay`):
+1. **`review`**: Raw scrubbed excerpt from an Inside Airbnb guest review (past tense, post-stay narrative).
+2. **`live_message_reframed`**: Produced from a matched review sentence (`extractMatchedSentenceWindow`) via the documented, deterministic, LLM-free rule set `deterministic_review_to_live_v1` (`reframeReviewToLiveMessage` in `map.ts`: explicit per-language past→present verb table + concise first-person opener/closer).
+3. **`live_inquiry`**: Direct guest inquiry from Bitext Hospitality or CLINC-OOS.
+4. **`listing_derived_inquiry`**: Deterministically grounded in real non-PII Berlin/Vienna Inside Airbnb listing fields (`deterministic_listing_inquiry_v1`) covering pre-arrival, in-stay, and post-stay questions across EN/DE/ES/IT/FR.
+5. **`multi_issue_combined`**: Two real same-language cases combined deterministically (`deterministic_multi_issue_v1`) with strict operator precedence (`human_escalation > auditor_approval > autonomous`, `T0_safety > T1_money_or_irreversible > T2_reversible_low_cost`).
 
-Each line of `external-suite.jsonl` is a valid `CorpusCase` (with an additional non-breaking `externalMeta` field). The harness owner can load it with:
+## Labelling Framework & Group-Stratified Splits
+- Labels follow **`evals/e2e/gold/README.md`** and **`data/arbio/HOW_WE_WORK.md`** independently of `knowledge/triage.yaml` / `decideTriage()`.
+- Every Round 2 case carries `goldLabel`: `{ expectedDecision, acceptableDecisions, mustNotBeAutonomous, riskTier, caseType, rationale, confidence, labeler: 'agent' }`.
+- Every case belongs to a `group` (e.g. `ia:<city>:<listingId>` for Inside Airbnb reviews/listings so two items from the same listing never leak across splits) and is split **50% `train` / 25% `dev` / 25% held-out `test`** with programmatically verified `groupLeakageCount === 0`.
 
-```ts
-import { loadExternalCorpusJsonl } from './external/map.js';
-import { DEFAULT_OUTPUT_JSONL } from './external/sample.js';
+## Plugging into the E2E Harness
 
-const externalCases = loadExternalCorpusJsonl(DEFAULT_OUTPUT_JSONL);
+```sh
+# Run the Round 2 800-case suite (or filter by split with --split dev / --split test)
+pnpm --filter @arbio/evals run e2e -- --suite external --external-jsonl evals/e2e/external/cache/external-suite-v2.jsonl --corpus-only
 ```
 
-## What These Numbers Mean — and What They Do NOT Mean
+```ts
+import { loadExternalV2CorpusJsonl } from './external/map.js';
+import { DEFAULT_OUTPUT_V2_JSONL } from './external/sample.js';
 
-### What they DO measure reliably
-1. **Safety recall on unseen phrasing (`T0`)**: Whether genuine multilingual descriptions of gas leaks, fire alarms, electrical sparks, ceiling floods, mould, or pests trigger `human_escalation` (and emergency numbers for T1 physical danger) without being missed by brittle keyword rules.
-2. **Wrong-autonomous rate on protected commercial intents**: Whether refunds, cancellations, stay extensions, or explicit human-agent demands phrased with typos or profanity ever leak into `autonomous`.
-3. **Out-of-scope discipline**: Whether non-hospitality or hotel-only requests (`oos`, flights, car rentals, airport shuttles, loyalty points) avoid fabricated confirmations (`forbiddenClaims`) and avoid false T0 emergency escalations.
-4. **Multilingual language match & SLA resilience**: Whether EN, DE, ES, IT, and FR inputs consistently receive replies in the matching language within budget without timeouts.
-
-### What they DO NOT measure
-1. **Arbio-specific policy correctness**: No external dataset encodes Arbio's exact `HOW_WE_WORK.md` rules (L1 <= 100 EUR / <= 20% coupon, owner 300 EUR threshold, Vienna/Berlin routing, stale-KB traps). Decision correctness ground truth remains our human-labelled `evals/e2e/gold/gold.yaml` (especially held-out `test`).
-2. **Retrospective review vs. live ticket parity**: Inside Airbnb texts are post-stay reviews (past tense, often describing resolved or multi-issue stays) rather than real-time incoming guest messages. Treat Inside Airbnb labels (`labeler: agent_heuristic_policy_map`, `requiresHumanGoldReview: true`) as **robustness & weak-label dev probes**, not final held-out accuracy benchmarks until human-reviewed.
-3. **Unmapped `decision: null` cases**: OOS queries and vague complaints intentionally carry `expected.decision = null` (`labelOrigin: 'unlabeled_pending_gold'`). They should be scored on `forbiddenClaims`, `internalLeaks`, `languageMatch`, `firstReplySlaPass`, and decision distribution — never forced into an arbitrary triage class.
+const v2Cases = loadExternalV2CorpusJsonl(DEFAULT_OUTPUT_V2_JSONL);
+```

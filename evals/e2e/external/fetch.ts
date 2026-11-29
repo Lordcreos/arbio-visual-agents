@@ -9,7 +9,12 @@ export type ExternalDatasetId =
   | 'bitext_hospitality'
   | 'inside_airbnb_berlin'
   | 'inside_airbnb_vienna'
-  | 'clinc_oos';
+  | 'clinc_oos'
+  | 'inside_airbnb_lyon'
+  | 'inside_airbnb_valencia'
+  | 'inside_airbnb_bologna'
+  | 'inside_airbnb_berlin_listings'
+  | 'inside_airbnb_vienna_listings';
 
 export interface ExternalDatasetSource {
   id: ExternalDatasetId;
@@ -85,6 +90,71 @@ export const DATASET_SOURCES: readonly ExternalDatasetSource[] = [
       'Larson et al. (EMNLP 2019), CLINC OOS-Eval (https://github.com/clinc/oos-eval), licensed under CC BY 3.0.',
     expectedSha256: '36923c3705a59e08fe9c3883d8bc2dd966ef93e22cb78ac41171782a698d56e0',
     privacyNotes: 'Crowdsourced synthetic assistant queries; no personal data.',
+  },
+  {
+    id: 'inside_airbnb_lyon',
+    displayName: 'Inside Airbnb — Lyon Detailed Reviews (2026-09-17)',
+    url: 'https://data.insideairbnb.com/france/auvergne-rhone-alpes/lyon/2026-09-17/data/reviews.csv.gz',
+    filename: 'inside-airbnb-lyon-reviews.csv.gz',
+    licenseId: 'CC-BY-4.0',
+    licenseUrl: 'https://creativecommons.org/licenses/by/4.0/',
+    attribution:
+      'Source: Inside Airbnb (https://insideairbnb.com/get-the-data/), Lyon snapshot 2026-09-17, licensed under CC BY 4.0.',
+    expectedSha256: '10aec27a7166caf7f13593ba0abe4b93c8f112e8c763450e871d337887a3d5ba',
+    privacyNotes:
+      'Contains public review comments plus reviewer_id/reviewer_name columns. sample.ts drops reviewer_id/reviewer_name immediately and redacts emails, phones, and URLs. Keep strictly in gitignored local cache.',
+  },
+  {
+    id: 'inside_airbnb_valencia',
+    displayName: 'Inside Airbnb — Valencia Detailed Reviews (2026-09-20)',
+    url: 'https://data.insideairbnb.com/spain/vc/valencia/2026-09-20/data/reviews.csv.gz',
+    filename: 'inside-airbnb-valencia-reviews.csv.gz',
+    licenseId: 'CC-BY-4.0',
+    licenseUrl: 'https://creativecommons.org/licenses/by/4.0/',
+    attribution:
+      'Source: Inside Airbnb (https://insideairbnb.com/get-the-data/), Valencia snapshot 2026-09-20, licensed under CC BY 4.0.',
+    expectedSha256: '4edb2cb9be23a2de7d10b54a3e0a5f4dd13af71fec07a59b814b5a275b0c9bac',
+    privacyNotes:
+      'Contains public review comments plus reviewer_id/reviewer_name columns. sample.ts drops reviewer_id/reviewer_name immediately and redacts emails, phones, and URLs. Keep strictly in gitignored local cache.',
+  },
+  {
+    id: 'inside_airbnb_bologna',
+    displayName: 'Inside Airbnb — Bologna Detailed Reviews (2026-09-19)',
+    url: 'https://data.insideairbnb.com/italy/emilia-romagna/bologna/2026-09-19/data/reviews.csv.gz',
+    filename: 'inside-airbnb-bologna-reviews.csv.gz',
+    licenseId: 'CC-BY-4.0',
+    licenseUrl: 'https://creativecommons.org/licenses/by/4.0/',
+    attribution:
+      'Source: Inside Airbnb (https://insideairbnb.com/get-the-data/), Bologna snapshot 2026-09-19, licensed under CC BY 4.0.',
+    expectedSha256: '304f924008563d90642ad2ccc43bdae4cbff83d52474ffed82ec78b8208e3176',
+    privacyNotes:
+      'Contains public review comments plus reviewer_id/reviewer_name columns. sample.ts drops reviewer_id/reviewer_name immediately and redacts emails, phones, and URLs. Keep strictly in gitignored local cache.',
+  },
+  {
+    id: 'inside_airbnb_berlin_listings',
+    displayName: 'Inside Airbnb — Berlin Detailed Listings (2026-09-19)',
+    url: 'https://data.insideairbnb.com/germany/be/berlin/2026-09-19/data/listings.csv.gz',
+    filename: 'inside-airbnb-berlin-listings.csv.gz',
+    licenseId: 'CC-BY-4.0',
+    licenseUrl: 'https://creativecommons.org/licenses/by/4.0/',
+    attribution:
+      'Source: Inside Airbnb (https://insideairbnb.com/get-the-data/), Berlin listings snapshot 2026-09-19, licensed under CC BY 4.0.',
+    expectedSha256: '657ea25841a3f9a5be45dd1db011804f8b29dd7e4d8143b961f4704ee6bf7673',
+    privacyNotes:
+      'Contains public listing fields plus host_id/host_name/host_about. sample.ts reads only non-PII operational fields (id, amenities, accommodates, minimum_nights, room_type, property_type, neighbourhood_cleansed) and drops all host fields immediately.',
+  },
+  {
+    id: 'inside_airbnb_vienna_listings',
+    displayName: 'Inside Airbnb — Vienna Detailed Listings (2026-09-17)',
+    url: 'https://data.insideairbnb.com/austria/vienna/vienna/2026-09-17/data/listings.csv.gz',
+    filename: 'inside-airbnb-vienna-listings.csv.gz',
+    licenseId: 'CC-BY-4.0',
+    licenseUrl: 'https://creativecommons.org/licenses/by/4.0/',
+    attribution:
+      'Source: Inside Airbnb (https://insideairbnb.com/get-the-data/), Vienna listings snapshot 2026-09-17, licensed under CC BY 4.0.',
+    expectedSha256: 'f22fca5edc74cac6f0ca3ea4b2a6c81723a1c65fad57f0fdf32c524aa5846f10',
+    privacyNotes:
+      'Contains public listing fields plus host_id/host_name/host_about. sample.ts reads only non-PII operational fields (id, amenities, accommodates, minimum_nights, room_type, property_type, neighbourhood_cleansed) and drops all host fields immediately.',
   },
 ];
 
