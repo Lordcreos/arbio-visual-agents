@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router';
 import { motion, useReducedMotion } from 'motion/react';
+import { AlertCircle, Check, CheckCircle2, Clock, Sparkles, UserCheck } from 'lucide-react';
 import type { CaseCard } from '@arbio/contracts';
 import { useI18n } from '../../../i18n';
 import { cn } from '../../../lib/cn';
@@ -134,12 +135,23 @@ export function BoardCard({
           'relative flex flex-col gap-2 overflow-hidden rounded-xl border text-board-text',
           'transition-[background-color,border-color,box-shadow] duration-150 ease-standard motion-reduce:transition-none',
           resolved
-            ? 'bg-board-raised/70 px-3 py-2.5'
+            ? 'bg-board-raised/75 px-2.5 py-2.5'
             : 'audit-board-card bg-board-raised px-3 pt-3 pb-2.5 hover:border-border-strong',
           change.changed ? 'border-changed-on-board' : 'border-board-border',
           lifted && 'shadow-lift',
         )}
       >
+        {/* Crisp 2px top accent bar for changed or awaiting-review states */}
+        {!resolved && (change.changed || awaiting) && (
+          <span
+            aria-hidden="true"
+            className={cn(
+              'pointer-events-none absolute top-0 right-0 left-0 h-[2px]',
+              change.changed ? 'bg-changed-on-board' : 'bg-signal/70',
+            )}
+          />
+        )}
+
         {change.changed && (
           <span
             aria-hidden="true"
@@ -148,7 +160,7 @@ export function BoardCard({
         )}
 
         {/* Row 1: Mono ref + crisp SLA due pill (or verified icon in Resolved lane) */}
-        <div className="relative flex flex-wrap items-center justify-between gap-x-2 gap-y-1">
+        <div className="relative flex flex-wrap items-center justify-between gap-x-1.5 gap-y-1">
           <span
             className={cn(
               'font-code text-[11px] leading-none font-semibold tracking-[-0.01em] whitespace-nowrap',
@@ -158,28 +170,22 @@ export function BoardCard({
             {c.reference}
           </span>
           {resolved ? (
-            <svg
-              viewBox="0 0 16 16"
-              width="14"
-              height="14"
-              aria-hidden="true"
-              className="shrink-0 text-success"
-            >
-              <path
-                d="M8 1.5a6.5 6.5 0 1 0 0 13 6.5 6.5 0 0 0 0-13Zm2.97 4.72-3.6 3.75a.75.75 0 0 1-1.08 0L5.03 8.66a.75.75 0 1 1 1.08-1.04l.72.75 3.06-3.19a.75.75 0 0 1 1.08 1.04Z"
-                fill="currentColor"
-              />
-            </svg>
+            <CheckCircle2 className="size-3.5 shrink-0 text-success" aria-hidden="true" />
           ) : (
             dueFormatted && (
               <span
                 className={cn(
-                  'audit-cap-trim inline-flex items-center gap-1 rounded-full px-2 py-1 font-code text-[11px] leading-none font-semibold tabular-nums',
-                  change.changed
+                  'audit-cap-trim inline-flex items-center gap-1 rounded-full px-2 py-1 font-code text-[10.5px] leading-none font-semibold tabular-nums',
+                  change.changed || overdue
                     ? 'bg-changed-tint-board text-changed-on-board'
                     : 'bg-board-high text-signal',
                 )}
               >
+                {overdue ? (
+                  <AlertCircle className="size-2.5 shrink-0" aria-hidden="true" />
+                ) : (
+                  <Clock className="size-2.5 shrink-0" aria-hidden="true" />
+                )}
                 <span className="sr-only">{t('audit.board.due', { time: '' })}</span>
                 <FlapTime value={dueFormatted} />
                 {overdue && (
@@ -192,15 +198,15 @@ export function BoardCard({
           )}
         </div>
 
-        {/* Row 2: Clean semibold sentence-case card title */}
-        <h3 id={titleId} className="relative text-[14.5px] leading-[1.28] font-semibold tracking-[-0.015em]">
+        {/* Row 2: Clean semibold card title */}
+        <h3 id={titleId} className="relative text-[14px] leading-[1.3] font-semibold tracking-[-0.015em]">
           <Link
             ref={linkRef}
             to={caseHref(card)}
             className={cn(
               'block rounded-xs after:absolute after:inset-0 after:content-[""] focus-visible:outline-none',
               'focus-visible:after:rounded-xl focus-visible:after:outline-2 focus-visible:after:outline-offset-2 focus-visible:after:outline-focus',
-              resolved ? 'truncate text-[13.5px] font-medium text-board-text-muted' : 'text-board-text',
+              resolved ? 'truncate text-[13px] font-medium text-board-text-muted' : 'text-board-text',
             )}
           >
             {title}
@@ -219,7 +225,7 @@ export function BoardCard({
               {card.unitName} · {card.guestName}
             </p>
 
-            {/* Row 4: Two subtle pill badges for Repair & Compensation */}
+            {/* Row 4: Two crisp hairline pill badges for Repair & Compensation */}
             <div className="relative flex flex-wrap gap-1">
               <TrackChip
                 label={t('audit.board.track_repair_short')}
@@ -234,7 +240,7 @@ export function BoardCard({
             </div>
 
             {/* Row 5: Triage & SLA handling clocks */}
-            <div className="relative flex flex-col gap-1.5 pt-0.5">
+            <div className="relative flex flex-col gap-1.5 border-t border-board-border/55 pt-2">
               <TriageInfo card={card} now={now} surface="board" />
               <HandlingTimer card={card} now={now} surface="board" />
             </div>
@@ -245,8 +251,8 @@ export function BoardCard({
               </p>
             )}
 
-            {/* Row 6: Understated footer with agent presence dots + awaiting/human/Seen pills */}
-            <div className="relative z-[1] mt-0.5 flex min-h-7 items-center justify-between gap-2 border-t border-board-border/65 pt-2">
+            {/* Row 6: Crisp footer with agent presence dots + awaiting/human/Seen pills */}
+            <div className="relative z-[1] mt-0.5 flex min-h-7 items-center justify-between gap-2 border-t border-board-border/70 pt-2">
               <span className="flex min-w-0 items-center gap-1.5" aria-hidden="true">
                 {activeAgents.length > 0 && (
                   <span className="flex shrink-0 items-center gap-1">
@@ -254,7 +260,7 @@ export function BoardCard({
                       <span
                         key={agentId}
                         style={agentFillStyle(agentId)}
-                        className="size-2 rounded-full"
+                        className="size-2 rounded-full ring-1 ring-board-raised"
                       />
                     ))}
                   </span>
@@ -268,13 +274,15 @@ export function BoardCard({
 
               <span className="flex flex-wrap items-center justify-end gap-1.5">
                 {c.controlMode === 'human' && (
-                  <span className="audit-cap-trim rounded-full bg-board-high px-2 py-1 text-[10.5px] leading-none font-semibold text-board-text">
-                    {t('audit.board.human_control')}
+                  <span className="audit-cap-trim inline-flex items-center gap-1 rounded-full border border-board-border bg-board-high px-2 py-1 text-[10.5px] leading-none font-semibold text-board-text">
+                    <UserCheck className="size-2.5 shrink-0" aria-hidden="true" />
+                    <span>{t('audit.board.human_control')}</span>
                   </span>
                 )}
                 {awaiting && (
-                  <span className="audit-cap-trim rounded-full border border-signal/30 bg-board-high px-2 py-1 text-[10.5px] leading-none font-semibold text-signal">
-                    {t('audit.board.awaiting_you')}
+                  <span className="audit-cap-trim inline-flex items-center gap-1 rounded-full border border-signal/35 bg-board-high px-2 py-1 text-[10.5px] leading-none font-semibold text-signal">
+                    <Sparkles className="size-2.5 shrink-0" aria-hidden="true" />
+                    <span>{t('audit.board.awaiting_you')}</span>
                   </span>
                 )}
                 {change.changed && (
@@ -286,12 +294,13 @@ export function BoardCard({
                     onClick={handleSeen}
                     aria-label={t('audit.board.seen_label', { ref: c.reference })}
                     className={cn(
-                      'audit-cap-trim relative inline-flex h-7 cursor-pointer items-center justify-center rounded-full bg-changed-on-board px-3 text-[11.5px] leading-none font-semibold text-on-signal',
+                      'audit-cap-trim relative inline-flex h-7 cursor-pointer items-center justify-center gap-1 rounded-full bg-changed-on-board px-2.5 text-[11px] leading-none font-semibold text-on-signal',
                       'transition-[opacity,transform] duration-150 ease-standard hover:opacity-90 active:scale-[0.97] motion-reduce:transition-none motion-reduce:active:scale-100',
                       'before:absolute before:-inset-2 before:content-[""]',
                     )}
                   >
-                    {t('audit.board.seen')}
+                    <Check className="size-3 shrink-0" aria-hidden="true" />
+                    <span>{t('audit.board.seen')}</span>
                   </motion.button>
                 )}
               </span>
@@ -315,11 +324,11 @@ function TrackChip({
   return (
     <span
       className={cn(
-        'inline-flex max-w-full items-center gap-1 truncate rounded-md border px-2 py-0.5 text-[11px] leading-[1.35]',
+        'inline-flex max-w-full items-center gap-1 truncate rounded-md border px-1.5 py-0.5 text-[11px] leading-[1.35]',
         'transition-colors duration-150 ease-standard motion-reduce:transition-none',
         changed
           ? 'border-changed-on-board bg-changed-on-board font-semibold text-on-signal'
-          : 'border-board-border/75 bg-board-high/80 text-board-text-muted',
+          : 'border-board-border/80 bg-board-high/75 text-board-text-muted',
       )}
     >
       <span className={cn('font-code text-[10.5px] font-semibold', !changed && 'text-board-text')}>

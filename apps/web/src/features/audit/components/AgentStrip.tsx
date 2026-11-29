@@ -1,7 +1,13 @@
 import { useEffect, useRef } from 'react';
 import { motion, useReducedMotion } from 'motion/react';
 import type { AgentStatus, CaseCard } from '@arbio/contracts';
-import { useI18n } from '../../../i18n';
+import {
+  Tooltip,
+  TooltipContent,
+  TooltipProvider,
+  TooltipTrigger,
+} from '../../../components/ui/tooltip';
+import { isTranslationKey, useI18n, type TranslationKey } from '../../../i18n';
 import { cn } from '../../../lib/cn';
 import {
   agentBorderStyle,
@@ -63,9 +69,10 @@ export interface AgentStripProps {
 }
 
 /**
- * Sleek horizontal bar of compact Apple agent presence pills generated from the live roster
- * (API response, else the contract registry). Hovering or focusing an acting agent spotlights
- * its live cursor pointer, focus ring, and target card on the board below.
+ * AI Fleet Orchestration Dock: sleek horizontal bar of agent presence pills generated from the
+ * live roster (API response, else the contract registry). Hovering or focusing an acting agent
+ * spotlights its live cursor pointer, focus ring, and target card on the board below while a
+ * Radix Tooltip surfaces full role & action context.
  */
 export function AgentStrip({
   agents,
@@ -90,113 +97,131 @@ export function AgentStrip({
   }, [agents, roster]);
 
   return (
-    <section aria-labelledby="audit-agents-heading" className="min-w-0">
-      <h2 id="audit-agents-heading" className="sr-only">
-        {t('audit.board.agents_heading')}
-      </h2>
-      <ul
-        data-agent-count={roster.length}
-        className="audit-strip-scroll flex snap-x snap-proximity items-center gap-2 overflow-x-auto py-0.5"
+    <TooltipProvider delayDuration={220}>
+      <section
+        aria-labelledby="audit-agents-heading"
+        className="min-w-0 rounded-2xl border border-border bg-surface-raised p-2.5 shadow-raised"
       >
-        {roster.map((agentId) => {
-          const card = agents?.find((a) => a.agentId === agentId) ?? null;
-          const ref = refFor(card?.currentCaseId ?? null);
-          const prevStatus = prevStatusRef.current.get(agentId);
-          const statusChanged =
-            prevStatus !== undefined && prevStatus !== null && card !== null && prevStatus !== card.status;
-          const isActing = Boolean(
-            card && ACTING_AGENT_STATUSES.has(card.status) && (card.currentCaseId || card.targetRef),
-          );
-          const isWorking = card?.status === 'working';
-          const isSpotlight = spotlightAgentId === agentId;
-          const actionText = card?.currentAction ?? null;
-          const statusText = card ? t(keys.agentStatus(card.status)) : t('audit.agents.unknown');
-          const tooltip = [name(agentId), statusText, actionText ?? t('audit.agents.no_action'), ref]
-            .filter(Boolean)
-            .join(' · ');
+        <h2 id="audit-agents-heading" className="sr-only">
+          {t('audit.board.agents_heading')}
+        </h2>
+        <ul
+          data-agent-count={roster.length}
+          className="audit-strip-scroll flex snap-x snap-proximity items-center gap-2 overflow-x-auto"
+        >
+          {roster.map((agentId) => {
+            const card = agents?.find((a) => a.agentId === agentId) ?? null;
+            const ref = refFor(card?.currentCaseId ?? null);
+            const prevStatus = prevStatusRef.current.get(agentId);
+            const statusChanged =
+              prevStatus !== undefined && prevStatus !== null && card !== null && prevStatus !== card.status;
+            const isActing = Boolean(
+              card && ACTING_AGENT_STATUSES.has(card.status) && (card.currentCaseId || card.targetRef),
+            );
+            const isWorking = card?.status === 'working';
+            const isSpotlight = spotlightAgentId === agentId;
+            const actionText = card?.currentAction ?? null;
+            const statusText = card ? t(keys.agentStatus(card.status)) : t('audit.agents.unknown');
+            const roleKey = `agents.${agentId}.role`;
+            const roleText = isTranslationKey(roleKey) ? t(roleKey as TranslationKey) : null;
 
-          const activateSpotlight = () => {
-            if (isActing && onSpotlightAgent) onSpotlightAgent(agentId);
-          };
-          const clearSpotlight = () => {
-            if (onSpotlightAgent && spotlightAgentId === agentId) onSpotlightAgent(null);
-          };
+            const activateSpotlight = () => {
+              if (isActing && onSpotlightAgent) onSpotlightAgent(agentId);
+            };
+            const clearSpotlight = () => {
+              if (onSpotlightAgent && spotlightAgentId === agentId) onSpotlightAgent(null);
+            };
 
-          return (
-            <li
-              key={agentId}
-              data-agent={agentId}
-              data-agent-acting={isActing ? 'true' : undefined}
-              data-spotlight={isSpotlight ? 'true' : undefined}
-              tabIndex={isActing ? 0 : undefined}
-              title={tooltip}
-              onMouseEnter={activateSpotlight}
-              onMouseLeave={clearSpotlight}
-              onFocus={activateSpotlight}
-              onBlur={clearSpotlight}
-              style={isSpotlight ? agentBorderStyle(agentId) : undefined}
-              className={cn(
-                'relative inline-flex min-h-11 shrink-0 snap-start items-center gap-2 overflow-hidden rounded-full border px-3.5 py-1.5',
-                'transition-[background-color,border-color,box-shadow,transform] duration-150 ease-standard motion-reduce:transition-none',
-                isSpotlight
-                  ? 'bg-surface-raised shadow-raised'
-                  : isActing
-                    ? 'border-border-strong/70 bg-surface-raised shadow-xs hover:border-border-strong'
-                    : 'border-border/80 bg-surface-raised/75',
-                isActing && 'cursor-pointer',
-              )}
-            >
-              {/* Crisp agent identity code badge + live working dot */}
-              <span className="relative flex shrink-0 items-center">
-                <AgentAvatar agentId={agentId} size="xs" />
-                {isWorking && (
-                  <span
-                    aria-hidden="true"
-                    className="audit-live-dot absolute -top-0.5 -right-0.5 size-2 rounded-full bg-success ring-[1.5px] ring-surface-raised"
-                  />
-                )}
-              </span>
+            return (
+              <Tooltip key={agentId}>
+                <TooltipTrigger asChild>
+                  <li
+                    data-agent={agentId}
+                    data-agent-acting={isActing ? 'true' : undefined}
+                    data-spotlight={isSpotlight ? 'true' : undefined}
+                    tabIndex={isActing ? 0 : undefined}
+                    onMouseEnter={activateSpotlight}
+                    onMouseLeave={clearSpotlight}
+                    onFocus={activateSpotlight}
+                    onBlur={clearSpotlight}
+                    style={isSpotlight ? agentBorderStyle(agentId) : undefined}
+                    className={cn(
+                      'relative inline-flex min-h-11 shrink-0 snap-start items-center gap-2 overflow-hidden rounded-xl border px-3 py-1.5',
+                      'transition-[background-color,border-color,box-shadow,transform] duration-150 ease-standard motion-reduce:transition-none',
+                      isSpotlight
+                        ? 'bg-surface-raised shadow-raised'
+                        : isActing
+                          ? 'border-border-strong/75 bg-surface-raised shadow-2xs hover:border-border-strong hover:bg-surface'
+                          : 'border-border/75 bg-surface-sunken/55 hover:border-border-strong/60 hover:bg-surface-sunken/90',
+                      isActing && 'cursor-pointer',
+                    )}
+                  >
+                    {/* Crisp 3-letter agent identity code badge + live working dot */}
+                    <span className="relative flex shrink-0 items-center">
+                      <AgentAvatar agentId={agentId} size="xs" />
+                      {isWorking && (
+                        <span
+                          aria-hidden="true"
+                          className="audit-live-dot absolute -top-0.5 -right-0.5 size-2 rounded-full bg-success ring-[1.5px] ring-surface-raised"
+                        />
+                      )}
+                    </span>
 
-              <h3 className="text-[13px] leading-none font-semibold tracking-[-0.01em] whitespace-nowrap text-text">
-                {name(agentId)}
-              </h3>
+                    <h3 className="text-[13px] leading-none font-semibold tracking-[-0.01em] whitespace-nowrap text-text">
+                      {name(agentId)}
+                    </h3>
 
-              <motion.span
-                key={`${agentId}:${card?.status ?? 'unknown'}`}
-                initial={reduceMotion || !statusChanged ? false : { scale: 0.92, opacity: 0.6 }}
-                animate={{ scale: 1, opacity: 1 }}
-                transition={reduceMotion ? INSTANT : SPRING_SETTLE}
-                className={cn(
-                  'audit-cap-trim inline-flex shrink-0 items-center text-[11.5px] leading-none font-medium whitespace-nowrap',
-                  card ? STATUS_BADGE_CLASSES[card.status] : 'text-text-subtle',
-                )}
-              >
-                {statusText}
-              </motion.span>
+                    <motion.span
+                      key={`${agentId}:${card?.status ?? 'unknown'}`}
+                      initial={reduceMotion || !statusChanged ? false : { scale: 0.92, opacity: 0.6 }}
+                      animate={{ scale: 1, opacity: 1 }}
+                      transition={reduceMotion ? INSTANT : SPRING_SETTLE}
+                      className={cn(
+                        'audit-cap-trim inline-flex shrink-0 items-center text-[11.5px] leading-none font-medium whitespace-nowrap',
+                        card ? STATUS_BADGE_CLASSES[card.status] : 'text-text-subtle',
+                      )}
+                    >
+                      {statusText}
+                    </motion.span>
 
-              {actionText && (
-                <span className="max-w-[16ch] truncate text-[12px] leading-none text-text-muted">
-                  {actionText}
-                </span>
-              )}
+                    {actionText && (
+                      <span className="max-w-[16ch] truncate text-[12px] leading-none text-text-muted">
+                        {actionText}
+                      </span>
+                    )}
 
-              {ref && (
-                <span className="audit-cap-trim shrink-0 rounded-md bg-surface-sunken px-1.5 py-1 font-code text-[11px] leading-none font-semibold text-text tabular-nums">
-                  {ref}
-                </span>
-              )}
+                    {ref && (
+                      <span className="audit-cap-trim shrink-0 rounded-md border border-border/70 bg-surface-sunken px-1.5 py-1 font-code text-[10.5px] leading-none font-semibold text-text tabular-nums">
+                        {ref}
+                      </span>
+                    )}
 
-              {isWorking && (
-                <span
-                  aria-hidden="true"
-                  style={{ color: agentFillStyle(agentId).backgroundColor }}
-                  className="apple-working-bar pointer-events-none absolute right-3 bottom-0 left-3 h-[2px] rounded-full"
-                />
-              )}
-            </li>
-          );
-        })}
-      </ul>
-    </section>
+                    {isWorking && (
+                      <span
+                        aria-hidden="true"
+                        style={{ color: agentFillStyle(agentId).backgroundColor }}
+                        className="apple-working-bar pointer-events-none absolute right-2.5 bottom-0 left-2.5 h-[2px] rounded-full"
+                      />
+                    )}
+                  </li>
+                </TooltipTrigger>
+
+                <TooltipContent side="bottom" align="start" className="flex flex-col gap-1 py-2">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="font-semibold">{name(agentId)}</span>
+                    <span className="font-code text-[10.5px] opacity-80">{statusText}</span>
+                  </div>
+                  {roleText && <p className="text-[11px] leading-snug opacity-80">{roleText}</p>}
+                  <p className="border-t border-on-human/15 pt-1 text-[11.5px] leading-snug">
+                    {actionText ?? t('audit.agents.no_action')}
+                    {ref ? ` · ${ref}` : ''}
+                  </p>
+                </TooltipContent>
+              </Tooltip>
+            );
+          })}
+        </ul>
+      </section>
+    </TooltipProvider>
   );
 }

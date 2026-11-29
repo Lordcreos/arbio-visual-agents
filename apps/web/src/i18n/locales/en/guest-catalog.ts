@@ -167,6 +167,13 @@ export const guestCatalogEn = {
   'intake.option.requested_items.extra_towels': 'Extra towels',
   'intake.option.requested_items.parking_info': 'Parking information',
   'intake.option.requested_items.other_item': 'Something else',
+  'intake.subcategory.other.info_request': 'General stay question',
+  'intake.question.info_topic': 'What would you like to know?',
+  'intake.option.info_topic.checkin_arrival': 'Check-in & arrival',
+  'intake.option.info_topic.directions_luggage': 'Directions & luggage',
+  'intake.option.info_topic.apartment_amenities': 'Apartment & amenities',
+  'intake.option.info_topic.house_rules_visitors': 'House rules & visitors',
+  'intake.option.info_topic.other_info': 'Something else',
 } as const;
 
 export type GuestCatalogKey = keyof typeof guestCatalogEn;

@@ -109,8 +109,9 @@ export function PresenceOverlay({
   useLayoutEffect(() => {
     if (!container) return;
     syncMeasurements(container, hasMeasuredRef.current ? 'travel' : 'initial');
-    // Second pass so newly mounted cursor badges report their exact offsetWidth and any
-    // first-frame CSS grid/font reflow is picked up without interrupting SPRING_TRAVEL.
+    // Second pass (+ short settle check) so newly mounted cursor badges report their exact
+    // offsetWidth and any delayed CSS grid/font reflow settles without interrupting SPRING_TRAVEL.
+    let settleTimer = 0;
     const raf = requestAnimationFrame(() => {
       for (const [agentId, node] of tabNodeRefs.current) {
         const w = node.offsetWidth;
@@ -120,8 +121,16 @@ export function PresenceOverlay({
       }
       const next = measurePresenceLayout(container, agentsRef.current, rosterRef.current, tabWidthsRef.current);
       setLayout((curr) => (sameLayout(curr, next) ? curr : next));
+      if (next.rings.some((r) => r.cardRect.height > 40 && r.cardRect.width < 40)) {
+        settleTimer = window.setTimeout(() => {
+          syncMeasurements(container, 'snap');
+        }, 80);
+      }
     });
-    return () => cancelAnimationFrame(raf);
+    return () => {
+      cancelAnimationFrame(raf);
+      if (settleTimer) window.clearTimeout(settleTimer);
+    };
   }, [container, layoutVersion]);
 
   // Re-measure immediately on viewport resize, scroll, and font swap so focus rings and cursors
@@ -204,7 +213,9 @@ export function PresenceOverlay({
     >
       {/* Agent focus rings: concentric 2px perimeter + subtle top-edge anchor around targeted cards. */}
       <AnimatePresence initial={false}>
-        {layout.rings.map((ring) => {
+        {layout.rings
+          .filter((ring) => ring.cardRect.height === 0 || ring.cardRect.width >= 40)
+          .map((ring) => {
           const isSpotlightTarget = spotlightAgentId !== null && ring.agentIds.includes(spotlightAgentId);
           const isDimmed = spotlightAgentId !== null && !isSpotlightTarget;
           const activeAgentId = isSpotlightTarget ? spotlightAgentId : ring.primaryAgentId;

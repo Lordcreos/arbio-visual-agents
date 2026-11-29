@@ -1,6 +1,8 @@
 import { useRef, type CSSProperties } from 'react';
 import { motion, useReducedMotion } from 'motion/react';
+import { Activity } from 'lucide-react';
 import type { ActionEvent } from '@arbio/contracts';
+import { Badge } from '../../../components/ui/badge';
 import { useI18n, type TranslationKey } from '../../../i18n';
 import { cn } from '../../../lib/cn';
 import { formatTime } from '../../../lib/format';
@@ -45,9 +47,9 @@ export interface ActivityFeedProps {
 }
 
 /**
- * Operational audit trail from `action_events` (newest first), styled as a quiet macOS
- * Notification Center grouped chronological timeline with subtle colored agent dots, crisp mono
- * tool tags, and a soft bottom mask fade.
+ * Operational audit trail from `action_events` (newest first): Linear/macOS live chronological
+ * stream with Lucide header badge, pulsing live indicator, colored agent dots, crisp mono tool
+ * pills, and a clean entrance wash on fresh events.
  */
 export function ActivityFeed({ events, caseRefs }: ActivityFeedProps) {
   const { t, locale } = useI18n();
@@ -67,32 +69,41 @@ export function ActivityFeed({ events, caseRefs }: ActivityFeedProps) {
       aria-labelledby="audit-feed-heading"
       className="flex min-h-0 flex-col gap-3 rounded-2xl border border-border bg-surface-raised p-4 shadow-raised"
     >
-      <div className="flex items-center justify-between gap-2 pb-1">
+      <div className="flex items-center justify-between gap-2 pb-0.5">
         <h2
           id="audit-feed-heading"
-          className="flex min-w-0 items-center gap-2 text-[15px] leading-snug font-semibold tracking-[-0.015em] text-text"
+          className="flex min-w-0 items-center gap-2 text-[14.5px] leading-snug font-semibold tracking-[-0.015em] text-text"
         >
+          <span
+            aria-hidden="true"
+            className="flex size-6 shrink-0 items-center justify-center rounded-md bg-surface-sunken text-text-muted"
+          >
+            <Activity className="size-3.5" />
+          </span>
+          <span className="truncate">{t('audit.feed.heading')}</span>
           <span
             aria-hidden="true"
             className={cn(
               'size-2 shrink-0 rounded-full',
-              rows.length > 0 ? 'bg-success audit-live-dot' : 'bg-text-subtle',
+              rows.length > 0 ? 'audit-live-dot bg-success' : 'bg-border-strong',
             )}
           />
-          <span className="truncate">{t('audit.feed.heading')}</span>
         </h2>
-        <span className="audit-cap-trim inline-flex min-w-[24px] shrink-0 items-center justify-center rounded-full bg-surface-sunken px-2 py-1 font-code text-[11.5px] leading-none font-semibold text-text-muted tabular-nums">
+        <Badge
+          variant="default"
+          className="audit-cap-trim min-w-[24px] justify-center font-code text-[11.5px] font-semibold tabular-nums"
+        >
           {rows.length}
-        </span>
+        </Badge>
       </div>
 
       {rows.length === 0 ? (
-        <p className="rounded-xl bg-surface-sunken/60 px-3.5 py-3 text-[13px] leading-relaxed text-text-muted">
+        <p className="rounded-xl border border-border/70 bg-surface-sunken/55 px-3.5 py-3 text-[13px] leading-relaxed text-text-muted">
           {t('audit.feed.empty')}
         </p>
       ) : (
         <ol
-          className="audit-feed-mask flex max-h-[34rem] flex-col divide-y divide-border/60 overflow-y-auto pr-0.5 pb-10"
+          className="audit-feed-mask flex max-h-[34rem] flex-col divide-y divide-border/65 overflow-y-auto pr-0.5 pb-10"
           aria-live="polite"
           aria-relevant="additions"
         >
@@ -126,13 +137,13 @@ export function ActivityFeed({ events, caseRefs }: ActivityFeedProps) {
                 >
                   {formatTime(event.createdAt, locale)}
                 </time>
-                <div className="relative flex min-w-0 flex-col gap-0.5">
+                <div className="relative flex min-w-0 flex-col gap-1">
                   <p className="flex flex-wrap items-center gap-1.5">
                     {agentId ? (
                       <span
                         aria-hidden="true"
                         style={agentFillStyle(agentId)}
-                        className="size-2 shrink-0 rounded-full"
+                        className="size-2 shrink-0 rounded-full ring-1 ring-surface-raised"
                       />
                     ) : (
                       <span aria-hidden="true" className="size-1.5 shrink-0 rounded-full bg-border-strong" />
@@ -144,20 +155,20 @@ export function ActivityFeed({ events, caseRefs }: ActivityFeedProps) {
                       {actor.label}
                     </span>
                     {event.tool && (
-                      <span className="max-w-full truncate rounded-md bg-surface-sunken px-1.5 py-0.5 font-code text-[10.5px] leading-tight text-text-muted">
+                      <span className="max-w-full truncate rounded-md border border-border/75 bg-surface-sunken px-1.5 py-0.5 font-code text-[10px] leading-tight text-text-muted">
                         {event.tool}
                       </span>
                     )}
                   </p>
-                  <p className="text-[13px] leading-[1.38] text-text">
+                  <p className="text-[12.5px] leading-[1.4] text-text">
                     {ref && (
-                      <span className="mr-1.5 font-code text-[11.5px] font-semibold text-text-muted">
+                      <span className="mr-1.5 rounded bg-surface-sunken px-1 py-0.5 font-code text-[11px] font-semibold text-text-muted">
                         {ref}
                       </span>
                     )}
                     {t(keys.event(event.type))}
                     {event.status !== 'ok' && (
-                      <span className="ml-1.5 text-[12px] font-medium text-text-muted">
+                      <span className="ml-1.5 text-[11.5px] font-medium text-changed-text">
                         · {t(keys.eventStatus(event.status))}
                       </span>
                     )}

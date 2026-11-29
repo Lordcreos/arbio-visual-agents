@@ -331,4 +331,177 @@ describe('typed API client', () => {
     expect('serviceRequestId' in accepted && accepted.serviceRequestId).toBe(serviceRequestId);
     expect(accepted.status).toBe('accepted');
   });
+
+  it('sends multipart FormData with Bearer header on uploadGuestMedia and validates MultipartUploadResponse', async () => {
+    const attachmentId = '11111111-1111-4111-8111-111111111111';
+    const targetId = '22222222-2222-4222-8222-222222222222';
+    const messageId = '33333333-3333-4333-8333-333333333333';
+    const evidenceId = '44444444-4444-4444-8444-444444444444';
+    const sha256 = 'b'.repeat(64);
+
+    const fetchMock = vi
+      .fn<typeof fetch>()
+      .mockResolvedValueOnce(
+        jsonResponse({
+          attachments: [
+            {
+              attachmentId,
+              targetType: 'case',
+              targetId,
+              messageId,
+              status: 'finalized',
+              mimeType: 'image/jpeg',
+              byteSize: 4096,
+              sha256,
+              exifStripped: true,
+              createdAt: '2026-11-28T10:00:00.000Z',
+            },
+          ],
+          evidenceIds: [evidenceId],
+          replayed: false,
+        }),
+      )
+      .mockResolvedValueOnce(
+        jsonResponse({
+          attachments: [{ attachmentId: 'bad-uuid', exifStripped: false }],
+          evidenceIds: [],
+          replayed: false,
+        }),
+      );
+
+    const client = createApiClient({
+      baseUrl: 'http://localhost:8787',
+      getAccessToken: () => 'jwt-token-123',
+      fetchImpl: fetchMock,
+    });
+
+    const photo = new File([new Uint8Array([0xff, 0xd8, 0xff, 0xe0])], 'leak.jpg', { type: 'image/jpeg' });
+    const onProgress = vi.fn();
+
+    const uploaded = await client.uploadGuestMedia({
+      targetType: 'case',
+      targetId,
+      messageId,
+      clientUploadId: 'photo:upload-1',
+      files: [photo],
+      onProgress,
+    });
+
+    expect(uploaded.attachments).toHaveLength(1);
+    expect(uploaded.attachments[0]?.attachmentId).toBe(attachmentId);
+    expect(onProgress).toHaveBeenCalledWith(100);
+
+    const [url, init] = fetchMock.mock.calls[0] ?? [];
+    expect(url).toBe('http://localhost:8787/api/guest/media/upload');
+    expect(init?.method).toBe('POST');
+    expect(init?.headers).toEqual({
+      Accept: 'application/json',
+      Authorization: 'Bearer jwt-token-123',
+    });
+    expect(init?.body).toBeInstanceOf(FormData);
+    const body = init?.body as FormData;
+    expect(body.get('targetType')).toBe('case');
+    expect(body.get('targetId')).toBe(targetId);
+    expect(body.get('messageId')).toBe(messageId);
+    expect(body.get('clientUploadId')).toBe('photo:upload-1');
+    const sentPhotos = body.getAll('photos');
+    expect(sentPhotos).toHaveLength(1);
+    expect((sentPhotos[0] as File).name).toBe('leak.jpg');
+
+    await expect(
+      client.uploadGuestMedia({
+        targetType: 'case',
+        targetId,
+        clientUploadId: 'photo:upload-2',
+        files: [photo],
+      }),
+    ).rejects.toMatchObject({
+      name: 'ApiClientError',
+      code: 'invalid',
+      messageKey: 'errors.invalid_response',
+    });
+  });
+
+  it('validates Zod schemas on listGuestCaseMedia and getAuditMediaReadUrl', async () => {
+    const caseId = '55555555-5555-4555-8555-555555555555';
+    const attachmentId = '66666666-6666-4666-8666-666666666666';
+
+    const fetchMock = vi
+      .fn<typeof fetch>()
+      .mockResolvedValueOnce(
+        jsonResponse({
+          caseId,
+          photos: [
+            {
+              attachmentId,
+              signedUrl: 'https://storage.arbio.local/signed/1.jpg',
+              expiresAt: '2026-11-28T10:15:00.000Z',
+              mimeType: 'image/jpeg',
+              byteSize: 8192,
+              createdAt: '2026-11-28T10:00:00.000Z',
+            },
+          ],
+        }),
+      )
+      .mockResolvedValueOnce(
+        jsonResponse({
+          caseId,
+          photos: [{ attachmentId: 'not-a-uuid', signedUrl: 'bad-url' }],
+        }),
+      )
+      .mockResolvedValueOnce(
+        jsonResponse({
+          attachmentId,
+          signedUrl: 'https://storage.arbio.local/audit/1.webp',
+          expiresAt: '2026-11-28T10:15:00.000Z',
+          expiresInSeconds: 900,
+          mimeType: 'image/webp',
+        }),
+      )
+      .mockResolvedValueOnce(
+        jsonResponse({
+          attachmentId,
+          signedUrl: 'https://storage.arbio.local/audit/1.webp',
+          expiresAt: '2026-11-28T10:15:00.000Z',
+          expiresInSeconds: -5,
+          mimeType: 'image/webp',
+        }),
+      );
+
+    const client = createApiClient({
+      baseUrl: 'http://localhost:8787',
+      getAccessToken: () => 'jwt-token-123',
+      fetchImpl: fetchMock,
+    });
+
+    const listed = await client.listGuestCaseMedia(caseId);
+    expect(listed.caseId).toBe(caseId);
+    expect(listed.photos).toHaveLength(1);
+    expect(fetchMock).toHaveBeenNthCalledWith(
+      1,
+      `http://localhost:8787/api/guest/media/cases/${caseId}`,
+      expect.objectContaining({ method: 'GET' }),
+    );
+
+    await expect(client.listGuestCaseMedia(caseId)).rejects.toMatchObject({
+      name: 'ApiClientError',
+      code: 'invalid',
+      messageKey: 'errors.invalid_response',
+    });
+
+    const readUrl = await client.getAuditMediaReadUrl(attachmentId);
+    expect(readUrl.attachmentId).toBe(attachmentId);
+    expect(readUrl.expiresInSeconds).toBe(900);
+    expect(fetchMock).toHaveBeenNthCalledWith(
+      3,
+      `http://localhost:8787/api/audit/media/${attachmentId}/url`,
+      expect.objectContaining({ method: 'GET' }),
+    );
+
+    await expect(client.getAuditMediaReadUrl(attachmentId)).rejects.toMatchObject({
+      name: 'ApiClientError',
+      code: 'invalid',
+      messageKey: 'errors.invalid_response',
+    });
+  });
 });

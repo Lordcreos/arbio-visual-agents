@@ -207,6 +207,9 @@ export async function setupGuest(page: Page, opts: SetupGuestOptions = {}): Prom
     if (method === 'GET' && pathname === `/api/guest/cases/${IDS.case}/updates`) {
       return json(route, 200, GuestUpdatesResponse.parse({ updates: [], nextAfterSeq: 0 }));
     }
+    if (method === 'GET' && pathname === `/api/guest/media/cases/${IDS.case}`) {
+      return json(route, 200, { caseId: IDS.case, photos: [] });
+    }
     if (method === 'POST' && pathname === `/api/guest/conversations/${IDS.conversation}/messages`) {
       counters.messages += 1;
       const body = request.postDataJSON() as { body: string };

@@ -1,4 +1,4 @@
-/* Feature-local styling for the Apple-grade auditor workspace. Motion runs via Motion (transform/opacity only). */
+/* Feature-local styling for the V2 AI Operations CRM & Multi-Agent Pointer Board. Motion runs via Motion (transform/opacity only). */
 
 /* Activity feed clips cleanly with a soft bottom mask fade instead of growing unbounded. */
 .audit-feed-mask {
@@ -6,7 +6,7 @@
   -webkit-mask-image: linear-gradient(to bottom, black calc(100% - 2.75rem), transparent);
 }
 
-/* Smooth horizontal scroll tracks for the compact agent strip and mobile stage lanes. */
+/* Smooth horizontal scroll tracks for the agent dock and mobile stage jump bar. */
 .audit-strip-scroll {
   overscroll-behavior-x: contain;
   scrollbar-width: none;
@@ -14,6 +14,26 @@
 
 .audit-strip-scroll::-webkit-scrollbar {
   display: none;
+}
+
+/* Subtle hairline horizontal scrollbar inside the rounded board container when narrow viewports need pan. */
+.audit-board-scroll {
+  overscroll-behavior-x: contain;
+  scrollbar-width: thin;
+  scrollbar-color: var(--color-border-strong) transparent;
+}
+
+.audit-board-scroll::-webkit-scrollbar {
+  height: 6px;
+}
+
+.audit-board-scroll::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+.audit-board-scroll::-webkit-scrollbar-thumb {
+  border-radius: 999px;
+  background-color: var(--color-border-strong);
 }
 
 /* Optical vertical centering for compact badge and pill text (progressive enhancement). */
@@ -46,7 +66,7 @@
   z-index: var(--z-control-banner);
 }
 
-/* Collaborative cursor pointer: dimensional crispness on both Light alabaster and Dark graphite boards. */
+/* Collaborative cursor pointer: dimensional crispness on both Light alabaster and Dark obsidian boards. */
 .audit-cursor-pointer {
   filter: drop-shadow(0 1px 2px oklch(0 0 0 / 0.18));
 }
@@ -66,7 +86,7 @@
     0 10px 22px -6px oklch(0 0 0 / 0.28);
 }
 
-/* Agent focus ring around active target cards: concentric Apple HIG radius (12px card + 3px outset = 15px). */
+/* Agent focus ring around active target cards: concentric radius (12px card + 3px outset = 15px). */
 .audit-focus-ring {
   border-radius: calc(var(--radius-md) + 3px);
   box-shadow: 0 0 0 1.5px var(--color-board);
@@ -78,11 +98,18 @@
     var(--shadow-lift);
 }
 
-/* Subtle resting card elevation on the Light board; dark board relies on surface elevation + hairline. */
+/* Calibrated multi-layered Attio/Linear card elevation on Light and Dark boards. */
 .audit-board-card {
   box-shadow:
-    0 1px 2px oklch(0 0 0 / 0.04),
-    0 3px 10px -6px oklch(0 0 0 / 0.08);
+    0 1px 1px oklch(0 0 0 / 0.03),
+    0 2px 6px -2px oklch(0 0 0 / 0.06),
+    0 6px 14px -8px oklch(0 0 0 / 0.06);
+}
+
+.audit-board-card:hover {
+  box-shadow:
+    0 1px 2px oklch(0 0 0 / 0.05),
+    0 6px 16px -6px oklch(0 0 0 / 0.10);
 }
 
 :root[data-theme="dark"] .audit-cursor-badge {
@@ -103,6 +130,12 @@
     0 2px 8px -2px oklch(0 0 0 / 0.36);
 }
 
+:root[data-theme="dark"] .audit-board-card:hover {
+  box-shadow:
+    0 1px 0 oklch(1 0 0 / 0.08) inset,
+    0 6px 18px -4px oklch(0 0 0 / 0.52);
+}
+
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme]) .audit-cursor-badge {
     box-shadow:
@@ -120,6 +153,12 @@
     box-shadow:
       0 1px 0 oklch(1 0 0 / 0.05) inset,
       0 2px 8px -2px oklch(0 0 0 / 0.36);
+  }
+
+  :root:not([data-theme]) .audit-board-card:hover {
+    box-shadow:
+      0 1px 0 oklch(1 0 0 / 0.08) inset,
+      0 6px 18px -4px oklch(0 0 0 / 0.52);
   }
 }
 

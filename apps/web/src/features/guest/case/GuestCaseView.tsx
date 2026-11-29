@@ -3,6 +3,7 @@ import { Link, useSearchParams } from 'react-router';
 import { MotionConfig, useReducedMotion } from 'motion/react';
 import type { GuestNotificationKind, PublicCase } from '@arbio/contracts';
 import { useAuth } from '../../../auth/AuthProvider';
+import { Badge } from '../../../components/ui/badge';
 import { Button } from '../../../components/ui/Button';
 import { CasePass, PassField, PassHead, PassSegment, Perforation } from '../../../components/ui/CasePass';
 import { Chip, SimulatedTag } from '../../../components/ui/Chip';
@@ -11,16 +12,20 @@ import { StatusTrack, type TrackStep } from '../../../components/ui/StatusTrack'
 import { useI18n, type I18nContextValue } from '../../../i18n';
 import { cn } from '../../../lib/cn';
 import { formatDate, formatDateTime, formatMoney, formatTime } from '../../../lib/format';
+import type { GuestCaseMediaItem } from '../../../lib/media-types';
 import { categoryLabel, subcategoryLabel } from '../guest-labels';
 import {
   ArrowLeftIcon,
   ChatIcon,
   CheckIcon,
+  ChevronIcon,
   CopyIcon,
   GiftIcon,
   PhoneIcon,
+  TicketIcon,
   WrenchIcon,
 } from '../intake/CategoryIcon';
+import type { LiveTranscriptEntry } from '../voice/call-model';
 import { BrowserCallBar } from './BrowserCallBar';
 import {
   COMPENSATION_CHIP_KEYS,
@@ -32,6 +37,7 @@ import {
   type TrackStepModel,
 } from './case-tracks';
 import { ConversationPanel } from './ConversationPanel';
+import { GuestPhotoGallery } from './GuestPhotoGallery';
 import { OfflineBanner } from './OfflineBanner';
 import { ResolutionFeedbackBar } from './ResolutionFeedbackBar';
 import { StatusHero, summaryText } from './StatusHero';
@@ -120,46 +126,50 @@ function IssuedVoucherTicket({ benefit }: { readonly benefit: PublicCase['benefi
   return (
     <div
       data-voucher-ticket
-      className="mt-3.5 overflow-hidden rounded-2xl border border-success/30 bg-surface-sunken/70 p-4 shadow-xs"
+      className="relative mt-3.5 overflow-hidden rounded-2xl border border-success/30 bg-surface-sunken/65 shadow-raised"
     >
-      <div className="flex items-center justify-between gap-2">
-        <span className="font-code text-[24px] leading-none font-semibold tracking-[-0.025em] text-text tabular-nums">
-          {formatMoney(benefit.value, locale)}
-        </span>
-        <span className="inline-flex items-center rounded-full border border-success/25 bg-success-tint px-2.5 py-0.5 text-xs font-semibold text-success">
-          {t(benefit.kind === 'discount' ? 'guest.track.benefit.kind.discount' : 'guest.track.benefit.kind.coupon')}
-        </span>
-      </div>
-
-      {benefit.code && (
-        <div className="mt-3 flex items-center justify-between gap-2 rounded-xl border border-border bg-surface-raised px-3.5 py-1.5">
-          <span className="min-w-0 truncate font-code text-sm font-semibold tracking-[0.04em] text-text select-all">
-            {benefit.code}
+      <span aria-hidden="true" className="block h-1 w-full bg-success" />
+      <div className="p-4">
+        <div className="flex items-center justify-between gap-2">
+          <span className="font-code text-[26px] leading-none font-semibold tracking-[-0.025em] text-text tabular-nums">
+            {formatMoney(benefit.value, locale)}
           </span>
-          <button
-            type="button"
-            onClick={() => void copyCode()}
-            aria-label={t('guest.track.benefit.code', { code: benefit.code })}
-            className="inline-flex min-h-11 min-w-11 shrink-0 cursor-pointer items-center justify-center gap-1.5 rounded-xl bg-surface-sunken px-2.5 text-xs font-semibold text-accent-text transition-colors duration-150 ease-standard hover:bg-accent hover:text-on-accent motion-reduce:transition-none"
-          >
-            {copied ? <CheckIcon className="size-4 text-success" /> : <CopyIcon className="size-4" />}
-            {copied && <span role="status" className="sr-only">{t('guest.track.state.done')}</span>}
-          </button>
+          <Badge variant="success" className="font-semibold">
+            {t(benefit.kind === 'discount' ? 'guest.track.benefit.kind.discount' : 'guest.track.benefit.kind.coupon')}
+          </Badge>
         </div>
-      )}
 
-      {(benefit.expiresAt || benefit.simulated) && (
-        <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2 text-xs text-text-muted">
-          {benefit.expiresAt && <span>{t('guest.track.benefit.expires', { date: formatDate(benefit.expiresAt, locale) })}</span>}
-          {benefit.simulated && <SimulatedTag>{t('guest.simulated')}</SimulatedTag>}
-        </div>
-      )}
+        {benefit.code && (
+          <div className="mt-3 flex items-center justify-between gap-2 rounded-xl border border-dashed border-border-strong bg-surface-raised py-1.5 pr-1.5 pl-3.5 shadow-2xs">
+            <span className="min-w-0 truncate font-code text-sm font-semibold tracking-[0.06em] text-text select-all">
+              {benefit.code}
+            </span>
+            <button
+              type="button"
+              onClick={() => void copyCode()}
+              aria-label={t('guest.track.benefit.code', { code: benefit.code })}
+              className="inline-flex min-h-11 min-w-11 shrink-0 cursor-pointer items-center justify-center gap-1.5 rounded-xl bg-surface-sunken px-2.5 text-xs font-semibold text-accent-text transition-colors duration-150 ease-standard hover:bg-accent hover:text-on-accent motion-reduce:transition-none"
+            >
+              {copied ? <CheckIcon className="size-4 text-success" /> : <CopyIcon className="size-4" />}
+              {copied && <span role="status" className="sr-only">{t('guest.track.benefit.copied')}</span>}
+            </button>
+          </div>
+        )}
+
+        {(benefit.expiresAt || benefit.simulated) && (
+          <div className="mt-3 flex flex-wrap items-center justify-between gap-2 border-t border-border/70 pt-2.5 text-xs text-text-muted">
+            {benefit.expiresAt && <span>{t('guest.track.benefit.expires', { date: formatDate(benefit.expiresAt, locale) })}</span>}
+            {benefit.simulated && <SimulatedTag>{t('guest.simulated')}</SimulatedTag>}
+          </div>
+        )}
+      </div>
     </div>
   );
 }
 
 interface CaseSummaryPassProps {
   readonly publicCase: PublicCase;
+  readonly photos: readonly GuestCaseMediaItem[];
   readonly clockOffsetMs: number;
   readonly latestNotification: GuestNotificationKind | null;
   readonly onRefresh: () => void;
@@ -169,6 +179,7 @@ interface CaseSummaryPassProps {
 
 function CaseSummaryPass({
   publicCase,
+  photos,
   clockOffsetMs,
   latestNotification,
   onRefresh,
@@ -229,9 +240,17 @@ function CaseSummaryPass({
 
   return (
     <CasePass label={t('guest.pass.label')} reveal>
-      <PassHead title={passTitle} meta={publicCase.reference} />
+      <PassHead
+        title={
+          <span className="inline-flex min-w-0 items-center gap-2">
+            <TicketIcon className="size-4 shrink-0 text-accent-text" />
+            <span className="truncate">{passTitle}</span>
+          </span>
+        }
+        meta={publicCase.reference}
+      />
 
-      <PassSegment className="px-5 py-3.5 sm:px-6 sm:py-4">
+      <PassSegment className="px-4 py-3 sm:px-6 sm:py-4">
         <StatusHero
           publicCase={publicCase}
           clockOffsetMs={clockOffsetMs}
@@ -247,11 +266,16 @@ function CaseSummaryPass({
 
       <Perforation />
 
-      <PassSegment className="px-5 py-4 sm:px-6">
+      <PassSegment className="px-4 py-4 sm:px-6">
         <StatusTrack
           title={
             <span className="inline-flex items-center gap-2">
-              <WrenchIcon className="size-4 shrink-0 text-accent-text" />
+              <span
+                aria-hidden="true"
+                className="inline-flex size-6 shrink-0 items-center justify-center rounded-lg bg-surface-sunken text-accent-text"
+              >
+                <WrenchIcon className="size-3.5" />
+              </span>
               {t('guest.track.repair')}
             </span>
           }
@@ -264,11 +288,16 @@ function CaseSummaryPass({
 
       <Perforation />
 
-      <PassSegment className="px-5 py-4 sm:px-6">
+      <PassSegment className="px-4 py-4 sm:px-6">
         <StatusTrack
           title={
             <span className="inline-flex items-center gap-2">
-              <GiftIcon className="size-4 shrink-0 text-accent-text" />
+              <span
+                aria-hidden="true"
+                className="inline-flex size-6 shrink-0 items-center justify-center rounded-lg bg-surface-sunken text-agent-compensation-text"
+              >
+                <GiftIcon className="size-3.5" />
+              </span>
               {t('guest.track.compensation')}
             </span>
           }
@@ -284,10 +313,19 @@ function CaseSummaryPass({
         ))}
       </PassSegment>
 
+      {photos.length > 0 && (
+        <>
+          <Perforation />
+          <PassSegment className="px-4 py-4 sm:px-6">
+            <GuestPhotoGallery api={apiClient} photos={photos} />
+          </PassSegment>
+        </>
+      )}
+
       {showActions && (
         <>
           <Perforation />
-          <PassSegment className="flex flex-col gap-3 px-5 py-4 sm:px-6">
+          <PassSegment className="flex flex-col gap-3 px-4 py-4 sm:px-6">
             <ResolutionFeedbackBar api={apiClient} publicCase={publicCase} onCase={onCase} />
             {showTalk && (
               <div ref={talkRef}>
@@ -306,15 +344,21 @@ function CaseSummaryPass({
 
       <Perforation />
 
-      <PassSegment className="bg-surface-sunken/35 px-5 py-4 sm:px-6">
+      <PassSegment className="bg-surface-sunken/35 px-4 py-3.5 sm:px-6 sm:py-4">
         <button
           type="button"
           aria-expanded={detailsOpen}
           aria-controls="guest-pass-details"
           onClick={() => setDetailsOpen((open) => !open)}
-          className="inline-flex min-h-11 cursor-pointer items-center gap-2 text-sm font-semibold text-accent-text hover:opacity-85 min-[1100px]:hidden"
+          className="inline-flex min-h-11 w-full cursor-pointer items-center justify-between gap-2 text-sm font-semibold text-accent-text hover:opacity-85 min-[1100px]:hidden"
         >
-          {t(detailsOpen ? 'guest.pass.details_hide' : 'guest.pass.details_show')}
+          <span>{t(detailsOpen ? 'guest.pass.details_hide' : 'guest.pass.details_show')}</span>
+          <ChevronIcon
+            className={cn(
+              'size-4 transition-transform duration-150 ease-standard motion-reduce:transition-none',
+              detailsOpen ? '-rotate-90' : 'rotate-90',
+            )}
+          />
         </button>
         <div id="guest-pass-details" className={cn(detailsOpen ? 'mt-3 block' : 'hidden', 'min-[1100px]:mt-0 min-[1100px]:block')}>
           <dl className="grid grid-cols-1 gap-y-3.5 min-[420px]:grid-cols-2 min-[420px]:gap-x-4">
@@ -331,7 +375,7 @@ function CaseSummaryPass({
   );
 }
 
-/** /guest/case/:id — live status hero, the two tracks, guest actions, Browser Call & Concierge chat. */
+/** /guest/case/:id — live Concierge chat, Browser Call, and sticky luxury Case Pass tracker. */
 export function GuestCaseView({ caseId }: { readonly caseId: string }) {
   const { apiClient, supabase } = useAuth();
   const i18n = useI18n();
@@ -341,15 +385,33 @@ export function GuestCaseView({ caseId }: { readonly caseId: string }) {
   const online = useOnlineStatus();
   const voiceRequested = searchParams.get('channel') === 'voice';
   const [callBarOpen, setCallBarOpen] = useState(() => voiceRequested);
+  const [photos, setPhotos] = useState<readonly GuestCaseMediaItem[]>([]);
+  const [photoTick, setPhotoTick] = useState(0);
+  const [liveTranscript, setLiveTranscript] = useState<readonly LiveTranscriptEntry[]>([]);
   const reduceMotion = useReducedMotion();
   const chatRef = useRef<HTMLDivElement | null>(null);
+
+  const readyCaseVersion = load.status === 'ready' ? load.publicCase.version : null;
+  const readyTimelineCount = load.status === 'ready' ? (load.publicCase.timeline?.length ?? 0) : 0;
+
+  useEffect(() => {
+    if (readyCaseVersion === null) return;
+    const controller = new AbortController();
+    apiClient
+      .listGuestCaseMedia(caseId, controller.signal)
+      .then((res) => setPhotos(res.photos))
+      .catch(() => {
+        // Keep last loaded thumbnails if media list fails transiently; case view stays usable.
+      });
+    return () => controller.abort();
+  }, [apiClient, caseId, readyCaseVersion, readyTimelineCount, photoTick]);
 
   const back = (
     <Link
       to="/guest"
-      className="inline-flex min-h-11 min-w-0 items-center gap-1.5 rounded-full bg-surface-sunken/80 px-3.5 text-sm font-medium text-accent-text transition-colors duration-150 ease-standard hover:bg-surface-sunken motion-reduce:transition-none"
+      className="inline-flex min-h-11 min-w-0 items-center gap-1.5 rounded-xl border border-border/80 bg-surface-sunken/70 px-3 text-[13px] font-semibold text-text transition-colors duration-150 ease-standard hover:border-border-strong hover:bg-surface-sunken motion-reduce:transition-none sm:px-3.5 sm:text-sm"
     >
-      <ArrowLeftIcon className="size-4 shrink-0" />
+      <ArrowLeftIcon className="size-4 shrink-0 text-text-muted" />
       <span className="truncate">{t('guest.case.back_to_portal')}</span>
     </Link>
   );
@@ -428,29 +490,31 @@ export function GuestCaseView({ caseId }: { readonly caseId: string }) {
     cn(
       'inline-flex min-h-11 min-w-0 cursor-pointer items-center justify-center gap-1.5 rounded-full px-3 text-center text-[13px] leading-tight font-semibold tracking-[-0.01em] transition-[background-color,color,box-shadow] duration-150 ease-standard motion-reduce:transition-none min-[1100px]:px-4 min-[1100px]:text-sm',
       active
-        ? 'bg-segmented-active text-text shadow-xs'
+        ? 'bg-segmented-active text-text shadow-xs ring-1 ring-border/60'
         : 'text-text-muted hover:text-text',
     );
+
+  const isLive = !offline && feedStatus === 'live';
 
   return (
     <MotionConfig reducedMotion="user">
       <div className="mx-auto flex w-full max-w-[1200px] flex-col gap-2.5 min-[1100px]:gap-4">
-        {/* Compact Apple context bar: back + live status on row 1, Chat | Browser Call segmented control on row 2 on mobile so StatusHero fits inside 390x844 (UX-AC01). */}
+        {/* Compact luxury context strip: stays tight on mobile so StatusHero fits cleanly inside 390x844 (UX-AC01). */}
         <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-border/90 bg-surface-raised px-3 py-2 shadow-raised sm:px-4 sm:py-2.5 min-[1100px]:gap-3">
           <div className="flex min-w-0 flex-[1_1_0%] items-center gap-2.5 min-[1100px]:flex-initial">
             {back}
             <span aria-hidden="true" className="hidden h-5 w-px bg-border min-[1100px]:inline-block" />
             <div className="hidden min-w-0 items-center gap-2 min-[1100px]:flex">
-              <span className="rounded-full border border-border bg-surface-sunken px-2.5 py-0.5 font-code text-xs font-medium text-text tabular-nums">
+              <Badge variant="default" className="px-2.5 py-0.5 font-code text-xs font-semibold text-text tabular-nums">
                 {publicCase.reference}
-              </span>
+              </Badge>
               <span className="truncate text-sm font-medium text-text-muted">
                 {categoryLabel(i18n, publicCase.category) ?? publicCase.category}
               </span>
             </div>
           </div>
 
-          {/* Apple Segmented Control: Chat | Browser Call (never truncates in EN/ES/DE at 360px/390px). */}
+          {/* Segmented Control: Chat | Call in browser (never truncates in EN/ES/DE at 360px/390px). */}
           <div
             role="group"
             aria-label={t('guest.intake.step.channel')}
@@ -467,10 +531,13 @@ export function GuestCaseView({ caseId }: { readonly caseId: string }) {
             </button>
           </div>
 
-          {/* Live Feed Status Pill */}
+          {/* Live emerald connection badge */}
           <p
             className={cn(
-              'inline-flex max-w-[50%] min-w-0 items-center gap-2 rounded-full border border-border/80 bg-surface-sunken/80 px-3 py-1.5 text-xs font-medium text-text-muted min-[1100px]:max-w-none',
+              'inline-flex max-w-[50%] min-w-0 items-center gap-2 rounded-full border px-3 py-1.5 text-xs font-medium min-[1100px]:max-w-none',
+              isLive
+                ? 'border-success/25 bg-success-tint text-success'
+                : 'border-border/80 bg-surface-sunken/80 text-text-muted',
               // The offline banner already states the reconnecting status on mobile; keep the bar compact.
               offline && 'max-[1099px]:hidden',
             )}
@@ -478,12 +545,12 @@ export function GuestCaseView({ caseId }: { readonly caseId: string }) {
             data-feed-status={offline ? 'offline' : feedStatus}
           >
             <span className="relative flex size-2 shrink-0" aria-hidden="true">
-              {!offline && feedStatus === 'live' && (
+              {isLive && (
                 <span className="absolute inline-flex size-full animate-ping rounded-full bg-success opacity-55 motion-reduce:hidden" />
               )}
               <span
                 className={
-                  !offline && feedStatus === 'live'
+                  isLive
                     ? 'relative inline-flex size-2 rounded-full bg-success'
                     : 'relative inline-flex size-2 rounded-full border border-border-strong'
                 }
@@ -495,30 +562,45 @@ export function GuestCaseView({ caseId }: { readonly caseId: string }) {
 
         {offline && <OfflineBanner syncedAt={syncedAt} onRefresh={refresh} />}
 
-        {/* Desktop: iMessage chat left, sticky 396px Apple Order-Tracker sheet right. Mobile: Case Summary (StatusHero first) stacked cleanly above the always-visible chat. */}
+        {/* Desktop: Concierge chat left, sticky 396px Case Pass right. Mobile: Case Pass (StatusHero) above always-visible chat. */}
         <div className="grid items-start gap-4 min-[1100px]:grid-cols-[minmax(0,1fr)_396px] min-[1100px]:gap-6">
           <div ref={chatRef} className="min-w-0 scroll-mt-3">
             <ConversationPanel
               key={conversationId}
               api={apiClient}
+              caseId={publicCase.id}
               conversationId={conversationId}
               messages={publicCase.messages}
               humanInControl={publicCase.humanInControl}
+              existingPhotoCount={photos.length}
+              liveTranscript={liveTranscript}
               waitingStatus={waitingLine}
               activeProcessing={activeProcessing}
               emptyNotice={emptyNotice}
               callBar={
                 callBarOpen ? (
-                  <BrowserCallBar api={apiClient} conversationId={conversationId} onClose={() => setCallBarOpen(false)} />
+                  <BrowserCallBar
+                    api={apiClient}
+                    conversationId={conversationId}
+                    onClose={() => {
+                      setCallBarOpen(false);
+                      setLiveTranscript([]);
+                      refresh();
+                    }}
+                    onLiveTranscriptChange={setLiveTranscript}
+                    onFinalTranscript={refresh}
+                  />
                 ) : null
               }
               onSent={refresh}
+              onPhotosUploaded={() => setPhotoTick((n) => n + 1)}
             />
           </div>
 
-          <div className="order-first min-w-0 min-[1100px]:sticky min-[1100px]:top-6 min-[1100px]:order-none">
+          <div className="order-first min-w-0 min-[1100px]:sticky min-[1100px]:top-22 min-[1100px]:order-none">
             <CaseSummaryPass
               publicCase={publicCase}
+              photos={photos}
               clockOffsetMs={clockOffsetMs}
               latestNotification={latestNotification}
               onRefresh={refresh}

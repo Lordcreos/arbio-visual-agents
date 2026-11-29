@@ -1,9 +1,10 @@
 import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { SaveIntakeDraftResponse, SubmitIntakeResponse } from '@arbio/contracts';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { I18nProvider } from '../../../i18n';
 import { ApiClientError } from '../../../lib/api-client';
+import { MAX_PHOTO_BYTES, MultipartUploadResponse } from '../../../lib/media-types';
 import { buildApi, buildCatalog, buildReservation, IDS } from '../__tests__/fixtures';
 import { IntakeFlow } from './IntakeFlow';
 
@@ -154,5 +155,172 @@ describe('IntakeFlow (WP-P2)', () => {
 
     await user.click(screen.getByRole('button', { name: 'Hide pass details' }));
     await waitFor(() => expect(screen.getByRole('button', { name: 'Show pass details' })).toHaveAttribute('aria-expanded', 'false'));
+  });
+
+  describe('Check step photo attachments', () => {
+    const originalCreateObjectUrl = URL.createObjectURL;
+    const originalRevokeObjectUrl = URL.revokeObjectURL;
+    let blobSeq = 0;
+
+    beforeEach(() => {
+      blobSeq = 0;
+      Object.defineProperty(URL, 'createObjectURL', {
+        writable: true,
+        configurable: true,
+        value: vi.fn(() => `blob:mock-preview-${++blobSeq}`),
+      });
+      Object.defineProperty(URL, 'revokeObjectURL', {
+        writable: true,
+        configurable: true,
+        value: vi.fn(),
+      });
+    });
+
+    afterEach(() => {
+      Object.defineProperty(URL, 'createObjectURL', {
+        writable: true,
+        configurable: true,
+        value: originalCreateObjectUrl,
+      });
+      Object.defineProperty(URL, 'revokeObjectURL', {
+        writable: true,
+        configurable: true,
+        value: originalRevokeObjectUrl,
+      });
+    });
+
+    const uploadSuccess = MultipartUploadResponse.parse({
+      attachments: [
+        {
+          attachmentId: '11111111-1111-4111-8111-111111111111',
+          targetType: 'intake',
+          targetId: IDS.intake,
+          messageId: null,
+          status: 'finalized',
+          mimeType: 'image/jpeg',
+          byteSize: 2048,
+          sha256: 'a'.repeat(64),
+          exifStripped: true,
+          createdAt: '2026-11-28T10:00:00.000Z',
+        },
+      ],
+      evidenceIds: ['22222222-2222-4222-8222-222222222222'],
+      replayed: false,
+    });
+
+    async function goToCheckStep(user: ReturnType<typeof userEvent.setup>) {
+      await user.click(screen.getByRole('button', { name: /Apartment & equipment/ }));
+      await user.click(screen.getByRole('button', { name: /No hot water/ }));
+      await user.click(screen.getByRole('button', { name: 'Continue' }));
+      expect(screen.getByRole('heading', { level: 1, name: 'Check your pass' })).toBeInTheDocument();
+    }
+
+    function getPhotoFileInput(): HTMLInputElement {
+      const input = document.querySelector<HTMLInputElement>('input[type="file"][aria-label="Add photos"]');
+      if (!input) throw new Error('Expected photo file input');
+      return input;
+    }
+
+    it('shows preview thumbnail, allows removing before sending, and uploads kept photo after saveIntakeDraft before Channel step', async () => {
+      const user = userEvent.setup();
+      const callOrder: string[] = [];
+      const saveIntakeDraft = vi.fn().mockImplementation(async () => {
+        callOrder.push('saveIntakeDraft');
+        return savedDraft;
+      });
+      const uploadGuestMedia = vi.fn().mockImplementation(async () => {
+        callOrder.push('uploadGuestMedia');
+        return uploadSuccess;
+      });
+
+      renderFlow({ saveIntakeDraft, uploadGuestMedia });
+      await goToCheckStep(user);
+
+      const firstPhoto = new File([new Uint8Array([0xff, 0xd8, 0xff])], 'discard.jpg', { type: 'image/jpeg' });
+      const keptPhoto = new File([new Uint8Array([0xff, 0xd8, 0xff])], 'leak.jpg', { type: 'image/jpeg' });
+
+      await user.upload(getPhotoFileInput(), firstPhoto);
+      const firstImg = screen.getByRole('img', { name: 'discard.jpg' });
+      expect(firstImg).toHaveAttribute('src', 'blob:mock-preview-1');
+
+      // Remove before sending
+      await user.click(screen.getByRole('button', { name: 'Remove discard.jpg' }));
+      expect(screen.queryByRole('img', { name: 'discard.jpg' })).not.toBeInTheDocument();
+      expect(uploadGuestMedia).not.toHaveBeenCalled();
+
+      // Attach kept photo and confirm
+      await user.upload(getPhotoFileInput(), keptPhoto);
+      const keptImg = screen.getByRole('img', { name: 'leak.jpg' });
+      expect(keptImg).toHaveAttribute('src', 'blob:mock-preview-2');
+
+      await user.click(screen.getByRole('button', { name: 'Looks right' }));
+      await screen.findByRole('heading', { level: 1, name: 'How do you want to continue?' });
+
+      expect(callOrder).toEqual(['saveIntakeDraft', 'uploadGuestMedia']);
+      expect(uploadGuestMedia).toHaveBeenCalledTimes(1);
+      expect(uploadGuestMedia).toHaveBeenCalledWith(
+        expect.objectContaining({
+          targetType: 'intake',
+          files: [keptPhoto],
+        }),
+      );
+    });
+
+    it('rejects oversized (>8 MB) and wrong-type (SVG) files with an honest alert without uploading', async () => {
+      const user = userEvent.setup({ applyAccept: false });
+      const uploadGuestMedia = vi.fn();
+      renderFlow({ uploadGuestMedia });
+      await goToCheckStep(user);
+
+      const oversized = new File(['x'], 'huge.jpg', { type: 'image/jpeg' });
+      Object.defineProperty(oversized, 'size', { value: MAX_PHOTO_BYTES + 1, configurable: true });
+      await user.upload(getPhotoFileInput(), oversized);
+
+      expect(screen.getByRole('alert')).toHaveTextContent('larger than 8 MB');
+      expect(screen.queryByRole('img', { name: 'huge.jpg' })).not.toBeInTheDocument();
+
+      const svg = new File(['<svg></svg>'], 'diagram.svg', { type: 'image/svg+xml' });
+      await user.upload(getPhotoFileInput(), svg);
+
+      expect(screen.getByRole('alert')).toHaveTextContent('Unsupported file type');
+      expect(uploadGuestMedia).not.toHaveBeenCalled();
+    });
+
+    it('stays on Check step with an honest error on upload failure and retries with the same clientUploadId', async () => {
+      const user = userEvent.setup();
+      const saveIntakeDraft = vi.fn().mockResolvedValue(savedDraft);
+      const uploadGuestMedia = vi
+        .fn()
+        .mockRejectedValueOnce(
+          new ApiClientError({
+            status: 503,
+            code: 'upstream_failed',
+            messageKey: 'errors.upstream_failed',
+            detail: 'Storage unavailable',
+          }),
+        )
+        .mockResolvedValueOnce(uploadSuccess);
+
+      renderFlow({ saveIntakeDraft, uploadGuestMedia });
+      await goToCheckStep(user);
+
+      const photo = new File([new Uint8Array([0xff, 0xd8, 0xff])], 'boiler.jpg', { type: 'image/jpeg' });
+      await user.upload(getPhotoFileInput(), photo);
+
+      await user.click(screen.getByRole('button', { name: 'Looks right' }));
+
+      expect(await screen.findByRole('alert')).toHaveTextContent('temporarily unavailable');
+      expect(screen.getByRole('heading', { level: 1, name: 'Check your pass' })).toBeInTheDocument();
+      expect(screen.getByRole('button', { name: 'Retry boiler.jpg' })).toBeInTheDocument();
+
+      // Retry by confirming again — reuses same clientUploadId and advances to Channel step
+      await user.click(screen.getByRole('button', { name: 'Looks right' }));
+      await screen.findByRole('heading', { level: 1, name: 'How do you want to continue?' });
+
+      expect(uploadGuestMedia).toHaveBeenCalledTimes(2);
+      const firstUploadId = (uploadGuestMedia.mock.calls[0]?.[0] as { clientUploadId: string }).clientUploadId;
+      const secondUploadId = (uploadGuestMedia.mock.calls[1]?.[0] as { clientUploadId: string }).clientUploadId;
+      expect(firstUploadId).toBe(secondUploadId);
+    });
   });
 });

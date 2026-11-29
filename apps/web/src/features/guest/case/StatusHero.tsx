@@ -54,8 +54,8 @@ export interface StatusHeroProps {
 }
 
 /**
- * Apple Order-Tracker StatusHero (GUEST_STATUS_UX §3.3): what is happening now, who has it,
- * the last real step with its time, and when we will write next.
+ * Luxury Concierge StatusHero (GUEST_STATUS_UX §3.3): what is happening right now, who owns it,
+ * the last real persisted step with its timestamp, and when we will write next.
  */
 export function StatusHero({
   publicCase,
@@ -96,7 +96,10 @@ export function StatusHero({
   return (
     <section aria-labelledby="status-hero-label" data-status-hero data-status={publicCase.status}>
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <p id="status-hero-label" className="text-xs font-semibold text-text-muted">
+        <p
+          id="status-hero-label"
+          className="text-[11.5px] font-semibold tracking-[0.045em] text-text-muted uppercase"
+        >
           {t('guest.hero.label')}
         </p>
         <span className="flex flex-wrap items-center gap-1.5">
@@ -114,7 +117,7 @@ export function StatusHero({
                 exit={reduceMotion ? { opacity: 0, transition: TRANSITION_INSTANT } : { scale: 0.9, opacity: 0, transition: TRANSITION_EXIT }}
                 transition={reduceMotion ? TRANSITION_INSTANT : SPRING_SETTLE}
                 onClick={handleSeen}
-                className="relative inline-flex h-7 cursor-pointer items-center rounded-full border border-border-strong bg-surface-raised px-3 text-xs font-semibold text-text transition-colors duration-150 hover:bg-surface-sunken before:absolute before:-inset-y-2 before:inset-x-0 before:content-['']"
+                className="relative inline-flex h-7 cursor-pointer items-center rounded-full border border-border-strong bg-surface-raised px-3 text-xs font-semibold text-text shadow-2xs transition-colors duration-150 hover:bg-surface-sunken before:absolute before:-inset-y-2 before:inset-x-0 before:content-['']"
               >
                 {t('guest.seen')}
               </motion.button>
@@ -126,7 +129,7 @@ export function StatusHero({
       <h3
         ref={ref}
         tabIndex={-1}
-        className="mt-2 text-[17px] leading-[1.32] font-semibold tracking-[-0.015em] text-pretty break-words text-text outline-none focus-visible:ring-2 focus-visible:ring-focus sm:text-[18px]"
+        className="mt-2 font-display text-[22px] leading-[1.2] font-normal tracking-[-0.01em] text-pretty break-words text-text outline-none focus-visible:ring-2 focus-visible:ring-focus sm:text-[24px]"
       >
         {sentence}
       </h3>
@@ -137,7 +140,7 @@ export function StatusHero({
         </Button>
       )}
 
-      <dl className="mt-3 divide-y divide-border/70 rounded-xl border border-border/75 bg-surface-sunken/70 px-3.5 py-2">
+      <dl className="mt-2.5 divide-y divide-border/75 rounded-xl border border-border/80 bg-surface-sunken/55 px-3.5 py-1.5">
         <div className="flex flex-wrap items-baseline gap-x-3 gap-y-0.5 py-1.5">
           <dt className="w-24 shrink-0 text-xs font-medium text-text-muted">{t('guest.hero.owner_label')}</dt>
           <dd className="flex min-w-0 flex-1 items-center gap-2 text-[13px] font-medium text-text">

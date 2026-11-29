@@ -1,7 +1,7 @@
 import { Button } from '../../../components/ui/Button';
 import { useI18n } from '../../../i18n';
 import { formatTime } from '../../../lib/format';
-import { AlertIcon } from '../intake/CategoryIcon';
+import { RefreshIcon, WifiOffIcon } from '../intake/CategoryIcon';
 
 export interface OfflineBannerProps {
   /** Client time of the last good snapshot. */
@@ -21,11 +21,12 @@ export function OfflineBanner({ syncedAt, onRefresh }: OfflineBannerProps) {
       data-offline-banner
       className="flex items-center justify-between gap-3 rounded-2xl bg-blocked px-3.5 py-2.5 text-on-blocked shadow-raised sm:px-4 sm:py-3"
     >
-      <p className="flex min-w-0 items-start gap-2 text-[13px] leading-snug font-medium sm:items-center sm:text-sm">
-        <AlertIcon className="mt-0.5 size-4 shrink-0 sm:mt-0" />
+      <p className="flex min-w-0 items-start gap-2.5 text-[13px] leading-snug font-medium sm:items-center sm:text-sm">
+        <WifiOffIcon className="mt-0.5 size-4 shrink-0 opacity-85 sm:mt-0" />
         <span>{t('guest.offline.banner', { time: formatTime(syncedAt, locale) })}</span>
       </p>
       <Button size="sm" variant="secondary" onClick={onRefresh} className="shrink-0">
+        <RefreshIcon className="size-3.5" />
         {t('guest.offline.refresh')}
       </Button>
     </div>

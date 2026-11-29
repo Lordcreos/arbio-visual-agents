@@ -68,6 +68,7 @@ export const guestStatusEn = {
   'guest.timeline.service_requested': "Visit requested",
   'guest.updates.case_created': "Case registered",
   'guest.updates.intake_submitted': "Your report was received",
+  'guest.updates.photos_received': "Photos received ({{count}})",
   'guest.updates.escalated_to_team': "Passed to a person on our team",
   'guest.updates.human_takeover_started': "A person from Arbio joined the chat",
   'guest.updates.human_takeover_ended': "The Concierge assistant is back in the chat",

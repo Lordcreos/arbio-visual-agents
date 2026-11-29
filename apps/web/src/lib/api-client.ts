@@ -54,6 +54,21 @@ import {
   type ReviewDecisionInput as ReviewDecisionInputType,
 } from '@arbio/contracts';
 import { z } from 'zod';
+import {
+  CreateMediaUploadRequest,
+  CreateMediaUploadResponse,
+  FinalizeMediaUploadResponse,
+  GuestCaseMediaListResponse,
+  MediaSignedUrlResponse,
+  MultipartUploadResponse,
+  type CreateMediaUploadRequest as CreateMediaUploadRequestType,
+  type CreateMediaUploadResponse as CreateMediaUploadResponseType,
+  type FinalizeMediaUploadResponse as FinalizeMediaUploadResponseType,
+  type GuestCaseMediaListResponse as GuestCaseMediaListResponseType,
+  type MediaSignedUrlResponse as MediaSignedUrlResponseType,
+  type MediaTargetType,
+  type MultipartUploadResponse as MultipartUploadResponseType,
+} from './media-types';
 
 export type MeResponseType = z.infer<typeof MeResponse>;
 export type GuestReservationsResponseType = z.infer<typeof GuestReservationsResponse>;
@@ -74,16 +89,32 @@ export type ServiceAcceptanceRequestType = z.infer<typeof ServiceAcceptanceReque
 export type MarkCaseSeenRequestType = z.infer<typeof MarkCaseSeenRequest>;
 export type MarkCaseSeenResponseType = z.infer<typeof MarkCaseSeenResponse>;
 export type {
+  CreateMediaUploadRequestType,
+  CreateMediaUploadResponseType,
+  FinalizeMediaUploadResponseType,
+  GuestCaseMediaListResponseType,
   GuestRequestHumanRequestType,
   GuestRequestHumanResponseType,
   GuestResolutionFeedbackRequestType,
   GuestResolutionFeedbackResponseType,
   GuestUpdatesResponseType,
+  MediaSignedUrlResponseType,
+  MultipartUploadResponseType,
   OtpRequestBodyType,
   OtpRequestResponseType,
   OtpVerifyBodyType,
   OtpVerifyResponseType,
 };
+
+export interface UploadGuestMediaParams {
+  readonly targetType: MediaTargetType;
+  readonly targetId: string;
+  readonly messageId?: string | null;
+  readonly clientUploadId: string;
+  readonly files: readonly File[];
+  readonly onProgress?: (percent: number) => void;
+  readonly signal?: AbortSignal;
+}
 
 export type ApiErrorCode = ApiErrorPayload['error']['code'];
 
@@ -269,6 +300,31 @@ export interface ApiClient {
     conversationId: string,
     signal?: AbortSignal,
   ) => Promise<VoiceSessionResponseType>;
+  createReservationVoiceSession: (
+    reservationId: string,
+    signal?: AbortSignal,
+  ) => Promise<VoiceSessionResponseType>;
+  createGuestMediaUpload: (
+    body: CreateMediaUploadRequestType,
+    signal?: AbortSignal,
+  ) => Promise<CreateMediaUploadResponseType>;
+  finalizeGuestMediaUpload: (
+    attachmentId: string,
+    signal?: AbortSignal,
+  ) => Promise<FinalizeMediaUploadResponseType>;
+  uploadGuestMedia: (params: UploadGuestMediaParams) => Promise<MultipartUploadResponseType>;
+  getGuestMediaReadUrl: (
+    attachmentId: string,
+    signal?: AbortSignal,
+  ) => Promise<MediaSignedUrlResponseType>;
+  listGuestCaseMedia: (
+    caseId: string,
+    signal?: AbortSignal,
+  ) => Promise<GuestCaseMediaListResponseType>;
+  getAuditMediaReadUrl: (
+    attachmentId: string,
+    signal?: AbortSignal,
+  ) => Promise<MediaSignedUrlResponseType>;
   getAuditBoard: (signal?: AbortSignal) => Promise<AuditBoardResponseType>;
   getAuditCase: (caseId: string, signal?: AbortSignal) => Promise<AuditCaseResponseType>;
   getAuditEvents: (afterSeq: number, signal?: AbortSignal) => Promise<EventsPageResponseType>;
@@ -534,6 +590,254 @@ export function createApiClient(config: ApiClientConfig): ApiClient {
         method: HTTP_METHOD.POST,
         path: `/api/guest/conversations/${encodeSegment(conversationId)}/voice-session`,
         responseSchema: VoiceSessionResponse,
+        signal,
+      }),
+
+    createReservationVoiceSession: (reservationId, signal) =>
+      request({
+        method: HTTP_METHOD.POST,
+        path: `/api/guest/reservations/${encodeSegment(reservationId)}/voice-session`,
+        responseSchema: VoiceSessionResponse,
+        signal,
+      }),
+
+    createGuestMediaUpload: (body, signal) =>
+      request({
+        method: HTTP_METHOD.POST,
+        path: '/api/guest/media/uploads',
+        body: CreateMediaUploadRequest.parse(body),
+        responseSchema: CreateMediaUploadResponse,
+        signal,
+      }),
+
+    finalizeGuestMediaUpload: (attachmentId, signal) =>
+      request({
+        method: HTTP_METHOD.POST,
+        path: `/api/guest/media/uploads/${encodeSegment(attachmentId)}/finalize`,
+        responseSchema: FinalizeMediaUploadResponse,
+        signal,
+      }),
+
+    uploadGuestMedia: async (params) => {
+      const token = await config.getAccessToken();
+      if (!token) {
+        throw new ApiClientError({
+          status: 401,
+          code: 'unauthorized',
+          messageKey: 'errors.unauthorized',
+          detail: 'Missing access token',
+        });
+      }
+
+      const formData = new FormData();
+      formData.append('targetType', params.targetType);
+      formData.append('targetId', params.targetId);
+      if (params.messageId) {
+        formData.append('messageId', params.messageId);
+      }
+      formData.append('clientUploadId', params.clientUploadId);
+      for (const file of params.files) {
+        formData.append('photos', file, file.name);
+      }
+
+      const uploadUrl = `${baseUrl}/api/guest/media/upload`;
+
+      // Use XMLHttpRequest in browser runtime when no custom fetchImpl is injected so we emit real
+      // per-file upload progress percentages (0-100%). Fall back to fetchImpl in unit tests.
+      const useXhr =
+        config.fetchImpl === undefined &&
+        typeof XMLHttpRequest !== 'undefined' &&
+        params.onProgress !== undefined;
+
+      if (useXhr) {
+        return new Promise<MultipartUploadResponseType>((resolve, reject) => {
+          const xhr = new XMLHttpRequest();
+          const onAbort = () => xhr.abort();
+          if (params.signal) {
+            if (params.signal.aborted) {
+              reject(new DOMException('Aborted', 'AbortError'));
+              return;
+            }
+            params.signal.addEventListener('abort', onAbort, { once: true });
+          }
+
+          const cleanup = () => {
+            params.signal?.removeEventListener('abort', onAbort);
+          };
+
+          xhr.open('POST', uploadUrl, true);
+          xhr.setRequestHeader('Accept', 'application/json');
+          xhr.setRequestHeader('Authorization', `Bearer ${token}`);
+
+          xhr.upload.onprogress = (ev) => {
+            if (ev.lengthComputable && ev.total > 0) {
+              params.onProgress?.(Math.min(99, Math.round((ev.loaded / ev.total) * 100)));
+            }
+          };
+
+          xhr.onabort = () => {
+            cleanup();
+            reject(new DOMException('Aborted', 'AbortError'));
+          };
+
+          xhr.onerror = () => {
+            cleanup();
+            reject(
+              new ApiClientError({
+                status: 0,
+                code: 'upstream_failed',
+                messageKey: 'errors.network',
+                detail: 'Network error during photo upload',
+              }),
+            );
+          };
+
+          xhr.onload = () => {
+            cleanup();
+            let rawJson: unknown = null;
+            try {
+              rawJson = JSON.parse(xhr.responseText);
+            } catch {
+              rawJson = null;
+            }
+            if (xhr.status < 200 || xhr.status >= 300) {
+              const retryHeader = xhr.getResponseHeader('retry-after');
+              const retryAfter =
+                retryHeader && Number.isFinite(Number.parseInt(retryHeader, 10))
+                  ? Number.parseInt(retryHeader, 10)
+                  : null;
+              const parsedError = ApiError.safeParse(rawJson);
+              if (parsedError.success) {
+                reject(
+                  new ApiClientError({
+                    status: xhr.status,
+                    code: parsedError.data.error.code,
+                    messageKey: parsedError.data.error.messageKey,
+                    detail: parsedError.data.error.detail,
+                    currentVersion: parsedError.data.error.currentVersion ?? null,
+                    retryAfterSeconds: parsedError.data.error.retryAfterSeconds ?? retryAfter,
+                  }),
+                );
+                return;
+              }
+              const mapped = mapStatusToError(xhr.status);
+              reject(
+                new ApiClientError({
+                  status: xhr.status,
+                  code: mapped.code,
+                  messageKey: mapped.messageKey,
+                  detail: `HTTP ${xhr.status}`,
+                  retryAfterSeconds: retryAfter,
+                }),
+              );
+              return;
+            }
+
+            const validated = MultipartUploadResponse.safeParse(rawJson);
+            if (!validated.success) {
+              reject(
+                new ApiClientError({
+                  status: xhr.status,
+                  code: 'invalid',
+                  messageKey: 'errors.invalid_response',
+                  detail: validated.error.message,
+                }),
+              );
+              return;
+            }
+            params.onProgress?.(100);
+            resolve(validated.data);
+          };
+
+          xhr.send(formData);
+        });
+      }
+
+      let response: Response;
+      try {
+        response = await fetchFn(uploadUrl, {
+          method: 'POST',
+          headers: {
+            Accept: 'application/json',
+            Authorization: `Bearer ${token}`,
+          },
+          body: formData,
+          signal: params.signal,
+        });
+      } catch (err) {
+        if (isAbortError(err)) throw err;
+        throw new ApiClientError({
+          status: 0,
+          code: 'upstream_failed',
+          messageKey: 'errors.network',
+          detail: err instanceof Error ? err.message : 'Network error',
+        });
+      }
+
+      let rawJson: unknown = null;
+      try {
+        rawJson = await response.json();
+      } catch {
+        rawJson = null;
+      }
+
+      if (!response.ok) {
+        const headerRetryAfter = parseRetryAfterHeader(response);
+        const parsedError = ApiError.safeParse(rawJson);
+        if (parsedError.success) {
+          throw new ApiClientError({
+            status: response.status,
+            code: parsedError.data.error.code,
+            messageKey: parsedError.data.error.messageKey,
+            detail: parsedError.data.error.detail,
+            currentVersion: parsedError.data.error.currentVersion ?? null,
+            retryAfterSeconds: parsedError.data.error.retryAfterSeconds ?? headerRetryAfter,
+          });
+        }
+        const mapped = mapStatusToError(response.status);
+        throw new ApiClientError({
+          status: response.status,
+          code: mapped.code,
+          messageKey: mapped.messageKey,
+          detail: `HTTP ${response.status}`,
+          retryAfterSeconds: headerRetryAfter,
+        });
+      }
+
+      const validated = MultipartUploadResponse.safeParse(rawJson);
+      if (!validated.success) {
+        throw new ApiClientError({
+          status: response.status,
+          code: 'invalid',
+          messageKey: 'errors.invalid_response',
+          detail: validated.error.message,
+        });
+      }
+      params.onProgress?.(100);
+      return validated.data;
+    },
+
+    getGuestMediaReadUrl: (attachmentId, signal) =>
+      request({
+        method: HTTP_METHOD.GET,
+        path: `/api/guest/media/${encodeSegment(attachmentId)}/url`,
+        responseSchema: MediaSignedUrlResponse,
+        signal,
+      }),
+
+    listGuestCaseMedia: (caseId, signal) =>
+      request({
+        method: HTTP_METHOD.GET,
+        path: `/api/guest/media/cases/${encodeSegment(caseId)}`,
+        responseSchema: GuestCaseMediaListResponse,
+        signal,
+      }),
+
+    getAuditMediaReadUrl: (attachmentId, signal) =>
+      request({
+        method: HTTP_METHOD.GET,
+        path: `/api/audit/media/${encodeSegment(attachmentId)}/url`,
+        responseSchema: MediaSignedUrlResponse,
         signal,
       }),
 

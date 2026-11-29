@@ -69,6 +69,7 @@ export const guestStatusDe: GuestStatusDictionary = {
   'guest.timeline.service_requested': "Termin angefragt",
   'guest.updates.case_created': "Fall erfasst",
   'guest.updates.intake_submitted': "Deine Meldung ist angekommen",
+  'guest.updates.photos_received': "Fotos erhalten ({{count}})",
   'guest.updates.escalated_to_team': "An eine Person aus unserem Team übergeben",
   'guest.updates.human_takeover_started': "Eine Person von Arbio ist dem Chat beigetreten",
   'guest.updates.human_takeover_ended': "Der Concierge-Assistent ist zurück im Chat",

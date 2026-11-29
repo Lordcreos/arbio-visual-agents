@@ -350,9 +350,116 @@ describe('GuestCaseView live status (GUEST_STATUS_UX UX-AC07/08/09)', () => {
     expect(bar).toHaveAttribute('data-call-state', 'idle');
     expect(createVoiceSession).not.toHaveBeenCalled();
 
-    await user.click(within(bar!).getByRole('button', { name: 'Call in the browser' }));
+    await user.click(within(bar!).getByRole('button', { name: 'Start call' }));
     await waitFor(() => expect(createVoiceSession).toHaveBeenCalledTimes(1));
     expect(bar).toHaveAttribute('data-call-state', 'error');
     expect(within(bar!).getByRole('alert')).toBeInTheDocument();
+  });
+
+  it('shows guest photo thumbnails, opens native dialog lightbox, and renders "Photos received" without internal analysis', async () => {
+    const user = userEvent.setup();
+    const showModal = vi.fn(function (this: HTMLDialogElement) {
+      this.setAttribute('open', '');
+    });
+    const close = vi.fn(function (this: HTMLDialogElement) {
+      this.removeAttribute('open');
+    });
+    HTMLDialogElement.prototype.showModal = showModal;
+    HTMLDialogElement.prototype.close = close;
+
+    const listGuestCaseMedia = vi.fn().mockResolvedValue({
+      caseId: IDS.case,
+      photos: [
+        {
+          attachmentId: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa',
+          signedUrl: 'https://storage.example.test/signed-photo-1.jpg',
+          expiresAt: '2026-11-28T11:00:00.000Z',
+          mimeType: 'image/jpeg',
+          byteSize: 245_000,
+          createdAt: '2026-11-28T10:05:00.000Z',
+        },
+      ],
+    });
+
+    renderCase(
+      apiFor(
+        caseResponse({
+          status: 'being_handled',
+          timeline: [
+            {
+              id: 'dddddddd-dddd-4ddd-8ddd-dddddddddddd',
+              seq: 4,
+              at: '2026-11-28T10:05:00.000Z',
+              track: 'repair',
+              summary: { key: 'guest.updates.photos_received', params: { count: 1 } },
+              simulated: false,
+            },
+          ],
+        }),
+        { listGuestCaseMedia },
+      ),
+    );
+
+    const pass = await screen.findByRole('article', { name: 'Your case pass' });
+    expect(await within(pass).findByText('Photos you sent')).toBeInTheDocument();
+    expect(within(pass).getAllByText('Photos received (1)').length).toBeGreaterThanOrEqual(1);
+    // Internal model analysis wording must never appear on the guest side.
+    expect(within(pass).queryByText(/observed by AI/i)).toBeNull();
+    expect(within(pass).queryByText(/confidence/i)).toBeNull();
+
+    const thumbBtn = within(pass).getByRole('button', { name: 'View photo 1 of 1' });
+    await user.click(thumbBtn);
+    expect(showModal).toHaveBeenCalledTimes(1);
+    await user.click(screen.getByRole('button', { name: 'Close photo preview' }));
+    expect(close).toHaveBeenCalledTimes(1);
+  });
+
+  it('attaches and uploads a photo from the case chat composer without requiring text', async () => {
+    const user = userEvent.setup();
+    const uploadGuestMedia = vi.fn().mockResolvedValue({
+      attachments: [
+        {
+          attachmentId: 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb',
+          targetType: 'case',
+          targetId: IDS.case,
+          messageId: null,
+          status: 'finalized',
+          mimeType: 'image/jpeg',
+          byteSize: 1024,
+          sha256: 'a'.repeat(64),
+          exifStripped: true,
+          createdAt: '2026-11-28T10:08:00.000Z',
+        },
+      ],
+      evidenceIds: ['cccccccc-cccc-4ccc-8ccc-cccccccccccc'],
+      replayed: false,
+    });
+    const listGuestCaseMedia = vi.fn().mockResolvedValue({ caseId: IDS.case, photos: [] });
+
+    renderCase(
+      apiFor(caseResponse({ status: 'being_handled' }), {
+        uploadGuestMedia,
+        listGuestCaseMedia,
+      }),
+    );
+
+    await screen.findByRole('article', { name: 'Your case pass' });
+    const fileInput = screen.getByLabelText('Add photos') as HTMLInputElement;
+    const jpeg = new File([new Uint8Array([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10])], 'leak.jpg', {
+      type: 'image/jpeg',
+    });
+    await user.upload(fileInput, jpeg);
+    expect(await screen.findByText('leak.jpg')).toBeInTheDocument();
+
+    await user.click(screen.getByRole('button', { name: 'Send photos' }));
+    await waitFor(() => expect(uploadGuestMedia).toHaveBeenCalledTimes(1));
+    expect(uploadGuestMedia).toHaveBeenCalledWith(
+      expect.objectContaining({
+        targetType: 'case',
+        targetId: IDS.case,
+        messageId: null,
+        files: [jpeg],
+      }),
+    );
   });
 });
